@@ -258,7 +258,7 @@ mod tests {
         // 排队中的请求还不能被决定。
         assert!(queue.decide(second.id, outcome(Decision::Allow)).is_err());
 
-        assert_eq!(queue.remove(first.id), Some(second), "前一个走掉后下一个顶上来");
+        assert_eq!(queue.remove(first.id), Some(second.clone()), "前一个走掉后下一个顶上来");
         assert_eq!(queue.shown().len(), 1);
         assert!(queue.decide(second.id, outcome(Decision::Allow)).is_ok());
     }

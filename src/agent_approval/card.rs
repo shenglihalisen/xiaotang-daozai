@@ -3,7 +3,7 @@
 //! 只负责画面和点击：状态（点了哪个、要不要展开）留在 [`CardState`]，
 //! 真正答给 agent 的动作以 [`CardAction`] 交回外面。
 
-use egui::{Color32, RichText, Vec2};
+use eframe::egui::{self, Color32, RichText, Vec2};
 
 use super::decision::{Answers, Decision, Kind};
 use super::preview::{always_allow_rule, approval_preview, parse_questions, AgentQuestion, PreviewKind};

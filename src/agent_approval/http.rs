@@ -230,8 +230,8 @@ mod tests {
 
     #[test]
     fn the_wrong_token_is_turned_away() {
-        let request = request("POST /x HTTP/1.1\r\nHost: localhost:1\r\nAuthorization: Bearer other\r\n\r\n");
-        assert_eq!(check_access(&request, "t", 1).unwrap_err().status, 401);
+        let wrong = request("POST /x HTTP/1.1\r\nHost: localhost:1\r\nAuthorization: Bearer other\r\n\r\n");
+        assert_eq!(check_access(&wrong, "t", 1).unwrap_err().status, 401);
         let ok = request("POST /x HTTP/1.1\r\nHost: localhost:1\r\nAuthorization: Bearer t\r\n\r\n");
         assert!(check_access(&ok, "t", 1).is_ok());
     }

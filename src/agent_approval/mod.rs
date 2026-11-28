@@ -31,6 +31,8 @@ pub use hooks::InstallReport;
 pub use preview::ApprovalPreview;
 pub use queue::{ApprovalRequest, CloseReason};
 
+use eframe::egui;
+
 use card::CardState;
 use decision::{Answers, Decision};
 use hotkeys::HotkeyAction;
@@ -301,15 +303,6 @@ pub fn status_line() -> String {
     }
 }
 
-/// 测试用：清掉全局状态（只在 `cfg(test)` 下可用），让同一进程里的多个用例互不干扰。
-#[cfg(test)]
-fn reset_for_tests() {
-    if let Some(service) = SERVICE.get() {
-        service.shared.shut_down();
-    }
-    HOTKEYS_ARMED.store(false, Ordering::Relaxed);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -318,6 +311,84 @@ mod tests {
     fn status_line_says_what_state_we_are_in() {
         let line = status_line();
         assert!(line.contains("端口") || line.contains("没有启动"));
+    }
+
+    /// 真起端点、真发一条钩子请求、真点一次允许，看 agent 那头收到什么。
+    fn post_hook(port: u16, token: &str, path: &str, body: &str) -> String {
+        use std::io::{Read, Write};
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("连接端点");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .expect("设超时");
+        let request = format!(
+            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).expect("发请求");
+        stream.flush().expect("冲缓冲");
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).expect("读回答");
+        answer
+    }
+
+    fn wait_for_card() -> ApprovalRequest {
+        for _ in 0..300 {
+            if let Some(request) = pending().first().cloned() {
+                return request;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("卡片一直没出现");
+    }
+
+    #[test]
+    fn a_hook_request_waits_for_the_card_and_gets_the_decision() {
+        start(egui::Context::default()).expect("起端点");
+        let endpoint = endpoint().expect("端点");
+        set_enabled(true);
+
+        let port = endpoint.port;
+        let token = endpoint.token.clone();
+        let body = r#"{"session_id":"e2e","tool_name":"Bash","tool_input":{"command":"npm test","description":"跑测试"}}"#;
+        let handle = std::thread::spawn(move || post_hook(port, &token, "/claude/permission-request", body));
+
+        let request = wait_for_card();
+        assert_eq!(request.tool_name, "Bash");
+        assert_eq!(request.agent, decision::Agent::ClaudeCode);
+        assert_eq!(request.kind, decision::Kind::Permission);
+        assert_eq!(request.tool_input["command"], "npm test");
+
+        decide(request.id, Decision::Allow, None, None).expect("允许");
+        let answer = handle.join().expect("请求线程");
+        assert!(answer.contains("200 OK"), "状态行：{answer}");
+        assert!(answer.contains(r#""behavior":"allow""#), "回答体：{answer}");
+        assert!(pending().is_empty(), "回答之后不该再有卡片");
+        set_enabled(false);
+    }
+
+    #[test]
+    fn with_approvals_off_the_hook_is_handed_back_at_once() {
+        start(egui::Context::default()).expect("起端点");
+        let endpoint = endpoint().expect("端点");
+        set_enabled(false);
+
+        let body = r#"{"session_id":"off","tool_name":"Bash","tool_input":{"command":"ls"}}"#;
+        let answer = post_hook(endpoint.port, &endpoint.token, "/claude/permission-request", body);
+        assert!(answer.contains("200 OK"), "状态行：{answer}");
+        assert!(answer.trim_end().ends_with("{}"), "关着时应立刻交回终端：{answer}");
+        assert!(pending().is_empty());
+    }
+
+    #[test]
+    fn a_request_without_the_token_is_refused() {
+        start(egui::Context::default()).expect("起端点");
+        let endpoint = endpoint().expect("端点");
+        set_enabled(true);
+        let body = r#"{"session_id":"x","tool_name":"Bash","tool_input":{}}"#;
+        let answer = post_hook(endpoint.port, "wrong", "/claude/permission-request", body);
+        assert!(answer.contains("401"), "应回 401：{answer}");
+        assert!(pending().is_empty());
+        set_enabled(false);
     }
 
     #[test]
@@ -329,6 +400,5 @@ mod tests {
         let endpoint = endpoint().expect("端点应已启动");
         assert!(endpoint.port > 0);
         assert_eq!(endpoint.token.len(), 64);
-        reset_for_tests();
     }
 }
