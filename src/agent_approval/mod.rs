@@ -12,7 +12,6 @@ mod card;
 mod config;
 mod decision;
 mod hooks;
-mod hotkeys;
 mod http;
 mod preview;
 mod queue;
@@ -35,7 +34,7 @@ use eframe::egui;
 
 use card::CardState;
 use decision::{Answers, Decision};
-use hotkeys::HotkeyAction;
+use crate::hotkeys::Binding;
 use queue::Outcome;
 use server::{ApprovalEvent, Shared};
 
@@ -52,6 +51,13 @@ static SERVICE: OnceLock<Service> = OnceLock::new();
 
 /// 快捷键只在卡片已经能点的时候算数。
 static HOTKEYS_ARMED: AtomicBool = AtomicBool::new(false);
+/// 卡片三个动作的组合键编号（`Ctrl+Alt+Y` / `N` / `T`）。
+const ALLOW_HOTKEY: u32 = 0x5301;
+const DENY_HOTKEY: u32 = 0x5302;
+const TERMINAL_HOTKEY: u32 = 0x5303;
+const VK_Y: u32 = 0x59;
+const VK_N: u32 = 0x4E;
+const VK_T: u32 = 0x54;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Endpoint {
@@ -82,14 +88,15 @@ pub fn start(ctx: egui::Context) -> Result<(), String> {
     if changed {
         config::save_config(&path, &saved)?;
     }
-    hotkeys::set_handler(Arc::new(|action| {
+    crate::hotkeys::set_handler(Arc::new(|id| {
         if !HOTKEYS_ARMED.load(Ordering::Relaxed) {
             return;
         }
-        let decision = match action {
-            HotkeyAction::Allow => Decision::Allow,
-            HotkeyAction::Deny => Decision::Deny,
-            HotkeyAction::Terminal => Decision::Terminal,
+        let decision = match id {
+            ALLOW_HOTKEY => Decision::Allow,
+            DENY_HOTKEY => Decision::Deny,
+            TERMINAL_HOTKEY => Decision::Terminal,
+            _ => return,
         };
         if let Ok(Some(request)) = pending_first() {
             let _ = decide(request.id, decision, None, None);
@@ -101,7 +108,7 @@ pub fn start(ctx: egui::Context) -> Result<(), String> {
 
 /// 把每个等待中的请求交回终端；岛仔退出时调用。
 pub fn shutdown() {
-    hotkeys::set_actions(Vec::new());
+    crate::hotkeys::set_bindings(Vec::new());
     if let Some(service) = SERVICE.get() {
         service.shared.shut_down();
     }
@@ -190,7 +197,7 @@ impl ApprovalUi {
             if self.open {
                 self.open = false;
                 self.placed = false;
-                hotkeys::set_actions(Vec::new());
+                crate::hotkeys::set_bindings(Vec::new());
             }
             return;
         };
@@ -245,8 +252,12 @@ impl ApprovalUi {
         // 卡片能点了才收快捷键；收起或换张卡时先松开，避免误触上一条决定。
         let armed = self.card.armed_now(ctx.input(|input| input.time));
         HOTKEYS_ARMED.store(armed, Ordering::Relaxed);
-        hotkeys::set_actions(if armed {
-            vec![HotkeyAction::Allow, HotkeyAction::Deny, HotkeyAction::Terminal]
+        crate::hotkeys::set_bindings(if armed {
+            vec![
+                Binding::new(ALLOW_HOTKEY, true, true, false, VK_Y),
+                Binding::new(DENY_HOTKEY, true, true, false, VK_N),
+                Binding::new(TERMINAL_HOTKEY, true, true, false, VK_T),
+            ]
         } else {
             Vec::new()
         });

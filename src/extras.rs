@@ -2306,6 +2306,42 @@ impl App {
                             if let Some(report)=self.approval_report.as_deref() {
                                 settings_hint(ui,report);
                             }
+                            ui.horizontal(|ui|{
+                                if ui.button("会话列表").on_hover_text("看看本机 Claude Code / Codex 的会话：在哪个项目、最后动过是什么时候").clicked() {
+                                    self.agent_sessions.open();
+                                    ui.ctx().request_repaint();
+                                }
+                            });
+                            ui.add_space(6.0);
+                            setting_row(ui,"快捷翻译","Ctrl+Shift+F 打开翻译窗口；方向自动判断，默认走免密钥通道，不需要配置账号",&mut self.settings.translation);
+                            settings_hint(ui,"窗口里按 Ctrl+Enter 翻译，可一键复制译文");
+                        });
+                        settings_card(ui,|ui|{
+                            settings_label(ui,"备份与恢复");
+                            ui.horizontal(|ui|{
+                                if ui.button("导出配置").on_hover_text("打包设置、邮件账户、日历、置物架等到一个 ZIP，并打开所在文件夹").clicked() {
+                                    self.backup_report = Some(match crate::backup::export_default() {
+                                        Ok(summary) => {self.pending.push(Cmd::Reveal(summary.path.clone()));
+                                            format!("已导出 {} 个文件（{} KB）：{}", summary.files, summary.bytes/1024, summary.path.display())}
+                                        Err(error) => error,
+                                    });
+                                }
+                                if ui.button("导入配置").on_hover_text("从备份恢复；覆盖前会把现有配置留一份底").clicked() {
+                                    match crate::system::pick_files_for("选择岛仔备份", false) {
+                                        Ok(paths) => {
+                                            if let Some(path) = paths.first() {
+                                                self.backup_report = Some(match crate::backup::import_from(path) {
+                                                    Ok(summary) => format!("已恢复 {} 个文件（{}）；重新打开设置查看", summary.files, if summary.missing.is_empty() {"无忽略项".to_string()} else {format!("忽略 {}", summary.missing.len())}),
+                                                    Err(error) => error,
+                                                });
+                                            }
+                                        }
+                                        Err(error) => self.backup_report = Some(format!("打不开文件选择框：{error}")),
+                                    }
+                                }
+                            });
+                            settings_hint(ui,"备份不含凭据：邮箱授权码、AI 密钥、日历密码、审批令牌都要重新输入");
+                            if let Some(report)=self.backup_report.as_deref() { settings_hint(ui,report); }
                         });
                     }
                     SETTINGS_TAB_APPEARANCE=>{

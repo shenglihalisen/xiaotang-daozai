@@ -26,6 +26,14 @@ pub mod app;
 pub mod messenger;
 pub mod child_process;
 mod settings_window;
+/// 全局快捷键（审批卡片、翻译窗口共用）。
+mod hotkeys;
+/// 快捷翻译（免密钥通道 + 独立小窗）。
+pub mod translation;
+/// 配置导出与导入（不含凭据）。
+mod backup;
+/// 本机 AI 编码会话一览（只读 Claude Code / Codex 的记录）。
+pub mod agent_sessions;
 /// 在岛仔的卡片上批准 AI 的工具调用（Claude Code / Codex 钩子 + 本地审批端点）。
 pub mod agent_approval;
 pub mod bt;

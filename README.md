@@ -252,8 +252,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package.ps1
 
 ## 本仓库相对上游的改动
 
-- 移植 Fly Island 的 **AI 审批**：Claude Code / Codex 执行命令前，卡片弹在屏幕顶部，点允许或拒绝。代码在 `src/agent_approval/`，说明见 [docs/agent-approval.md](docs/agent-approval.md)。
-- 许可因此变为 GPL-3.0（见上）。
+- **AI 审批**：Claude Code / Codex 执行命令前，卡片弹在屏幕顶部，点允许 / 拒绝 / 总是允许 / 去终端；`Ctrl+Alt+Y/N/T`。代码在 `src/agent_approval/`。
+- **快捷翻译**：`Ctrl+Shift+F` 打开窗口，方向自动判断，免密钥通道。代码在 `src/translation/`。
+- **AI 会话一览**：设置 → 通用 → 会话列表，看本机 Claude Code / Codex 的会话与最后活动。代码在 `src/agent_sessions/`。
+- **配置导出/导入**：设置 → 通用 → 备份与恢复，ZIP 打包设置类文件（不含凭据）。代码在 `src/backup.rs`。
+- 许可因此变为 GPL-3.0（见上）。移植清单与未移植项的原因见 [docs/port-from-fly-island.md](docs/port-from-fly-island.md)。
 
 「悬浮云」皮肤作者：啵（[@hanhb123](https://github.com/hanhb123)）。感谢 egui／eframe、Rust 社区，以及提供参考与素材的开源项目。
 

@@ -945,6 +945,12 @@ pub struct App {
     pub(crate) approval_ui: crate::agent_approval::ApprovalUi,
     /// 上一次安装钩子的结果，给设置页显示一行提示。
     pub(crate) approval_report: Option<String>,
+    /// 快捷翻译窗口。
+    pub(crate) translation: crate::translation::Ui,
+    /// 上一次导出/导入的结果，给设置页显示一行。
+    pub(crate) backup_report: Option<String>,
+    /// AI 会话一览窗口。
+    pub(crate) agent_sessions: crate::agent_sessions::Ui,
     settings_window:std::sync::Arc<std::sync::Mutex<crate::settings_window::State>>,
     pub displays:Vec<crate::display_layout::Display>,
     browser_at_top:bool,
@@ -1060,6 +1066,7 @@ impl App {
         if let Err(error) = crate::agent_approval::start(ctx.clone()) {
             eprintln!("审批端点没起来：{error}");
         }
+        crate::translation::init(ctx);
         let clipboard_on = settings.clipboard_history;
         let (bw, bh) = if settings.minimal { (BAR_W_MIN, BAR_H_MIN) } else { (BAR_W, BAR_H) };
         let focus_seconds=settings.focus_minutes as f32*60.0;
@@ -1229,6 +1236,9 @@ impl App {
             performance: Default::default(), resident: Default::default(), resident_power:(None,false),
             approval_ui: crate::agent_approval::ApprovalUi::new(),
             approval_report: None,
+            translation: crate::translation::Ui::new(),
+            backup_report: None,
+            agent_sessions: crate::agent_sessions::Ui::new(),
         }
     }
 
@@ -1240,6 +1250,25 @@ impl App {
             .settings_theme
             .dark(crate::settings_theme::system_dark(ctx));
         self.approval_ui.show(ctx, dark);
+    }
+
+    /// 快捷翻译：开关跟着设置走，窗口独立。
+    pub fn translation_ui(&mut self, ctx: &egui::Context) {
+        crate::translation::set_enabled(self.settings.translation);
+        let dark = self
+            .settings
+            .settings_theme
+            .dark(crate::settings_theme::system_dark(ctx));
+        self.translation.show(ctx, dark);
+    }
+
+    /// AI 会话一览：窗口独立，只读磁盘上的会话记录。
+    pub fn agent_sessions_ui(&mut self, ctx: &egui::Context) {
+        let dark = self
+            .settings
+            .settings_theme
+            .dark(crate::settings_theme::system_dark(ctx));
+        self.agent_sessions.show(ctx, dark);
     }
 
     /// 打开或关掉 AI 审批：顺带装上/卸掉 agent 的钩子，结果留一句话给设置页。
