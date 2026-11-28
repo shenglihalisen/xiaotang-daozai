@@ -941,6 +941,10 @@ pub struct App {
 
     forced_open_until:f64,
     pub settings_open:bool,
+    /// AI 审批小窗：卡片正等着回答时显示。
+    pub(crate) approval_ui: crate::agent_approval::ApprovalUi,
+    /// 上一次安装钩子的结果，给设置页显示一行提示。
+    pub(crate) approval_report: Option<String>,
     settings_window:std::sync::Arc<std::sync::Mutex<crate::settings_window::State>>,
     pub displays:Vec<crate::display_layout::Display>,
     browser_at_top:bool,
@@ -1052,6 +1056,10 @@ impl App {
             s.visuals.selection.bg_fill = theme::alpha_blue(0.45);
         });
         let settings = model::Settings::load();
+        // 审批端点：装着的钩子随时可能打进来，所以早点起。开关由设置决定。
+        if let Err(error) = crate::agent_approval::start(ctx.clone()) {
+            eprintln!("审批端点没起来：{error}");
+        }
         let clipboard_on = settings.clipboard_history;
         let (bw, bh) = if settings.minimal { (BAR_W_MIN, BAR_H_MIN) } else { (BAR_W, BAR_H) };
         let focus_seconds=settings.focus_minutes as f32*60.0;
@@ -1219,7 +1227,45 @@ impl App {
             updates: crate::updates::State::load(model::config_dir().join("update-check.json")),
             supporters: crate::supporters::State::new(model::config_dir().join("supporters")),
             performance: Default::default(), resident: Default::default(), resident_power:(None,false),
+            approval_ui: crate::agent_approval::ApprovalUi::new(),
+            approval_report: None,
         }
+    }
+
+    /// AI 审批：端点跟着设置里的开关走，小窗有自己的视口。
+    pub fn agent_approval_ui(&mut self, ctx: &egui::Context) {
+        crate::agent_approval::set_enabled(self.settings.agent_approval);
+        let dark = self
+            .settings
+            .settings_theme
+            .dark(crate::settings_theme::system_dark(ctx));
+        self.approval_ui.show(ctx, dark);
+    }
+
+    /// 打开或关掉 AI 审批：顺带装上/卸掉 agent 的钩子，结果留一句话给设置页。
+    pub(crate) fn set_agent_approval(&mut self, enabled: bool) {
+        self.settings.agent_approval = enabled;
+        self.settings.save();
+        let report = if enabled {
+            crate::agent_approval::install_hooks()
+        } else {
+            crate::agent_approval::uninstall_hooks()
+        };
+        self.approval_report = Some(Self::summarize_install(&report));
+    }
+
+    /// 安装结果写成一行：装上了谁，谁没装上、为什么。
+    fn summarize_install(report: &crate::agent_approval::InstallReport) -> String {
+        let mut line = if report.installed.is_empty() {
+            "没有装上任何 agent 的钩子".to_string()
+        } else {
+            format!("已处理：{}", report.installed.join("、"))
+        };
+        if !report.problems.is_empty() {
+            line.push_str("；");
+            line.push_str(&report.problems.join("；"));
+        }
+        line
     }
 
     #[cfg(windows)]
@@ -1814,7 +1860,11 @@ impl App {
         self.settings_window.lock().unwrap_or_else(|e|e.into_inner())
     }
 
-    pub fn save_window_before_exit(&self){self.window_layout().close();}
+    pub fn save_window_before_exit(&self){
+        self.window_layout().close();
+        // 退出时把等着的审批交回终端，agent 才不会干等满 120 秒。
+        crate::agent_approval::shutdown();
+    }
 
     #[cfg(windows)]
     pub fn start_tray(&self,state:crate::tray::State)->Option<crate::tray::Tray>{

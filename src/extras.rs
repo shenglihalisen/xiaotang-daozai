@@ -2293,6 +2293,20 @@ impl App {
                                 });
                             }
                         });
+                        settings_card(ui,|ui|{
+                            settings_label(ui,"AI 审批");
+                            let before=self.settings.agent_approval;
+                            let mut on=self.settings.agent_approval;
+                            setting_row(ui,"在岛仔上批准 AI 的工具调用","Claude Code 与 Codex 执行命令前，卡片会弹在这里，点允许或拒绝即可；开启会写入它们的钩子配置，关闭时摘掉",&mut on);
+                            if on!=before {
+                                self.set_agent_approval(on);
+                                ui.ctx().request_repaint();
+                            }
+                            settings_hint(ui,&crate::agent_approval::status_line());
+                            if let Some(report)=self.approval_report.as_deref() {
+                                settings_hint(ui,report);
+                            }
+                        });
                     }
                     SETTINGS_TAB_APPEARANCE=>{
                         settings_label(ui,"岛体外观");

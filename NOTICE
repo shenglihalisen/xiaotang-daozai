@@ -1,0 +1,46 @@
+岛仔 Daozai — 许可与来源说明
+Daozai — license and provenance notice
+
+一、本仓库的性质 / What this repository is
+
+本仓库是 Renly1994/xiaotang-daozai 的衍生作品（fork），并在其基础上移植了
+flyl1u/fly-island（Fly Island，小岛）的 AI Agent 审批等功能。
+
+This repository is a derivative work of Renly1994/xiaotang-daozai (Daozai), with
+features ported from flyl1u/fly-island (Fly Island), notably the AI agent approval
+workflow.
+
+二、各部分许可 / Licenses by part
+
+1. 岛仔 Daozai 原有代码：MIT License。
+   原始版权声明见 LICENSE-MIT，随本仓库保留，不因下述合并而失效。
+
+   Original Daozai code: MIT License. The original copyright notice is kept in
+   LICENSE-MIT and remains in force.
+
+2. 从小岛移植的部分：GNU General Public License v3.0。
+   来源：https://github.com/flyl1u/fly-island ，© flyl1u 及其贡献者。
+   移植的模块包括 src/agent_approval/ 下的审批端点、决策协议、队列与钩子安装逻辑。
+
+   Ported from Fly Island: GPL-3.0. Modules under src/agent_approval/ (approval
+   endpoint, decision protocol, queue, hook installation).
+
+3. 合并后的整体：GPL-3.0。
+   由于本作品包含 GPL-3.0 代码，整个作品按 GPL-3.0 分发（GPL-3.0 全文见 LICENSE）。
+   MIT 与 GPL-3.0 兼容，因此原 MIT 部分可以并入 GPL-3.0 作品，但其原始声明必须保留。
+
+   The combined work is distributed under GPL-3.0, because it includes GPL-3.0
+   code. MIT is compatible with GPL-3.0; the original MIT notices must be kept.
+
+三、如果你要再利用 / Reuse
+
+- 只用岛仔原有部分（不含 src/agent_approval/）：按 MIT，保留 LICENSE-MIT 即可。
+- 用了包含审批功能的整体：按 GPL-3.0，衍生作品也必须以 GPL-3.0 开源。
+
+- Daozai-only parts: MIT, keep LICENSE-MIT.
+- The whole including approvals: GPL-3.0; derivatives must also be GPL-3.0.
+
+四、第三方组件 / Third-party components
+
+见 THIRD_PARTY_NOTICES.txt。移植时未新增第三方依赖。
+See THIRD_PARTY_NOTICES.txt. No new third-party dependencies were added by the port.

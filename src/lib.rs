@@ -26,6 +26,8 @@ pub mod app;
 pub mod messenger;
 pub mod child_process;
 mod settings_window;
+/// 在岛仔的卡片上批准 AI 的工具调用（Claude Code / Codex 钩子 + 本地审批端点）。
+pub mod agent_approval;
 pub mod bt;
 mod bluetooth_ui;
 pub mod calendar;

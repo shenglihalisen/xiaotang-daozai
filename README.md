@@ -10,7 +10,7 @@ Windows 桌面信息岛，抬眼就能看消息、歌词、日程、天气、系
 
 [![最新版本](https://img.shields.io/github/v/release/Renly1994/xiaotang-daozai?color=7955b8&label=最新版本)](https://github.com/Renly1994/xiaotang-daozai/releases/latest)
 [![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4)](#下载安装)
-[![开源许可](https://img.shields.io/badge/License-MIT-3cbf91)](LICENSE)
+[![开源许可](https://img.shields.io/badge/License-GPL--3.0-3cbf91)](LICENSE)
 [![Rust 与 egui](https://img.shields.io/badge/Rust-egui-8b6ca8)](#从源码构建与参与开发)
 
 **[下载 Windows 版](https://github.com/Renly1994/xiaotang-daozai/releases/latest)** · [使用指南](docs/USAGE.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/Renly1994/xiaotang-daozai/issues)
@@ -248,7 +248,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package.ps1
 
 ## 开源与致谢
 
-岛仔原创代码采用 [MIT License](LICENSE)。Rust 依赖、vendored 代码、第三方图标及品牌标识沿用各自的许可或权利声明；MIT 不授予服务商标使用权，也不代表官方合作或认证。详见 [第三方声明](THIRD_PARTY_NOTICES.txt) 和 [依赖说明](docs/DEPENDENCIES.md)。
+岛仔原创代码采用 [MIT License](LICENSE-MIT)；本仓库从中移植了 [Fly Island](https://github.com/flyl1u/fly-island)（GPL-3.0）的 AI 审批功能，因此**合并后的整体按 [GPL-3.0](LICENSE) 分发**，原 MIT 声明保留在 `LICENSE-MIT`，详见 [NOTICE](NOTICE)。Rust 依赖、vendored 代码、第三方图标及品牌标识沿用各自的许可或权利声明；不授予服务商标使用权，也不代表官方合作或认证。详见 [第三方声明](THIRD_PARTY_NOTICES.txt) 和 [依赖说明](docs/DEPENDENCIES.md)。
+
+## 本仓库相对上游的改动
+
+- 移植 Fly Island 的 **AI 审批**：Claude Code / Codex 执行命令前，卡片弹在屏幕顶部，点允许或拒绝。代码在 `src/agent_approval/`，说明见 [docs/agent-approval.md](docs/agent-approval.md)。
+- 许可因此变为 GPL-3.0（见上）。
 
 「悬浮云」皮肤作者：啵（[@hanhb123](https://github.com/hanhb123)）。感谢 egui／eframe、Rust 社区，以及提供参考与素材的开源项目。
 
