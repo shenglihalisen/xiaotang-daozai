@@ -1,0 +1,211 @@
+<script>
+/**
+ * 岛仔手表端 M0 探路页。
+ *
+ * 目的只有一个：在真机上回答「快应用的 fetch 能不能打到 PC 的局域网地址」。
+ * 页面不依赖任何构建期变量，装上去改两行地址就能按。
+ */
+import fetch from '@system.fetch'
+import storage from '@system.storage'
+import prompt from '@system.prompt'
+import vibrator from '@system.vibrator'
+
+const DEFAULT_HOST = 'http://192.168.5.200:47840'
+const DEFAULT_TOKEN = ''
+
+export default {
+  data: {
+    host: DEFAULT_HOST,
+    token: DEFAULT_TOKEN,
+    log: '先把 PC 地址和令牌填上面，再点 ping。',
+    busy: false
+  },
+
+  onInit() {
+    const self = this
+    storage.get({
+      key: 'daozai.watch.config',
+      success(data) {
+        if (typeof data === 'string' && data !== '') {
+          try {
+            const saved = JSON.parse(data)
+            if (saved.host) self.host = saved.host
+            if (saved.token) self.token = saved.token
+          } catch (e) { /* 旧格式忽略 */ }
+        }
+      }
+    })
+  },
+
+  save() {
+    storage.set({ key: 'daozai.watch.config', value: JSON.stringify({ host: this.host, token: this.token }) })
+  },
+
+  post(route, body, label) {
+    const self = this
+    if (self.busy) return
+    self.busy = true
+    const started = Date.now()
+    self.log = label + ' 请求中…'
+    fetch.fetch({
+      url: self.host + route,
+      method: 'POST',
+      data: JSON.stringify(body || {}),
+      header: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + self.token
+      },
+      responseType: 'text',
+      success(res) {
+        const ms = Date.now() - started
+        self.busy = false
+        self.log = label + ' · ' + ms + 'ms · code=' + res.code + '\n' + self.clip(res.data)
+        vibrator.vibrate({ mode: 'short' })
+      },
+      fail(err) {
+        const ms = Date.now() - started
+        self.busy = false
+        self.log = label + ' 失败 · ' + ms + 'ms\n' + self.clip(JSON.stringify(err || {}))
+        vibrator.vibrate({ mode: 'long' })
+      }
+    })
+  },
+
+  clip(text) {
+    const value = String(text === undefined || text === null ? '' : text)
+    return value.length > 600 ? value.slice(0, 600) + '…' : value
+  },
+
+  onPing() {
+    this.save()
+    this.post('/w/ping', {}, 'ping')
+  },
+
+  onState() {
+    this.save()
+    this.post('/w/state', {}, 'state')
+  },
+
+  onVolumeUp() {
+    this.save()
+    this.post('/w/volume', { delta: 5 }, 'volume+5')
+  },
+
+  onLatency() {
+    this.save()
+    const self = this
+    const started = Date.now()
+    self.log = '连打 5 次 ping…'
+    let done = 0
+    let ok = 0
+    for (let i = 0; i < 5; i++) {
+      fetch.fetch({
+        url: self.host + '/w/ping',
+        method: 'POST',
+        data: '{}',
+        header: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + self.token },
+        responseType: 'text',
+        success() { ok++ },
+        fail() {},
+        complete() {
+          done++
+          if (done === 5) {
+            self.log = '5 次完成 · 成功 ' + ok + ' · 总耗时 ' + (Date.now() - started) + 'ms'
+            vibrator.vibrate({ mode: 'short' })
+          }
+        }
+      })
+    }
+  },
+
+  onEditHost(e) {
+    this.host = e.value
+    this.save()
+  },
+
+  onEditToken(e) {
+    this.token = e.value
+    this.save()
+  },
+
+  onCopyHint() {
+    prompt.showToast({ message: 'PC 地址写成 http://内网IP:47840，令牌在岛仔设置里复制' })
+  }
+}
+</script>
+
+<template>
+  <div class="page">
+    <text class="brand">岛仔 · 探路</text>
+    <text class="hint" onclick="onCopyHint">PC 地址（含 http:// 和端口）</text>
+    <input class="field" type="text" value="{{host}}" onchange="onEditHost" />
+    <text class="hint">令牌</text>
+    <input class="field" type="text" value="{{token}}" onchange="onEditToken" />
+
+    <div class="row">
+      <input class="btn" type="button" value="ping" onclick="onPing" />
+      <input class="btn" type="button" value="state" onclick="onState" />
+    </div>
+    <div class="row">
+      <input class="btn" type="button" value="音量 +5" onclick="onVolumeUp" />
+      <input class="btn" type="button" value="延迟 ×5" onclick="onLatency" />
+    </div>
+
+    <scroll class="out">
+      <text class="out-text">{{log}}</text>
+    </scroll>
+  </div>
+</template>
+
+<style>
+.page {
+  flex-direction: column;
+  padding: 12px;
+  background-color: #101014;
+}
+.brand {
+  color: #e9a63c;
+  font-size: 16px;
+  margin-bottom: 6px;
+}
+.hint {
+  color: #8a8f98;
+  font-size: 11px;
+  margin-top: 6px;
+}
+.field {
+  height: 34px;
+  background-color: #1c1d22;
+  color: #ececee;
+  font-size: 12px;
+  border-radius: 8px;
+  padding: 0 8px;
+  margin-top: 4px;
+}
+.row {
+  flex-direction: row;
+  justify-content: space-between;
+  margin-top: 8px;
+}
+.btn {
+  flex: 1;
+  height: 40px;
+  margin: 0 3px;
+  background-color: #f3f4f6;
+  color: #14151a;
+  font-size: 14px;
+  border-radius: 10px;
+}
+.out {
+  height: 180px;
+  margin-top: 10px;
+  background-color: #17181b;
+  border-radius: 10px;
+  padding: 8px;
+}
+.out-text {
+  color: #cfd3d6;
+  font-size: 12px;
+  line-height: 18px;
+}
+</style>

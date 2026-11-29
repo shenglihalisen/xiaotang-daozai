@@ -1,0 +1,10 @@
+<script>
+/**
+ * 快应用只有一个入口脚本：这里不做任何初始化，页面自己读配置。
+ */
+export default {
+  onCreate() {
+    console.log('[daozai] app created')
+  }
+}
+</script>
