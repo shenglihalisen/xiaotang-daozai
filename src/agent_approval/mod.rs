@@ -108,6 +108,8 @@ pub fn start(ctx: egui::Context) -> Result<(), String> {
             }),
         );
     }
+    // 开关立刻按设置生效：界面第一帧要等一会儿，这期间来的请求不能因为还写着「关」而被交回终端。
+    shared.set_enabled(crate::model::Settings::load().agent_approval);
     let _ = SERVICE.set(Service { shared, port, token: saved.token });
     Ok(())
 }
@@ -185,6 +187,11 @@ pub struct ApprovalUi {
     placed: bool,
     /// 上一帧量到的卡片高度：窗口跟着内容长，不滚动。
     height: f32,
+    /// 卡片刚换上来之后连发几帧「显示」，用来自愈窗口创建命令丢失。
+    frames: u8,
+    /// 当前显示的是哪一张卡。换卡（或从隐藏里回来）必须重新发「显示」，
+    /// 否则窗口会存在但不可见——上一张卡被对端挂断撤掉时界面收不到重绘，`open` 会一直留着真。
+    shown_id: Option<u64>,
 }
 
 impl ApprovalUi {
@@ -202,15 +209,22 @@ impl ApprovalUi {
         let requests = pending();
         let Some(request) = requests.first().cloned() else {
             HOTKEYS_ARMED.store(false, Ordering::Relaxed);
-            if self.open {
+            if self.open || self.shown_id.is_some() {
                 self.open = false;
                 self.placed = false;
+                self.shown_id = None;
                 crate::hotkeys::set_bindings(HOTKEY_OWNER, Vec::new());
             }
             return;
         };
         let queued = requests.len().saturating_sub(1);
-        let opening = !self.open;
+        // 「这张卡是不是刚换上来」比「窗口之前开没开」可靠：换卡一定要重新显示。
+        let fresh = self.shown_id != Some(request.id);
+        if fresh {
+            self.placed = false;
+            self.frames = 0;
+        }
+        self.shown_id = Some(request.id);
         self.open = true;
         // 宽度固定；高度按内容量，量到变化超过 2px 才改窗口，免得每帧抖。
         let width = card::CARD_WIDTH;
@@ -245,7 +259,9 @@ impl ApprovalUi {
                         ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(position));
                     }
                 }
-                if opening {
+                // 连发三帧：第一次显示时窗口可能还没建好，命令会丢。
+                if fresh || state.frames < 3 {
+                    state.frames = state.frames.saturating_add(1);
                     ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                     ctx.request_repaint();
                 }

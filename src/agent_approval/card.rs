@@ -129,6 +129,12 @@ struct Palette {
     primary_text: Color32,
     outline_border: Color32,
     outline_text: Color32,
+    /// `interactive-bg-hover`：选项行选中/悬停的底色。
+    hover_bg: Color32,
+    /// `border-l2`：选中行的描边。
+    line_border: Color32,
+    /// `bg-module-platform`：序号/勾选框的底色。
+    indicator_bg: Color32,
 }
 
 fn palette(dark: bool) -> Palette {
@@ -146,6 +152,9 @@ fn palette(dark: bool) -> Palette {
             primary_text: rgb(NEUTRAL_1000),
             outline_border: Color32::from_white_alpha(38),
             outline_text: rgb(NEUTRAL_50),
+            hover_bg: Color32::from_white_alpha(20),
+            line_border: Color32::from_white_alpha(31),
+            indicator_bg: Color32::from_rgb(42, 43, 47),
         }
     } else {
         Palette {
@@ -161,6 +170,9 @@ fn palette(dark: bool) -> Palette {
             primary_text: rgb(NEUTRAL_00),
             outline_border: Color32::from_black_alpha(31),
             outline_text: rgb(NEUTRAL_1000),
+            hover_bg: Color32::from_rgba_unmultiplied(38, 49, 72, 15),
+            line_border: Color32::from_black_alpha(31),
+            indicator_bg: Color32::from_rgb(244, 245, 247),
         }
     }
 }
@@ -200,6 +212,12 @@ pub fn card_ui(
 
     let response = egui::CentralPanel::default().frame(card).show(ctx, |ui| {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
+
+        // 提问卡照 DSH 自己的样子画：没有顶带，标题 + 带序号的选项行 + 底部动作。
+        if matches!(request.kind, Kind::Question | Kind::DshQuestion) {
+            action = question_page(ui, &request, armed, state, &p);
+            return;
+        }
 
         // ── 顶带 ────────────────────────────────────────────────────────
         egui::Frame::new()
@@ -243,6 +261,7 @@ pub fn card_ui(
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 6.0;
                 match request.kind {
+                    Kind::Question | Kind::DshQuestion => {}
                     Kind::Permission | Kind::DshPermission => {
                         let preview = approval_preview(&request.tool_input);
                         let (headline, note) = copy_of(request, &preview);
@@ -265,9 +284,6 @@ pub fn card_ui(
                                     .desired_width(f32::INFINITY),
                             );
                         }
-                    }
-                    Kind::Question | Kind::DshQuestion => {
-                        action = question_body(ui, &parse_questions(&request.tool_input), armed, &mut state.picks, &p);
                     }
                 }
             });
@@ -404,8 +420,9 @@ fn command_block(ui: &mut egui::Ui, text: &str, expanded: &mut bool, p: &Palette
 
 /// primary：`--dsw-alias-brand-primary` 底 + `label-primary-foreground` 字。
 fn primary_button(text: &str, enabled: bool, p: &Palette) -> egui::Button<'static> {
-    let fill = if enabled { p.primary_bg } else { p.primary_bg.gamma_multiply(0.4_f32) };
-    let text_color = if enabled { p.primary_text } else { p.primary_text.gamma_multiply(0.4_f32) };
+    // 不可用时不能只是「主色打 4 折」——浅底白字会整块看不见。换成浅底灰字，位置和形状仍在。
+    let fill = if enabled { p.primary_bg } else { p.indicator_bg };
+    let text_color = if enabled { p.primary_text } else { p.tertiary };
     egui::Button::new(RichText::new(text).size(14.0).line_height(Some(22.0)).color(text_color))
         .fill(fill)
         .corner_radius(f32::from(BUTTON_RADIUS))
@@ -465,53 +482,61 @@ fn permission_buttons(
     action
 }
 
-fn question_body(
+/// 提问卡：DSH 的排版——左上 eyebrow、问题标题、带序号的选项行、底部「提交 / 去终端」。
+fn question_page(
     ui: &mut egui::Ui,
-    questions: &[AgentQuestion],
+    request: &ApprovalRequest,
     armed: bool,
-    picks: &mut Vec<Pick>,
+    state: &mut CardState,
     p: &Palette,
 ) -> Option<CardAction> {
+    let questions = parse_questions(&request.tool_input);
     if questions.is_empty() {
-        ui.label(RichText::new("这条提问读不出来，去终端里回答。").size(13.0).color(p.secondary));
+        egui::Frame::new()
+            .inner_margin(egui::Margin { left: 24, right: 20, top: 20, bottom: 0 })
+            .show(ui, |ui| {
+                ui.label(RichText::new("这条提问读不出来，去终端里回答。").size(14.0).color(p.secondary));
+            });
         return None;
     }
-    picks.resize_with(questions.len(), Pick::default);
+    state.picks.resize_with(questions.len(), Pick::default);
 
     let mut auto_submit = false;
-    egui::ScrollArea::vertical()
-        .id_salt("approval-questions")
-        .max_height(300.0)
-        .auto_shrink([false, true])
+    let total = questions.len();
+
+    egui::Frame::new()
+        .inner_margin(egui::Margin { left: 24, right: 20, top: 20, bottom: 0 })
         .show(ui, |ui| {
-            for (index, question) in questions.iter().enumerate() {
-                let pick = &mut picks[index];
-                if !question.header.trim().is_empty() {
-                    ui.add_space(2.0);
-                    ui.label(RichText::new(&question.header).size(11.0).color(p.tertiary));
+            ui.set_width(ui.available_width());
+            for (number, question) in questions.iter().enumerate() {
+                let pick = &mut state.picks[number];
+                let eyebrow = if question.header.trim().is_empty() {
+                    if total > 1 { format!("问题 {} / {total}", number + 1) } else { String::new() }
+                } else if total > 1 {
+                    format!("{} · {} / {total}", question.header, number + 1)
+                } else {
+                    question.header.clone()
+                };
+                if !eyebrow.is_empty() {
+                    ui.label(RichText::new(eyebrow).size(11.0).line_height(Some(16.0)).color(p.tertiary));
+                    ui.add_space(5.0);
                 }
                 ui.add(
                     egui::Label::new(
-                        RichText::new(&question.question).size(15.0).line_height(Some(24.0)).color(p.text),
+                        RichText::new(&question.question).size(16.0).line_height(Some(22.0)).color(p.text),
                     )
-                    .wrap(),
+                    .wrap()
+                    .selectable(true),
                 );
-                ui.add_space(4.0);
-                for (label, description) in &question.options {
-                    let picked = pick.labels.contains(label);
-                    let button = egui::Button::new(
-                        RichText::new(label)
-                            .size(14.0)
-                            .line_height(Some(22.0))
-                            .color(if picked { p.primary_text } else { p.outline_text }),
-                    )
-                    .fill(if picked { p.primary_bg } else { Color32::TRANSPARENT })
-                    .stroke(egui::Stroke::new(1.0, if picked { p.primary_bg } else { p.outline_border }))
-                    .corner_radius(f32::from(BUTTON_RADIUS))
-                    .min_size(Vec2::new(0.0, BUTTON_H));
-                    if ui.add(button).on_hover_text(description).clicked() {
+                ui.add_space(8.0);
+
+                // 选项列表：每行 40 高、圆角 12、只有选中才上底色
+                for (option_index, (label, description)) in question.options.iter().enumerate() {
+                    let selected = pick.labels.contains(label);
+                    let row = option_row(ui, number, option_index, label, description, selected, question.multi_select, p);
+                    if row.clicked() {
                         if question.multi_select {
-                            if picked {
+                            if selected {
                                 pick.labels.retain(|item| item != label);
                             } else {
                                 pick.labels.push(label.clone());
@@ -520,47 +545,135 @@ fn question_body(
                         } else {
                             pick.labels = vec![label.clone()];
                             pick.text.clear();
-                            // 只有一个单选问题时，点一下就送出去。
-                            auto_submit = questions.len() == 1;
+                            auto_submit = total == 1;
                         }
                     }
-                    if !description.trim().is_empty() {
-                        ui.label(RichText::new(description).size(11.0).color(p.tertiary));
-                    }
-                    ui.add_space(4.0);
                 }
-                ui.add(
-                    egui::TextEdit::singleline(&mut pick.text)
-                        .hint_text("或者自己写答案")
-                        .desired_width(f32::INFINITY),
-                );
-                ui.add_space(6.0);
+
+                // 「其他」：和选项行同高的一行输入，左边一个「+」方块，看得出能打字。
+                ui.add_space(1.0);
+                egui::Frame::new()
+                    .stroke(egui::Stroke::new(1.0, if pick.text.trim().is_empty() { Color32::TRANSPARENT } else { p.line_border }))
+                    .corner_radius(f32::from(BUTTON_RADIUS))
+                    .inner_margin(egui::Margin { left: 8, right: 12, top: 8, bottom: 8 })
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            let (rect, _) = ui.allocate_exact_size(Vec2::splat(20.0), egui::Sense::hover());
+                            ui.painter().rect_filled(rect, 4.0, p.indicator_bg);
+                            let c = rect.center();
+                            let stroke = egui::Stroke::new(1.4, p.secondary);
+                            ui.painter().line_segment([egui::pos2(c.x - 4.0, c.y), egui::pos2(c.x + 4.0, c.y)], stroke);
+                            ui.painter().line_segment([egui::pos2(c.x, c.y - 4.0), egui::pos2(c.x, c.y + 4.0)], stroke);
+                            ui.add(
+                                egui::TextEdit::singleline(&mut pick.text)
+                                    .hint_text("其他（自己写）")
+                                    .desired_width(f32::INFINITY),
+                            );
+                        });
+                    });
+                if number + 1 < total {
+                    // 多问题时用一条细分隔线，别让两题糊在一起。
+                    ui.add_space(12.0);
+                    let width = ui.available_width();
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 1.0), egui::Sense::hover());
+                    ui.painter().rect_filled(rect, 0.0, p.line_border.gamma_multiply(0.6));
+                    ui.add_space(12.0);
+                }
             }
         });
 
-    let answers = answers_for(questions, picks.as_slice());
+    let answers = answers_for(&questions, state.picks.as_slice());
     let ready = answers.is_some();
     if auto_submit && armed {
         return answers.map(CardAction::Answer);
     }
+
     let mut action = None;
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        if ui
-            .add_enabled(armed && ready, primary_button("回答", armed && ready, p))
-            .clicked()
-        {
-            action = answers.clone().map(CardAction::Answer);
-        }
-        if ui.add_enabled(armed, outline_button("去终端", p)).clicked() {
-            action = Some(CardAction::Decide(Decision::Terminal));
-        }
-        if !ready {
-            ui.label(RichText::new("每个问题都要有答案").size(11.0).color(p.tertiary));
-        }
-    });
+    egui::Frame::new()
+        .inner_margin(egui::Margin { left: 16, right: 16, top: 14, bottom: 14 })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if ui
+                    .add_enabled(armed && ready, primary_button("提交", armed && ready, p))
+                    .clicked()
+                {
+                    action = answers.clone().map(CardAction::Answer);
+                }
+                if ui.add_enabled(armed, outline_button("去终端", p)).clicked() {
+                    action = Some(CardAction::Decide(Decision::Terminal));
+                }
+                if !ready {
+                    ui.label(RichText::new("每道题都要有答案").size(11.0).color(p.tertiary));
+                }
+            });
+        });
     action
+}
+
+
+/// 一行选项：序号/勾选框 + 标题 + 说明，选中时浅底 + 细边。
+fn option_row(
+    ui: &mut egui::Ui,
+    question: usize,
+    index: usize,
+    label: &str,
+    description: &str,
+    selected: bool,
+    multi: bool,
+    p: &Palette,
+) -> egui::Response {
+    let inner = egui::Frame::new()
+        .fill(if selected { p.hover_bg } else { Color32::TRANSPARENT })
+        .stroke(egui::Stroke::new(1.0, if selected { p.line_border } else { Color32::TRANSPARENT }))
+        .corner_radius(f32::from(BUTTON_RADIUS))
+        .inner_margin(egui::Margin { left: 8, right: 12, top: 8, bottom: 8 })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                // 20×20 的序号（单选）或勾选框（多选）
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(20.0), egui::Sense::hover());
+                ui.painter().rect_filled(rect, 4.0, p.indicator_bg);
+                if multi {
+                    // 勾不能靠字体：egui 的默认字体里没有 ✓，画两条线最稳。
+                    if selected {
+                        let c = rect.center();
+                        let stroke = egui::Stroke::new(1.6, p.text);
+                        ui.painter().line_segment([egui::pos2(c.x - 4.0, c.y), egui::pos2(c.x - 1.0, c.y + 3.0)], stroke);
+                        ui.painter().line_segment([egui::pos2(c.x - 1.0, c.y + 3.0), egui::pos2(c.x + 4.5, c.y - 3.5)], stroke);
+                    }
+                } else {
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        (index + 1).to_string(),
+                        egui::FontId::proportional(11.0),
+                        p.secondary,
+                    );
+                }
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.add(
+                        egui::Label::new(RichText::new(label).size(14.0).line_height(Some(20.0)).color(p.text))
+                            .wrap(),
+                    );
+                    if !description.trim().is_empty() {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(description).size(11.0).line_height(Some(16.0)).color(p.tertiary),
+                            )
+                            .wrap(),
+                        );
+                    }
+                });
+            });
+        })
+        .response;
+    inner.interact(egui::Sense::click())
 }
 
 /// 工具名翻译成人话；不认识的照原样显示。
