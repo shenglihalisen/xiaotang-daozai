@@ -328,11 +328,17 @@ fn copy_of(request: &ApprovalRequest, preview: &ApprovalPreview) -> (String, Opt
     }
 }
 
-/// 命令：和标题重复就不显示（DSH 的 detail 槽是可选的）。
+/// 命令：标题里已经说到了就不重复（DSH 的 detail 槽是可选的）。
+///
+/// 插件给的摘要常写成「运行命令：npm test」，这已经把命令说了；再单独列一遍
+/// 只会让卡片变长。判断用「包含」，因为摘要前面还可能带上下文前缀。
 fn command_text(request: &ApprovalRequest, preview: &ApprovalPreview) -> String {
     let text = preview.text.trim();
+    if text.is_empty() {
+        return String::new();
+    }
     let (headline, _) = copy_of(request, preview);
-    if text.is_empty() || text == headline.trim() {
+    if headline.contains(text) {
         String::new()
     } else {
         preview.text.clone()
@@ -533,13 +539,62 @@ fn question_body(
 /// 工具名翻译成人话；不认识的照原样显示。
 fn tool_label(tool: &str) -> String {
     match tool {
-        "Bash" | "shell" | "exec" => "命令".into(),
-        "Edit" | "Write" | "NotebookEdit" => "改文件".into(),
-        "Read" => "读文件".into(),
-        "WebFetch" | "WebSearch" => "联网".into(),
-        "Glob" | "Grep" => "找文件".into(),
-        "Task" => "子任务".into(),
-        other => other.to_string(),
+        // Claude Code
+        "Bash" => "命令",
+        "Edit" | "Write" | "NotebookEdit" => "改文件",
+        "Read" => "读文件",
+        "WebFetch" | "WebSearch" => "联网",
+        "Glob" | "Grep" => "找文件",
+        "Task" => "子任务",
+        // Codex / DSH
+        "shell" | "exec" | "run_command" => "命令",
+        "write_file" | "edit_file" | "apply_patch" | "str_replace" => "改文件",
+        "read_file" => "读文件",
+        "web_fetch" | "web_search" => "联网",
+        "list_dir" | "glob" | "grep" => "找文件",
+        other => return other.to_string(),
+    }
+    .to_string()
+}
+
+#[cfg(test)]
+mod dedupe_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn request(summary: Option<&str>, command: &str) -> ApprovalRequest {
+        ApprovalRequest {
+            id: 1,
+            agent: super::super::decision::Agent::Dsh,
+            kind: Kind::DshPermission,
+            session_id: "s".into(),
+            cwd: None,
+            tool_name: "shell".into(),
+            tool_input: json!({ "command": command }),
+            permission_suggestions: None,
+            received_at: 0,
+            summary: summary.map(str::to_string),
+            agent_id: None,
+        }
+    }
+
+    #[test]
+    fn a_summary_that_already_names_the_command_hides_the_command_block() {
+        let preview = approval_preview(&json!({ "command": "npm test" }));
+        let plain = request(Some("运行命令：npm test"), "npm test");
+        assert_eq!(command_text(&plain, &preview), "", "摘要里已有命令，不重复");
+
+        let with_context = request(Some("sandbox escalation｜运行命令：npm test"), "npm test");
+        assert_eq!(command_text(&with_context, &preview), "", "带前缀也算说到");
+
+        let explained = request(
+            Some("允许本次操作使用 danger-full-access 权限：需要验证 MCP 网关启动子进程的链路"),
+            "npm test",
+        );
+        assert_eq!(command_text(&explained, &preview), "npm test", "摘要没提命令就照常显示");
+
+        let bare = request(None, "npm test");
+        assert_eq!(command_text(&bare, &preview), "npm test");
     }
 }
 
