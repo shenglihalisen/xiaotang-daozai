@@ -256,6 +256,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package.ps1
 - **快捷翻译**：`Ctrl+Shift+F` 打开窗口，方向自动判断，免密钥通道。代码在 `src/translation/`。
 - **AI 会话一览**：设置 → 通用 → 会话列表，看本机 Claude Code / Codex 的会话与最后活动。代码在 `src/agent_sessions/`。
 - **配置导出/导入**：设置 → 通用 → 备份与恢复，ZIP 打包设置类文件（不含凭据）。代码在 `src/backup.rs`。
+- **关掉自带的自动更新检查**：本分支带自定义功能，自动弹「发现新版本」会诱导用户装回上游包，
+  等于把这些功能删掉。手动「检查更新」按钮仍在，由用户自己决定。
 - 许可因此变为 GPL-3.0（见上）。移植清单与未移植项的原因见 [docs/port-from-fly-island.md](docs/port-from-fly-island.md)。
 
 「悬浮云」皮肤作者：啵（[@hanhb123](https://github.com/hanhb123)）。感谢 egui／eframe、Rust 社区，以及提供参考与素材的开源项目。

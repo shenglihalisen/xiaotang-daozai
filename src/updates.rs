@@ -7,6 +7,13 @@ const GITEE_REPO: &str = "https://gitee.com/xiaotangtoken/xiaotang-daozai";
 const GITEE_MANIFEST: &str = "https://gitee.com/xiaotangtoken/xiaotang-daozai/raw/main/updates/latest.json";
 const GITEE_RELEASES: &str = "https://gitee.com/xiaotangtoken/xiaotang-daozai/releases";
 const MAX_METADATA: usize = 256 * 1024;
+/// 本分支不自动检查更新。
+///
+/// 上游的自动检查指向 Renly1994/xiaotang-daozai 的 release，而这个仓库是带自定义代码的
+/// fork（AI 审批、翻译、会话一览、备份）。自动弹「发现新版本」会诱导用户装回上游包，
+/// 等于把这些功能删掉。手动「检查更新」按钮仍然保留，由用户自己决定。
+const AUTOMATIC_CHECK: bool = false;
+
 const API: &str = "https://api.github.com/repos/Renly1994/xiaotang-daozai/releases/latest";
 const RELEASES: &str = "https://github.com/Renly1994/xiaotang-daozai/releases/latest";
 const BACKUP_DOWNLOAD: &str = "https://pan.quark.cn/s/0a39b4e1f332";
@@ -50,7 +57,7 @@ impl State {
         let (next, notified_version) = std::fs::read(&path).ok()
             .and_then(|bytes| serde_json::from_slice::<(i64, Option<String>)>(&bytes).ok())
             .unwrap_or_default();
-        if option_env!("DAOZAI_TEST_BUILD").is_none() && next <= chrono::Utc::now().timestamp() {
+        if AUTOMATIC_CHECK && option_env!("DAOZAI_TEST_BUILD").is_none() && next <= chrono::Utc::now().timestamp() {
             state.startup_check_until = Some(Instant::now() + STARTUP_WINDOW);
         }
         state.notified_version = notified_version;
@@ -777,7 +784,9 @@ mod tests {
         std::fs::write(&path, b"[0,null]").unwrap();
         let state = State::load(path.clone());
         std::fs::remove_file(path).unwrap();
-        assert_eq!(state.startup_check_until.is_some(), option_env!("DAOZAI_TEST_BUILD").is_none());
+        // 本分支关掉了自动检查：即便冷却已过也不武装启动检查。
+        assert!(!AUTOMATIC_CHECK);
+        assert!(state.startup_check_until.is_none());
     }
 
     #[test]
