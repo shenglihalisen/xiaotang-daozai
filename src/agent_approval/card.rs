@@ -27,7 +27,7 @@ use super::queue::ApprovalRequest;
 pub const ARM_DELAY_SECS: f64 = 0.5;
 
 /// 卡片宽度（窗口宽度，`mod.rs` 用它发 InnerSize）。
-pub const CARD_WIDTH: f32 = 460.0;
+pub const CARD_WIDTH: f32 = 520.0;
 
 /// 用户按下的东西。
 #[derive(Debug, Clone, PartialEq)]
