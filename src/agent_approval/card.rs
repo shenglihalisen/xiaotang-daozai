@@ -1,10 +1,21 @@
 //! 审批卡片和提问卡片的界面。
 //!
-//! 只负责画面和点击：状态（点了哪个、要不要展开）留在 [`CardState`]，
-//! 真正答给 agent 的动作以 [`CardAction`] 交回外面。
+//! 尺寸与配色照搬 DSH 自己的审批卡片（`packages/client/ui-approval` 的
+//! `ApprovalPanel.module.css` 与 `ui-primitives` 的 `Button.module.css`）：
 //!
-//! 视觉：顶部一条暖色带（琥珀圆点 + 「等待审批」），中间是说人话的正文，
-//! 命令单独放进灰色等宽块，右下角「拒绝 / 允许一次」。内容多高窗口就多高。
+//! | 部件 | DSH 的写法 | 这里 |
+//! | --- | --- | --- |
+//! | 卡片 | `radius-xl` 20px、1px `state-warn-secondary`、`shadow-lv2` | 同 |
+//! | 顶带 | `padding 10/16`、13px/18、`state-warn-tertiary` 底、`state-warn-primary` 字 | 同 |
+//! | 状态点 | 10px 占位、6px 实心圆 | 同 |
+//! | 正文 | `padding 12/16/0`、行间距 6 | 同 |
+//! | 标题 | 15px/500/24、`label-primary` | 同 |
+//! | 说明 | 13px/20、`label-secondary` | 同 |
+//! | 命令 | 等宽 13px/20、`label-tertiary`、**无底色** | 同 |
+//! | 按钮行 | `padding 14/16`、间距 8、右对齐 | 同 |
+//! | 按钮 | 36 高、radius 12、14px；primary 深底、outline 细边 | 同 |
+//!
+//! 色值取自 `ui-theme/src/styles/design-platform.css` 的静态色板。
 
 use eframe::egui::{self, Color32, RichText, Vec2};
 
@@ -21,7 +32,7 @@ pub const CARD_WIDTH: f32 = 460.0;
 /// 用户按下的东西。
 #[derive(Debug, Clone, PartialEq)]
 pub enum CardAction {
-    /// 允许 / 拒绝（不带理由）/ 去终端 / 总是允许。
+    /// 允许 / 拒绝（不带理由）/ 去终端 / 始终允许。
     Decide(Decision),
     /// 拒绝，并给 agent 一句话。
     Deny(Option<String>),
@@ -76,64 +87,87 @@ impl CardState {
     }
 }
 
+// ── DSH 的静态色板（light / dark 共用基色，别名指向不同）────────────────
+const AMBER_100: [u8; 3] = [254, 245, 231];
+const AMBER_400: [u8; 3] = [247, 173, 49];
+const AMBER_500: [u8; 3] = [245, 158, 11];
+const AMBER_900: [u8; 3] = [39, 36, 31];
+const NEUTRAL_00: [u8; 3] = [255, 255, 255];
+const NEUTRAL_50: [u8; 3] = [249, 250, 251];
+const NEUTRAL_300: [u8; 3] = [207, 211, 214];
+const NEUTRAL_400: [u8; 3] = [173, 178, 184];
+const NEUTRAL_600: [u8; 3] = [129, 133, 140];
+const NEUTRAL_700: [u8; 3] = [97, 102, 107];
+const NEUTRAL_850: [u8; 3] = [44, 44, 46];
+const NEUTRAL_1000: [u8; 3] = [15, 17, 21];
+
+fn rgb(color: [u8; 3]) -> Color32 {
+    Color32::from_rgb(color[0], color[1], color[2])
+}
+
 /// 一套配色。
 struct Palette {
+    /// 卡片底色：`specific-input-major`。
     bg: Color32,
+    /// 顶带底色：`state-warn-tertiary`。
     band: Color32,
+    /// 卡片描边：`state-warn-secondary`。
     border: Color32,
+    /// 顶带文字：`state-warn-primary`。
     accent: Color32,
     dot: Color32,
+    /// `label-primary`。
     text: Color32,
-    muted: Color32,
-    mono_bg: Color32,
-    mono_text: Color32,
+    /// `label-secondary`。
+    secondary: Color32,
+    /// `label-tertiary`。
+    tertiary: Color32,
     primary_bg: Color32,
     primary_text: Color32,
-    secondary_bg: Color32,
-    secondary_border: Color32,
-    secondary_text: Color32,
+    outline_border: Color32,
+    outline_text: Color32,
 }
 
 fn palette(dark: bool) -> Palette {
     if dark {
         Palette {
-            bg: Color32::from_rgb(27, 28, 31),
-            band: Color32::from_rgb(36, 31, 22),
-            border: Color32::from_rgb(58, 51, 36),
-            accent: Color32::from_rgb(224, 177, 92),
-            dot: Color32::from_rgb(224, 169, 74),
-            text: Color32::from_rgb(236, 237, 239),
-            muted: Color32::from_rgb(154, 160, 166),
-            mono_bg: Color32::from_rgb(19, 20, 23),
-            mono_text: Color32::from_rgb(228, 230, 234),
-            primary_bg: Color32::from_rgb(243, 244, 246),
-            primary_text: Color32::from_rgb(20, 21, 26),
-            secondary_bg: Color32::from_rgb(35, 36, 40),
-            secondary_border: Color32::from_rgb(56, 59, 64),
-            secondary_text: Color32::from_rgb(228, 230, 234),
+            bg: rgb(NEUTRAL_850),
+            band: rgb(AMBER_900),
+            border: rgb(AMBER_400),
+            accent: rgb(AMBER_500),
+            dot: rgb(AMBER_500),
+            text: rgb(NEUTRAL_50),
+            secondary: rgb(NEUTRAL_300),
+            tertiary: rgb(NEUTRAL_400),
+            primary_bg: rgb(NEUTRAL_50),
+            primary_text: rgb(NEUTRAL_1000),
+            outline_border: Color32::from_white_alpha(38),
+            outline_text: rgb(NEUTRAL_50),
         }
     } else {
         Palette {
-            bg: Color32::from_rgb(255, 255, 255),
-            band: Color32::from_rgb(253, 246, 231),
-            border: Color32::from_rgb(240, 220, 180),
-            accent: Color32::from_rgb(169, 114, 26),
-            dot: Color32::from_rgb(233, 166, 60),
-            text: Color32::from_rgb(31, 35, 40),
-            muted: Color32::from_rgb(107, 114, 128),
-            mono_bg: Color32::from_rgb(245, 245, 247),
-            mono_text: Color32::from_rgb(36, 41, 46),
-            primary_bg: Color32::from_rgb(23, 24, 28),
-            primary_text: Color32::from_rgb(255, 255, 255),
-            secondary_bg: Color32::from_rgb(255, 255, 255),
-            secondary_border: Color32::from_rgb(221, 226, 232),
-            secondary_text: Color32::from_rgb(43, 47, 54),
+            bg: rgb(NEUTRAL_00),
+            band: rgb(AMBER_100),
+            border: rgb(AMBER_400),
+            accent: rgb(AMBER_500),
+            dot: rgb(AMBER_500),
+            text: rgb(NEUTRAL_1000),
+            secondary: rgb(NEUTRAL_700),
+            tertiary: rgb(NEUTRAL_600),
+            primary_bg: rgb(NEUTRAL_1000),
+            primary_text: rgb(NEUTRAL_00),
+            outline_border: Color32::from_black_alpha(31),
+            outline_text: rgb(NEUTRAL_1000),
         }
     }
 }
 
-const RADIUS: u8 = 14;
-const BAND_H: f32 = 38.0;
+/// `radius-xl`。
+const RADIUS: u8 = 20;
+/// `radius-md`，按钮用。
+const BUTTON_RADIUS: u8 = 12;
+/// 按钮高度（`md`）。
+const BUTTON_H: f32 = 36.0;
 
 /// 画一张卡片，返回用户这一帧做了什么和卡片高度。
 pub fn card_ui(
@@ -153,26 +187,34 @@ pub fn card_ui(
     let card = egui::Frame::new()
         .fill(p.bg)
         .corner_radius(f32::from(RADIUS))
-        .stroke(egui::Stroke::new(1.0, p.border));
+        .stroke(egui::Stroke::new(1.0, p.border))
+        .shadow(egui::epaint::Shadow {
+            offset: [0, 6],
+            blur: 18,
+            spread: 0,
+            color: Color32::from_black_alpha(if dark { 110 } else { 28 }),
+        });
 
     let response = egui::CentralPanel::default().frame(card).show(ctx, |ui| {
-        ui.spacing_mut().item_spacing = Vec2::new(8.0, 9.0);
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
 
-        // ── 顶部暖色带：琥珀点 + 「等待审批」 ──────────────────────────────
+        // ── 顶带 ────────────────────────────────────────────────────────
         egui::Frame::new()
             .fill(p.band)
             .corner_radius(egui::CornerRadius { nw: RADIUS - 1, ne: RADIUS - 1, sw: 0, se: 0 })
-            .inner_margin(egui::Margin { left: 16, right: 12, top: 9, bottom: 9 })
+            .inner_margin(egui::Margin { left: 16, right: 16, top: 10, bottom: 10 })
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    // 10px 的占位里画 6px 的实心点，和 DSH 的 StateDot 一致。
                     let (rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
-                    ui.painter().circle_filled(rect.center(), 3.5, p.dot);
+                    ui.painter().circle_filled(rect.center(), 3.0, p.dot);
                     let label = match request.kind {
-                        Kind::Question => "待回答",
+                        Kind::Question => "等待回答",
                         _ => "等待审批",
                     };
-                    ui.label(RichText::new(label).size(12.5).strong().color(p.accent));
+                    ui.label(RichText::new(label).size(13.0).line_height(Some(18.0)).color(p.accent));
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let mut meta = String::new();
@@ -186,26 +228,37 @@ pub fn card_ui(
                         if queued > 0 {
                             meta.push_str(&format!("  +{queued}"));
                         }
-                        ui.label(RichText::new(meta).size(11.0).color(p.muted));
+                        ui.label(RichText::new(meta).size(11.0).color(p.accent.gamma_multiply(0.75_f32)));
                     });
                 });
             });
 
-        // ── 正文 ────────────────────────────────────────────────────────
+        // ── 正文：`padding 12/16/0`，行间距 6 ───────────────────────────
         egui::Frame::new()
-            .inner_margin(egui::Margin { left: 16, right: 16, top: 13, bottom: 14 })
+            .inner_margin(egui::Margin { left: 16, right: 16, top: 12, bottom: 0 })
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing.y = 6.0;
                 match request.kind {
                     Kind::Permission | Kind::DshPermission => {
                         let preview = approval_preview(&request.tool_input);
-                        let body = body_text(request, &preview);
+                        let (headline, note) = copy_of(request, &preview);
                         ui.add(
-                            egui::Label::new(RichText::new(body).size(14.0).color(p.text))
+                            egui::Label::new(
+                                RichText::new(headline).size(15.0).line_height(Some(24.0)).color(p.text),
+                            )
+                            .wrap()
+                            .selectable(true),
+                        );
+                        if let Some(note) = note {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(note).size(13.0).line_height(Some(20.0)).color(p.secondary),
+                                )
                                 .wrap()
                                 .selectable(true),
-                        );
-                        ui.add_space(2.0);
+                            );
+                        }
                         command_block(ui, &command_text(request, &preview), &mut state.expanded, &p);
                         if state.deny_open {
                             ui.add_space(2.0);
@@ -215,24 +268,33 @@ pub fn card_ui(
                                     .desired_width(f32::INFINITY),
                             );
                         }
-                        ui.add_space(6.0);
-                        action = permission_buttons(
-                            ui,
-                            armed,
-                            always_allow_rule(request.permission_suggestions.as_ref()).as_deref(),
-                            &mut state.deny_open,
-                            &mut state.deny_text,
-                            &p,
-                        );
                     }
                     Kind::Question => {
                         action = question_body(ui, &parse_questions(&request.tool_input), armed, &mut state.picks, &p);
                     }
                 }
             });
+
+        // ── 按钮行：`padding 14/16`，间距 8，右对齐 ─────────────────────
+        egui::Frame::new()
+            .inner_margin(egui::Margin { left: 16, right: 16, top: 14, bottom: 14 })
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                if request.kind != Kind::Question {
+                    let rule = always_allow_rule(request.permission_suggestions.as_ref());
+                    action = permission_buttons(
+                        ui,
+                        armed,
+                        rule.as_deref(),
+                        &mut state.deny_open,
+                        &mut state.deny_text,
+                        &p,
+                    );
+                }
+            });
     });
 
-    let height = response.response.rect.height().max(BAND_H + 60.0);
+    let height = response.response.rect.height().max(110.0);
     CardOutcome { action, height }
 }
 
@@ -244,57 +306,62 @@ fn project_of(request: &ApprovalRequest) -> Option<&str> {
         .filter(|part| !part.is_empty())
 }
 
-/// 正文那句话：插件给的摘要最优先，其次是 agent 自己写的说明，最后给一句兜底。
-fn body_text(request: &ApprovalRequest, preview: &ApprovalPreview) -> String {
-    if let Some(summary) = request.summary.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
-        return summary.to_string();
-    }
-    if let Some(note) = preview.note.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
-        return note.to_string();
-    }
-    match request.kind {
-        Kind::Question => "AI 想问你一个问题。".to_string(),
-        _ => format!("AI 想执行一次「{}」，需要你确认。", tool_label(&request.tool_name)),
+/// 标题（15px 主色）与说明（13px 次要色）。
+///
+/// DSH 的卡片是「标题 + 可选说明 + 可选命令」三层：插件给的 `summary` 当标题最合适，
+/// agent 自己写的一句说明降级成说明；两者都没有时给一句兜底。
+fn copy_of(request: &ApprovalRequest, preview: &ApprovalPreview) -> (String, Option<String>) {
+    let summary = request.summary.as_deref().map(str::trim).filter(|text| !text.is_empty());
+    let note = preview.note.as_deref().map(str::trim).filter(|text| !text.is_empty());
+
+    match (summary, note) {
+        (Some(summary), Some(note)) if summary != note => (summary.to_string(), Some(note.to_string())),
+        (Some(summary), _) => (summary.to_string(), None),
+        (None, Some(note)) => (note.to_string(), None),
+        (None, None) => (
+            match request.kind {
+                Kind::Question => "AI 想问你一个问题。".to_string(),
+                _ => format!("AI 想执行一次「{}」，需要你确认。", tool_label(&request.tool_name)),
+            },
+            None,
+        ),
     }
 }
 
-/// 等宽块里的那行：摘要已经把命令说全了就不重复。
+/// 命令：和标题重复就不显示（DSH 的 detail 槽是可选的）。
 fn command_text(request: &ApprovalRequest, preview: &ApprovalPreview) -> String {
-    match request.summary.as_deref().map(str::trim) {
-        Some(summary) if summary == preview.text.trim() => String::new(),
-        _ => preview.text.clone(),
+    let text = preview.text.trim();
+    let (headline, _) = copy_of(request, preview);
+    if text.is_empty() || text == headline.trim() {
+        String::new()
+    } else {
+        preview.text.clone()
     }
 }
 
-/// 灰色等宽块：点一下展开/收起，长命令内部滚动。
+/// 命令：等宽 13px、`label-tertiary`、**没有底色**，和 DSH 的 `.command` 一致。
 fn command_block(ui: &mut egui::Ui, text: &str, expanded: &mut bool, p: &Palette) {
     if text.trim().is_empty() {
         return;
     }
-    let max_height = if *expanded { 260.0 } else { 96.0 };
-    let response = egui::Frame::new()
-        .fill(p.mono_bg)
-        .corner_radius(8.0)
-        .inner_margin(egui::Margin { left: 10, right: 10, top: 8, bottom: 8 })
+    let max_height = if *expanded { 260.0 } else { 108.0 };
+    let response = egui::ScrollArea::vertical()
+        .id_salt("approval-command")
+        .max_height(max_height)
+        .auto_shrink([false, true])
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            egui::ScrollArea::vertical()
-                .id_salt("approval-command")
-                .max_height(max_height)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    let mut body = text.to_string();
-                    ui.add(
-                        egui::TextEdit::multiline(&mut body)
-                            .font(egui::FontId::monospace(12.5))
-                            .text_color(p.mono_text)
-                            .frame(false)
-                            .desired_width(f32::INFINITY)
-                            .interactive(false),
-                    );
-                });
+            let mut body = text.to_string();
+            ui.add(
+                egui::TextEdit::multiline(&mut body)
+                    .font(egui::FontId::monospace(13.0))
+                    .text_color(p.tertiary)
+                    .frame(false)
+                    .desired_width(f32::INFINITY)
+                    .interactive(false),
+            )
         })
-        .response;
+        .inner;
     let clicked = response.interact(egui::Sense::click());
     if clicked.clicked() {
         *expanded = !*expanded;
@@ -302,29 +369,23 @@ fn command_block(ui: &mut egui::Ui, text: &str, expanded: &mut bool, p: &Palette
     clicked.on_hover_text(if *expanded { "点一下收起" } else { "点一下展开" });
 }
 
-/// 主按钮：深底浅字。
+/// primary：`--dsw-alias-brand-primary` 底 + `label-primary-foreground` 字。
 fn primary_button(text: &str, enabled: bool, p: &Palette) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(text).size(13.0).color(p.primary_text))
-        .fill(if enabled { p.primary_bg } else { p.primary_bg.gamma_multiply(0.45) })
-        .corner_radius(8.0)
-        .min_size(Vec2::new(0.0, 34.0))
+    let fill = if enabled { p.primary_bg } else { p.primary_bg.gamma_multiply(0.4_f32) };
+    let text_color = if enabled { p.primary_text } else { p.primary_text.gamma_multiply(0.4_f32) };
+    egui::Button::new(RichText::new(text).size(14.0).line_height(Some(22.0)).color(text_color))
+        .fill(fill)
+        .corner_radius(f32::from(BUTTON_RADIUS))
+        .min_size(Vec2::new(0.0, BUTTON_H))
 }
 
-/// 次按钮：浅底细边。
-fn secondary_button(text: &str, p: &Palette) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(text).size(13.0).color(p.secondary_text))
-        .fill(p.secondary_bg)
-        .stroke(egui::Stroke::new(1.0, p.secondary_border))
-        .corner_radius(8.0)
-        .min_size(Vec2::new(0.0, 34.0))
-}
-
-/// 文字按钮：没有底色，用在「去终端」「总是允许」这类低频动作上。
-fn small_button(text: &str, p: &Palette) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(text).size(12.0).color(p.muted))
+/// outline：透明底 + 细边（DSH 是 0.5px inset，egui 用 1px 12% 黑/白近似）。
+fn outline_button(text: &str, p: &Palette) -> egui::Button<'static> {
+    egui::Button::new(RichText::new(text).size(14.0).line_height(Some(22.0)).color(p.outline_text))
         .fill(Color32::TRANSPARENT)
-        .stroke(egui::Stroke::NONE)
-        .min_size(Vec2::new(0.0, 28.0))
+        .stroke(egui::Stroke::new(1.0, p.outline_border))
+        .corner_radius(f32::from(BUTTON_RADIUS))
+        .min_size(Vec2::new(0.0, BUTTON_H))
 }
 
 fn permission_buttons(
@@ -336,40 +397,37 @@ fn permission_buttons(
     p: &Palette,
 ) -> Option<CardAction> {
     let mut action = None;
-    ui.horizontal(|ui| {
-        // 右侧对齐：先加最右的主按钮，再加它左边的次按钮。
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.add_enabled(armed, primary_button("允许一次", armed, p)).clicked() {
+    // DSH 的顺序（右起）：始终允许 → 允许一次 → 拒绝；没有「始终允许」时「允许一次」是主按钮。
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        if always_rule.is_some() {
+            if ui.add_enabled(armed, primary_button("始终允许", armed, p)).clicked() {
+                action = Some(CardAction::Decide(Decision::AllowAlways));
+            }
+            if ui.add_enabled(armed, outline_button("允许一次", p)).clicked() {
                 action = Some(CardAction::Decide(Decision::Allow));
             }
-            if ui
-                .add_enabled(armed, secondary_button(if *deny_open { "确认拒绝" } else { "拒绝" }, p))
-                .clicked()
-            {
-                if *deny_open {
-                    let text = deny_text.trim();
-                    action = Some(CardAction::Deny((!text.is_empty()).then(|| text.to_string())));
-                } else {
-                    *deny_open = true;
-                }
+        } else if ui.add_enabled(armed, primary_button("允许一次", armed, p)).clicked() {
+            action = Some(CardAction::Decide(Decision::Allow));
+        }
+        if ui
+            .add_enabled(armed, outline_button(if *deny_open { "确认拒绝" } else { "拒绝" }, p))
+            .clicked()
+        {
+            if *deny_open {
+                let text = deny_text.trim();
+                action = Some(CardAction::Deny((!text.is_empty()).then(|| text.to_string())));
+            } else {
+                *deny_open = true;
             }
-            if let Some(rule) = always_rule {
-                if ui
-                    .add_enabled(armed, small_button("总是允许", p))
-                    .on_hover_text(format!("这一轮会话里都允许 {rule}"))
-                    .clicked()
-                {
-                    action = Some(CardAction::Decide(Decision::AllowAlways));
-                }
-            }
-            if ui
-                .add_enabled(armed, small_button("去终端", p))
-                .on_hover_text("不在岛上决定，让 AI 自己在终端里问")
-                .clicked()
-            {
-                action = Some(CardAction::Decide(Decision::Terminal));
-            }
-        });
+        }
+        if ui
+            .add_enabled(armed, outline_button("去终端", p))
+            .on_hover_text("不在岛上决定，让 AI 自己在终端里问")
+            .clicked()
+        {
+            action = Some(CardAction::Decide(Decision::Terminal));
+        }
     });
     action
 }
@@ -382,7 +440,7 @@ fn question_body(
     p: &Palette,
 ) -> Option<CardAction> {
     if questions.is_empty() {
-        ui.label(RichText::new("这条提问读不出来，去终端里回答。").size(13.0).color(p.muted));
+        ui.label(RichText::new("这条提问读不出来，去终端里回答。").size(13.0).color(p.secondary));
         return None;
     }
     picks.resize_with(questions.len(), Pick::default);
@@ -396,20 +454,28 @@ fn question_body(
             for (index, question) in questions.iter().enumerate() {
                 let pick = &mut picks[index];
                 if !question.header.trim().is_empty() {
-                    ui.label(RichText::new(&question.header).size(11.0).color(p.muted));
+                    ui.add_space(2.0);
+                    ui.label(RichText::new(&question.header).size(11.0).color(p.tertiary));
                 }
-                ui.label(RichText::new(&question.question).size(14.0).strong().color(p.text));
-                ui.add_space(2.0);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(&question.question).size(15.0).line_height(Some(24.0)).color(p.text),
+                    )
+                    .wrap(),
+                );
+                ui.add_space(4.0);
                 for (label, description) in &question.options {
                     let picked = pick.labels.contains(label);
-                    let text = RichText::new(label)
-                        .size(13.0)
-                        .color(if picked { p.primary_text } else { p.secondary_text });
-                    let button = egui::Button::new(text)
-                        .fill(if picked { p.primary_bg } else { p.secondary_bg })
-                        .stroke(egui::Stroke::new(1.0, p.secondary_border))
-                        .corner_radius(8.0)
-                        .min_size(Vec2::new(0.0, 32.0));
+                    let button = egui::Button::new(
+                        RichText::new(label)
+                            .size(14.0)
+                            .line_height(Some(22.0))
+                            .color(if picked { p.primary_text } else { p.outline_text }),
+                    )
+                    .fill(if picked { p.primary_bg } else { Color32::TRANSPARENT })
+                    .stroke(egui::Stroke::new(1.0, if picked { p.primary_bg } else { p.outline_border }))
+                    .corner_radius(f32::from(BUTTON_RADIUS))
+                    .min_size(Vec2::new(0.0, BUTTON_H));
                     if ui.add(button).on_hover_text(description).clicked() {
                         if question.multi_select {
                             if picked {
@@ -426,15 +492,16 @@ fn question_body(
                         }
                     }
                     if !description.trim().is_empty() {
-                        ui.label(RichText::new(description).size(11.0).color(p.muted));
+                        ui.label(RichText::new(description).size(11.0).color(p.tertiary));
                     }
+                    ui.add_space(4.0);
                 }
                 ui.add(
                     egui::TextEdit::singleline(&mut pick.text)
                         .hint_text("或者自己写答案")
                         .desired_width(f32::INFINITY),
                 );
-                ui.add_space(4.0);
+                ui.add_space(6.0);
             }
         });
 
@@ -444,21 +511,21 @@ fn question_body(
         return answers.map(CardAction::Answer);
     }
     let mut action = None;
+    ui.add_space(6.0);
     ui.horizontal(|ui| {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .add_enabled(armed && ready, primary_button("回答", armed && ready, p))
-                .clicked()
-            {
-                action = answers.clone().map(CardAction::Answer);
-            }
-            if ui.add_enabled(armed, small_button("去终端", p)).clicked() {
-                action = Some(CardAction::Decide(Decision::Terminal));
-            }
-            if !ready {
-                ui.label(RichText::new("每个问题都要有答案").size(11.0).color(p.muted));
-            }
-        });
+        ui.spacing_mut().item_spacing.x = 8.0;
+        if ui
+            .add_enabled(armed && ready, primary_button("回答", armed && ready, p))
+            .clicked()
+        {
+            action = answers.clone().map(CardAction::Answer);
+        }
+        if ui.add_enabled(armed, outline_button("去终端", p)).clicked() {
+            action = Some(CardAction::Decide(Decision::Terminal));
+        }
+        if !ready {
+            ui.label(RichText::new("每个问题都要有答案").size(11.0).color(p.tertiary));
+        }
     });
     action
 }
