@@ -18,7 +18,6 @@ mod queue;
 mod server;
 
 use std::{
-    path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, OnceLock,
@@ -178,6 +177,8 @@ pub struct ApprovalUi {
     card: CardState,
     open: bool,
     placed: bool,
+    /// 上一帧量到的卡片高度：窗口跟着内容长，不滚动。
+    height: f32,
 }
 
 impl ApprovalUi {
@@ -205,11 +206,10 @@ impl ApprovalUi {
         let queued = requests.len().saturating_sub(1);
         let opening = !self.open;
         self.open = true;
-        // 固定高度，内容在里面滚动：窗口每帧跳高跳低比滚动条烦人得多。
-        let size = match request.kind {
-            decision::Kind::Question => egui::vec2(440.0, 360.0),
-            decision::Kind::Permission | decision::Kind::DshPermission => egui::vec2(440.0, 208.0),
-        };
+        // 宽度固定；高度按内容量，量到变化超过 2px 才改窗口，免得每帧抖。
+        let width = card::CARD_WIDTH;
+        let height = if self.height > 0.0 { self.height } else { 190.0 };
+        let size = egui::vec2(width, height);
 
         let id = egui::ViewportId::from_hash_of("daozai-agent-approval");
         let builder = egui::ViewportBuilder::default()
@@ -226,28 +226,34 @@ impl ApprovalUi {
         let mut action = None;
         {
             // 借用收在这一段里：下面还要读 card 的状态算快捷键。
-            let card = &mut self.card;
-            let placed = &mut self.placed;
+            let state = &mut *self;
+            ctx.show_viewport_immediate(id, builder, |ctx, _class| {
+                let original = ctx.style();
+                let mut style = (*original).clone();
+                style.visuals = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
+                ctx.set_style(style);
 
-        ctx.show_viewport_immediate(id, builder, |ctx, _class| {
-            let original = ctx.style();
-            let mut style = (*original).clone();
-            style.visuals = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
-            ctx.set_style(style);
-
-            if !*placed {
-                *placed = true;
-                if let Some(position) = top_center(ctx, size) {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(position));
+                if !state.placed {
+                    state.placed = true;
+                    if let Some(position) = top_center(ctx, size) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(position));
+                    }
                 }
-            }
-            if opening {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                ctx.request_repaint();
-            }
+                if opening {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    ctx.request_repaint();
+                }
 
-            action = card::card_ui(ctx, &request, queued, None, dark, card);
-        });
+                let outcome = card::card_ui(ctx, &request, queued, None, dark, &mut state.card);
+                action = outcome.action;
+                if (outcome.height - state.height).abs() > 2.0 {
+                    state.height = outcome.height;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+                        card::CARD_WIDTH,
+                        outcome.height,
+                    )));
+                }
+            });
         }
 
         // 卡片能点了才收快捷键；收起或换张卡时先松开，避免误触上一条决定。
@@ -326,7 +332,7 @@ mod tests {
     }
 
     /// 端点会把配置写到 `config_dir()`；用例一律指到临时目录，不碰真实配置。
-    struct TempData(PathBuf);
+    struct TempData(std::path::PathBuf);
 
     impl Drop for TempData {
         fn drop(&mut self) {
