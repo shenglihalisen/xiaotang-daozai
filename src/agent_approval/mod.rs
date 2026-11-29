@@ -304,12 +304,35 @@ fn top_center(ctx: &egui::Context, size: egui::Vec2) -> Option<egui::Pos2> {
     let width = (work.right - work.left) as f32 / ppp;
     let top = work.top as f32 / ppp;
     let x = (work.left as f32 / ppp) + (width - size.x) / 2.0;
-    Some(egui::pos2(x.max(0.0), top + 12.0))
+    Some(egui::pos2(x.max(0.0), top + top_gap()))
 }
 
 #[cfg(not(windows))]
 fn top_center(_ctx: &egui::Context, _size: egui::Vec2) -> Option<egui::Pos2> {
     None
+}
+
+/// 往下让多少：岛仔停在顶部时，卡片要让开岛体（收起药丸高 30，可缩放到 140%），
+/// 不能压在它上面；停在别的边时只留一点边距。
+fn top_gap() -> f32 {
+    let settings = crate::model::Settings::load();
+    if settings.dock != crate::model::Dock::Top {
+        return 12.0;
+    }
+    let bar = if settings.minimal { crate::app::BAR_H_MIN } else { crate::app::BAR_H };
+    // 岛体本身 + 药丸上下的柔光/描边余量，再加 10 的空隙。
+    bar * settings.island_scale() + 16.0 + 10.0
+}
+
+#[cfg(test)]
+mod placement_tests {
+    #[test]
+    fn the_card_clears_the_island() {
+        // 默认设置下岛体高 30、缩放 100%：卡片顶边至少要到 40 以下之外。
+        let gap = super::top_gap();
+        assert!(gap >= 45.0, "要给岛体让出空间，实际 {gap}");
+        assert!(gap <= 90.0, "别让到半个屏幕，实际 {gap}");
+    }
 }
 
 /// 给设置页用的一句话说明：端点在哪、钩子装没装。
