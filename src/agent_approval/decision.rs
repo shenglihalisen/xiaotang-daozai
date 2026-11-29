@@ -39,6 +39,8 @@ pub(crate) const QUESTION_PATH: &str = "/claude/ask-user-question";
 pub(crate) const ACTIVITY_PATH: &str = "/claude/activity";
 /// DSH 插件可选上报的活动事件：会话往前走了，把等着的卡片收掉。
 pub(crate) const DSH_ACTIVITY_PATH: &str = "/dsh/activity";
+/// 异步模式的结果查询：插件 POST `{"id":N}`，拿 `{"pending":true}` 或 `{"decision":"…"}`。
+pub(crate) const DSH_RESULT_PATH: &str = "/dsh/permission-result";
 
 /// 一个端点路径对应哪个 agent、哪种请求。
 pub(crate) fn route(path: &str) -> Option<(Agent, Kind)> {
@@ -94,7 +96,9 @@ impl HookInput {
     }
 
     /// DSH 插件的请求体：camelCase，字段见 `docs/dsh-plugin-contract.md`。
-    pub(crate) fn parse_dsh(body: &[u8]) -> Result<(Self, u32, Option<Value>), &'static str> {
+    /// 第三个返回值是「异步模式」：宿主不允许插件挂住时，插件用 `mode: "async"`，
+    /// 立刻拿到 id，之后再轮询结果。
+    pub(crate) fn parse_dsh(body: &[u8]) -> Result<(Self, u32, bool, Option<Value>), &'static str> {
         let input: Value = serde_json::from_slice(body).map_err(|_| "请求体不是 JSON。")?;
         let version = input.get("apiVersion").and_then(Value::as_u64).unwrap_or(0);
         let text = |key: &str| input.get(key).and_then(Value::as_str).filter(|value| !value.is_empty()).map(str::to_string);
@@ -108,7 +112,8 @@ impl HookInput {
             summary: text("summary"),
         };
         let suggestions = parsed.permission_suggestions.clone();
-        Ok((parsed, u32::try_from(version).unwrap_or(0), suggestions))
+        let asynchronous = input.get("mode").and_then(Value::as_str) == Some("async");
+        Ok((parsed, u32::try_from(version).unwrap_or(0), asynchronous, suggestions))
     }
 
     /// Claude Code 的 AskUserQuestion，走它的 PreToolUse 钩子回答。
@@ -256,6 +261,19 @@ pub(crate) fn dsh_response(decision: Option<Decision>, message: Option<&str>, su
     body.to_string()
 }
 
+/// 异步创建的回答：立刻给 id，卡片照常显示。
+pub(crate) fn dsh_queued(id: u64) -> String {
+    json!({ "id": id, "pending": true }).to_string()
+}
+
+/// 异步轮询：还没决定就 `pending`，决定了给中性 decision。
+pub(crate) fn dsh_result(decision: Option<Decision>, message: Option<&str>, suggestions: Option<&Value>) -> String {
+    match decision {
+        Some(decision) => dsh_response(Some(decision), message, suggestions),
+        None => json!({ "pending": true }).to_string(),
+    }
+}
+
 /// DSH 的活动事件：`{"sessionId":"…","settled":"turn"}` 或 `{"settled":"toolCall","toolName":…,"toolInput":…}`。
 pub(crate) fn parse_dsh_activity(body: &[u8]) -> Result<Option<Activity>, &'static str> {
     let input: Value = serde_json::from_slice(body).map_err(|_| "请求体不是 JSON。")?;
@@ -343,7 +361,8 @@ mod tests {
         // 路径用正斜杠，避免测试自己陷进转义里。
         let body = r#"{"apiVersion":1,"sessionId":"ses_1","cwd":"D:/work/demo","toolName":"shell",
             "toolInput":{"command":"npm test"},"summary":"跑测试","suggestions":["shell:npm test:*"]}"#;
-        let (input, version, suggestions) = HookInput::parse_dsh(body.as_bytes()).expect("解析");
+        let (input, version, asynchronous, suggestions) = HookInput::parse_dsh(body.as_bytes()).expect("解析");
+        assert!(!asynchronous, "默认是同步模式");
         assert_eq!(version, 1);
         assert_eq!(input.session_id, "ses_1");
         assert_eq!(input.tool_name, "shell");
@@ -351,6 +370,22 @@ mod tests {
         assert_eq!(input.tool_input["command"], "npm test");
         assert_eq!(input.summary.as_deref(), Some("跑测试"));
         assert_eq!(suggestions.unwrap()[0], "shell:npm test:*");
+    }
+
+    #[test]
+    fn a_dsh_request_can_ask_for_async_mode() {
+        let body = br#"{"apiVersion":1,"mode":"async","sessionId":"s","toolName":"shell"}"#;
+        let (_, version, asynchronous, _) = HookInput::parse_dsh(body).expect("解析");
+        assert_eq!(version, 1);
+        assert!(asynchronous);
+        // 异步创建立刻给 id，轮询还没决定时给 pending。
+        let queued: Value = serde_json::from_str(&dsh_queued(7)).expect("JSON");
+        assert_eq!(queued["id"], 7);
+        assert_eq!(queued["pending"], true);
+        let waiting: Value = serde_json::from_str(&dsh_result(None, None, None)).expect("JSON");
+        assert_eq!(waiting["pending"], true);
+        let decided: Value = serde_json::from_str(&dsh_result(Some(Decision::Allow), None, None)).expect("JSON");
+        assert_eq!(decided["decision"], "allow");
     }
 
     #[test]

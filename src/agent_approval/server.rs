@@ -17,8 +17,9 @@ use std::{
 
 use super::{
     decision::{
-        dsh_response, hook_response, parse_dsh_activity, question_response, route, Activity, Agent,
-        Decision, HookInput, Kind, ACTIVITY_PATH, DSH_ACTIVITY_PATH,
+        dsh_queued, dsh_response, dsh_result, hook_response, parse_dsh_activity, question_response,
+        route, Activity, Agent, Decision, HookInput, Kind, ACTIVITY_PATH, DSH_ACTIVITY_PATH,
+        DSH_RESULT_PATH,
     },
     http::{check_access, read_request, write_response, HttpError},
     queue::{ApprovalRequest, CloseReason, Outcome, Queue},
@@ -30,6 +31,10 @@ const READ_TIMEOUT: Duration = Duration::from_secs(10);
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
 /// 退出时等等待中的请求被回答多久。
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(1);
+/// 异步模式：决定最多替插件留这么久，之后丢弃（插件应在此之前取走）。
+const RESULT_TTL: Duration = Duration::from_secs(600);
+/// 异步模式：卡片挂这么久还没人点，就当交回终端，免得一直挂在屏幕上。
+const PENDING_TTL: Duration = Duration::from_secs(130);
 
 /// 岛上要知道的事：该显示一张卡片，或者该把某张收掉。
 #[derive(Debug, Clone, PartialEq)]
@@ -40,9 +45,17 @@ pub(crate) enum ApprovalEvent {
 
 pub(crate) type Notify = Arc<dyn Fn(ApprovalEvent) + Send + Sync>;
 
+/// 异步模式的账本：哪些请求在等、哪些已经有结果但插件还没来取。
+#[derive(Default)]
+struct AsyncState {
+    pending: std::collections::HashMap<u64, Instant>,
+    results: std::collections::HashMap<u64, (Outcome, Instant)>,
+}
+
 /// 监听线程、请求线程和界面共用的一份状态。
 pub(crate) struct Shared {
     queue: Mutex<Queue>,
+    async_state: Mutex<AsyncState>,
     changed: Condvar,
     /// 关掉时：请求立刻交回终端，装着的钩子不花任何代价。
     enabled: AtomicBool,
@@ -56,12 +69,77 @@ impl Shared {
         self.queue.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn async_state(&self) -> MutexGuard<'_, AsyncState> {
+        self.async_state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub fn set_enabled(&self, enabled: bool) {
         self.enabled.store(enabled, Ordering::Relaxed);
     }
 
+    /// 异步请求入账：卡片照常显示，但没有线程等它，结果要等插件来取。
+    pub fn queue_async(&self, id: u64, requested: ApprovalRequest) {
+        self.async_state().pending.insert(id, Instant::now());
+        (self.notify)(ApprovalEvent::Requested(requested));
+    }
+
+    /// 插件来取结果：还没决定给 None，决定了把结果交给它并销账。
+    pub fn take_result(&self, id: u64) -> Option<Option<Outcome>> {
+        self.sweep_async();
+        let mut state = self.async_state();
+        if let Some((outcome, _)) = state.results.remove(&id) {
+            return Some(Some(outcome));
+        }
+        state.pending.contains_key(&id).then_some(None)
+    }
+
+    /// 丢掉过期的东西：结果留 10 分钟；卡片挂过 130 秒当交回终端。
+    fn sweep_async(&self) {
+        let mut state = self.async_state();
+        state.results.retain(|_, (_, at)| at.elapsed() < RESULT_TTL);
+        let expired: Vec<u64> = state
+            .pending
+            .iter()
+            .filter(|(_, at)| at.elapsed() >= PENDING_TTL)
+            .map(|(id, _)| *id)
+            .collect();
+        if expired.is_empty() {
+            return;
+        }
+        for id in &expired {
+            state.pending.remove(id);
+        }
+        drop(state);
+        // 先把卡片收掉，再记结果：锁顺序始终是 queue → async_state。
+        for id in expired {
+            let next = self.queue().remove(id);
+            self.async_state().results.insert(id, (Outcome { decision: Decision::Terminal, message: None, answers: None }, Instant::now()));
+            if let Some(next) = next {
+                (self.notify)(ApprovalEvent::Requested(next));
+            }
+        }
+    }
+
     pub fn decide(&self, id: u64, outcome: Outcome) -> Result<(), String> {
-        self.queue().decide(id, outcome)?;
+        let asynchronous = self.async_state().pending.contains_key(&id);
+        let next = {
+            let mut queue = self.queue();
+            queue.decide(id, outcome.clone())?;
+            // 异步请求没有等待线程：卡片当场收掉，结果留着等插件来取。
+            if asynchronous {
+                queue.remove(id)
+            } else {
+                None
+            }
+        };
+        if asynchronous {
+            let mut state = self.async_state();
+            state.pending.remove(&id);
+            state.results.insert(id, (outcome, Instant::now()));
+        }
+        if let Some(next) = next {
+            (self.notify)(ApprovalEvent::Requested(next));
+        }
         self.changed.notify_all();
         Ok(())
     }
@@ -111,6 +189,7 @@ pub(crate) fn listen(
         .port();
     let shared = Arc::new(Shared {
         queue: Mutex::new(Queue::default()),
+        async_state: Mutex::new(AsyncState::default()),
         changed: Condvar::new(),
         enabled: AtomicBool::new(false),
         token,
@@ -151,10 +230,29 @@ fn answer(shared: &Shared, stream: &TcpStream, port: u16) -> Result<Option<Strin
         return Err(HttpError { status: 405, message: "只接受 POST。" });
     }
     let route = route(&request.path);
-    if route.is_none() && request.path != ACTIVITY_PATH && request.path != DSH_ACTIVITY_PATH {
+    if route.is_none()
+        && request.path != ACTIVITY_PATH
+        && request.path != DSH_ACTIVITY_PATH
+        && request.path != DSH_RESULT_PATH
+    {
         return Err(HttpError { status: 404, message: "不认识的路径。" });
     }
     check_access(&request, &shared.token, port)?;
+    if request.path == DSH_RESULT_PATH {
+        let body: serde_json::Value =
+            serde_json::from_slice(&request.body).map_err(|_| HttpError { status: 400, message: "请求体不是 JSON。" })?;
+        let id = body
+            .get("id")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or(HttpError { status: 400, message: "缺少 id。" })?;
+        return Ok(Some(match shared.take_result(id) {
+            // 异步模式下插件手里本来就有自己的 `suggestions`，不用岛仔再回传一遍。
+            Some(Some(outcome)) => dsh_result(Some(outcome.decision), outcome.message.as_deref(), None),
+            Some(None) => dsh_result(None, None, None),
+            None => return Err(HttpError { status: 404, message: "这个请求已经过期或者不存在。" }),
+        }));
+    }
+
     let Some((agent, kind)) = route else {
         // 活动事件：立刻回答；它们都在后台跑，不读回任何东西。
         let (agent, activity) = if request.path == DSH_ACTIVITY_PATH {
@@ -168,11 +266,14 @@ fn answer(shared: &Shared, stream: &TcpStream, port: u16) -> Result<Option<Strin
         return Ok(Some("{}".to_string()));
     };
     // DSH 插件用自己的一套字段；版本不认识就明确拒绝，让插件回落。
+    let mut asynchronous = false;
     let input = if kind == Kind::DshPermission {
-        let (input, version, _) = HookInput::parse_dsh(&request.body).map_err(|message| HttpError { status: 400, message })?;
+        let (input, version, async_mode, _) =
+            HookInput::parse_dsh(&request.body).map_err(|message| HttpError { status: 400, message })?;
         if version != 1 {
             return Err(HttpError { status: 400, message: "不支持的 apiVersion。" });
         }
+        asynchronous = async_mode;
         input
     } else {
         HookInput::parse(&request.body).map_err(|message| HttpError { status: 400, message })?
@@ -200,6 +301,11 @@ fn answer(shared: &Shared, stream: &TcpStream, port: u16) -> Result<Option<Strin
     let suggestions = input.permission_suggestions.clone();
     let tool_input = input.tool_input.clone();
     let (request, shown) = shared.queue().push(agent, kind, input, unix_millis());
+    if asynchronous {
+        // 卡片照常显示；插件立刻拿到 id，之后用 /dsh/permission-result 取结果。
+        shared.queue_async(request.id, request.clone());
+        return Ok(Some(dsh_queued(request.id)));
+    }
     if shown {
         (shared.notify)(ApprovalEvent::Requested(request.clone()));
     }
