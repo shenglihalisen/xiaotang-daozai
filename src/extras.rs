@@ -2314,6 +2314,13 @@ impl App {
                             });
                             ui.add_space(6.0);
                             setting_row(ui,"快捷翻译","Ctrl+Shift+F 打开翻译窗口；方向自动判断，默认走免密钥通道，不需要配置账号",&mut self.settings.translation);
+                            settings_hint(ui,crate::translation::status_line());
+                            ui.horizontal(|ui|{
+                                if ui.button("打开翻译窗口").on_hover_text("热键被别的程序占用时用这个").clicked() {
+                                    self.translation.open();
+                                    ui.ctx().request_repaint();
+                                }
+                            });
                             settings_hint(ui,"窗口里按 Ctrl+Enter 翻译，可一键复制译文");
                         });
                         settings_card(ui,|ui|{

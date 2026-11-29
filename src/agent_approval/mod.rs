@@ -51,6 +51,8 @@ static SERVICE: OnceLock<Service> = OnceLock::new();
 
 /// 快捷键只在卡片已经能点的时候算数。
 static HOTKEYS_ARMED: AtomicBool = AtomicBool::new(false);
+/// 在共用热键模块里的登记号：审批占 1，翻译占 2，互不覆盖。
+const HOTKEY_OWNER: u32 = 1;
 /// 卡片三个动作的组合键编号（`Ctrl+Alt+Y` / `N` / `T`）。
 const ALLOW_HOTKEY: u32 = 0x5301;
 const DENY_HOTKEY: u32 = 0x5302;
@@ -88,27 +90,31 @@ pub fn start(ctx: egui::Context) -> Result<(), String> {
     if changed {
         config::save_config(&path, &saved)?;
     }
-    crate::hotkeys::set_handler(Arc::new(|id| {
-        if !HOTKEYS_ARMED.load(Ordering::Relaxed) {
-            return;
-        }
-        let decision = match id {
-            ALLOW_HOTKEY => Decision::Allow,
-            DENY_HOTKEY => Decision::Deny,
-            TERMINAL_HOTKEY => Decision::Terminal,
-            _ => return,
-        };
-        if let Ok(Some(request)) = pending_first() {
-            let _ = decide(request.id, decision, None, None);
-        }
-    }));
+    // 每个动作单独登记，别的模块登记自己的不会把这三个顶掉。
+    for (id, decision) in [
+        (ALLOW_HOTKEY, Decision::Allow),
+        (DENY_HOTKEY, Decision::Deny),
+        (TERMINAL_HOTKEY, Decision::Terminal),
+    ] {
+        crate::hotkeys::set_action(
+            id,
+            Arc::new(move || {
+                if !HOTKEYS_ARMED.load(Ordering::Relaxed) {
+                    return;
+                }
+                if let Ok(Some(request)) = pending_first() {
+                    let _ = decide(request.id, decision, None, None);
+                }
+            }),
+        );
+    }
     let _ = SERVICE.set(Service { shared, port, token: saved.token });
     Ok(())
 }
 
 /// 把每个等待中的请求交回终端；岛仔退出时调用。
 pub fn shutdown() {
-    crate::hotkeys::set_bindings(Vec::new());
+    crate::hotkeys::set_bindings(HOTKEY_OWNER, Vec::new());
     if let Some(service) = SERVICE.get() {
         service.shared.shut_down();
     }
@@ -199,7 +205,7 @@ impl ApprovalUi {
             if self.open {
                 self.open = false;
                 self.placed = false;
-                crate::hotkeys::set_bindings(Vec::new());
+                crate::hotkeys::set_bindings(HOTKEY_OWNER, Vec::new());
             }
             return;
         };
@@ -259,7 +265,7 @@ impl ApprovalUi {
         // 卡片能点了才收快捷键；收起或换张卡时先松开，避免误触上一条决定。
         let armed = self.card.armed_now(ctx.input(|input| input.time));
         HOTKEYS_ARMED.store(armed, Ordering::Relaxed);
-        crate::hotkeys::set_bindings(if armed {
+        crate::hotkeys::set_bindings(HOTKEY_OWNER, if armed {
             vec![
                 Binding::new(ALLOW_HOTKEY, true, true, false, VK_Y),
                 Binding::new(DENY_HOTKEY, true, true, false, VK_N),

@@ -18,6 +18,8 @@ pub use free::Outcome;
 
 /// 打开/关闭翻译窗口的组合键编号。
 const TOGGLE_HOTKEY: u32 = 0x5401;
+/// 在共用热键模块里的登记号：审批占 1，翻译占 2。
+const HOTKEY_OWNER: u32 = 2;
 const VK_F: u32 = 0x46;
 
 static TOGGLE_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -27,15 +29,15 @@ static CONTEXT: OnceLock<egui::Context> = OnceLock::new();
 /// 注册快捷键。由 `App::new` 调一次。
 pub fn init(ctx: &egui::Context) {
     let _ = CONTEXT.set(ctx.clone());
-    crate::hotkeys::set_handler(std::sync::Arc::new(|id| {
-        if id != TOGGLE_HOTKEY {
-            return;
-        }
-        TOGGLE_REQUESTED.store(true, Ordering::Relaxed);
-        if let Some(ctx) = CONTEXT.get() {
-            ctx.request_repaint();
-        }
-    }));
+    crate::hotkeys::set_action(
+        TOGGLE_HOTKEY,
+        std::sync::Arc::new(|| {
+            TOGGLE_REQUESTED.store(true, Ordering::Relaxed);
+            if let Some(ctx) = CONTEXT.get() {
+                ctx.request_repaint();
+            }
+        }),
+    );
     apply_bindings();
 }
 
@@ -48,9 +50,24 @@ pub fn set_enabled(enabled: bool) {
 
 fn apply_bindings() {
     if ENABLED.load(Ordering::Relaxed) {
-        crate::hotkeys::set_bindings(vec![crate::hotkeys::Binding::new(TOGGLE_HOTKEY, true, false, true, VK_F)]);
+        crate::hotkeys::set_bindings(
+            HOTKEY_OWNER,
+            vec![crate::hotkeys::Binding::new(TOGGLE_HOTKEY, true, false, true, VK_F)],
+        );
     } else {
-        crate::hotkeys::set_bindings(Vec::new());
+        crate::hotkeys::set_bindings(HOTKEY_OWNER, Vec::new());
+    }
+}
+
+/// 设置页显示的一行：热键到底注册上了没有。
+pub fn status_line() -> &'static str {
+    if !ENABLED.load(Ordering::Relaxed) {
+        return "快捷翻译已关闭";
+    }
+    if crate::hotkeys::is_registered(TOGGLE_HOTKEY) {
+        "热键 Ctrl+Shift+F 已就绪"
+    } else {
+        "热键 Ctrl+Shift+F 被别的程序占用，点下面按钮也能打开"
     }
 }
 
@@ -72,6 +89,12 @@ pub struct Ui {
 impl Ui {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 从设置页的按钮打开（热键被占用时的备用入口）。
+    pub fn open(&mut self) {
+        self.open = true;
+        self.placing = false;
     }
 
     /// 窗口开着没有。
