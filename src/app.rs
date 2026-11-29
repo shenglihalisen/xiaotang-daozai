@@ -1063,9 +1063,12 @@ impl App {
         });
         let settings = model::Settings::load();
         // 审批端点：装着的钩子随时可能打进来，所以早点起。开关由设置决定。
+        // 测试里不起：界面用例会反复 new App，端点会把配置写进真实目录。
+        #[cfg(not(test))]
         if let Err(error) = crate::agent_approval::start(ctx.clone()) {
             eprintln!("审批端点没起来：{error}");
         }
+        #[cfg(not(test))]
         crate::translation::init(ctx);
         let clipboard_on = settings.clipboard_history;
         let (bw, bh) = if settings.minimal { (BAR_W_MIN, BAR_H_MIN) } else { (BAR_W, BAR_H) };

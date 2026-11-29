@@ -18,6 +18,7 @@ mod queue;
 mod server;
 
 use std::{
+    path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, OnceLock,
@@ -324,6 +325,23 @@ mod tests {
         assert!(line.contains("端口") || line.contains("没有启动"));
     }
 
+    /// 端点会把配置写到 `config_dir()`；用例一律指到临时目录，不碰真实配置。
+    struct TempData(PathBuf);
+
+    impl Drop for TempData {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temp_data(name: &str) -> TempData {
+        let dir = std::env::temp_dir().join(format!("daozai-approval-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        std::env::set_var("DAOZAI_DATA_DIR", &dir);
+        TempData(dir)
+    }
+
     /// 真起端点、真发一条钩子请求、真点一次允许，看 agent 那头收到什么。
     fn post_hook(port: u16, token: &str, path: &str, body: &str) -> String {
         use std::io::{Read, Write};
@@ -354,6 +372,7 @@ mod tests {
 
     #[test]
     fn a_hook_request_waits_for_the_card_and_gets_the_decision() {
+        let _data = temp_data("e2e");
         start(egui::Context::default()).expect("起端点");
         let endpoint = endpoint().expect("端点");
         set_enabled(true);
@@ -379,6 +398,7 @@ mod tests {
 
     #[test]
     fn with_approvals_off_the_hook_is_handed_back_at_once() {
+        let _data = temp_data("off");
         start(egui::Context::default()).expect("起端点");
         let endpoint = endpoint().expect("端点");
         set_enabled(false);
@@ -392,6 +412,7 @@ mod tests {
 
     #[test]
     fn a_request_without_the_token_is_refused() {
+        let _data = temp_data("token");
         start(egui::Context::default()).expect("起端点");
         let endpoint = endpoint().expect("端点");
         set_enabled(true);
@@ -404,6 +425,7 @@ mod tests {
 
     #[test]
     fn starting_twice_is_harmless() {
+        let _data = temp_data("twice");
         let ctx = egui::Context::default();
         let first = start(ctx.clone());
         let second = start(ctx);
