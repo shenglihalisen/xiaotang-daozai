@@ -214,7 +214,7 @@ pub fn card_ui(
                     let (rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
                     ui.painter().circle_filled(rect.center(), 3.0, p.dot);
                     let label = match request.kind {
-                        Kind::Question => "等待回答",
+                        Kind::Question | Kind::DshQuestion => "等待回答",
                         _ => "等待审批",
                     };
                     ui.label(RichText::new(label).size(13.0).line_height(Some(18.0)).color(p.accent));
@@ -266,7 +266,7 @@ pub fn card_ui(
                             );
                         }
                     }
-                    Kind::Question => {
+                    Kind::Question | Kind::DshQuestion => {
                         action = question_body(ui, &parse_questions(&request.tool_input), armed, &mut state.picks, &p);
                     }
                 }
@@ -277,7 +277,7 @@ pub fn card_ui(
             .inner_margin(egui::Margin { left: 16, right: 16, top: 14, bottom: 14 })
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                if request.kind != Kind::Question {
+                if !matches!(request.kind, Kind::Question | Kind::DshQuestion) {
                     let rule = always_allow_rule(request.permission_suggestions.as_ref());
                     action = permission_buttons(
                         ui,

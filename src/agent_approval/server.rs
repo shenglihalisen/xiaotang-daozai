@@ -17,9 +17,9 @@ use std::{
 
 use super::{
     decision::{
-        dsh_queued, dsh_response, dsh_result, hook_response, parse_dsh_activity, question_response,
-        route, Activity, Agent, Decision, HookInput, Kind, ACTIVITY_PATH, DSH_ACTIVITY_PATH,
-        DSH_RESULT_PATH,
+        dsh_answer_response, dsh_queued, dsh_response, dsh_result, hook_response, parse_dsh_activity,
+        parse_dsh_question, question_response, route, Activity, Agent, Decision, HookInput, Kind,
+        ACTIVITY_PATH, DSH_ACTIVITY_PATH, DSH_QUESTION_PATH, DSH_RESULT_PATH,
     },
     http::{check_access, read_request, write_response, HttpError},
     queue::{ApprovalRequest, CloseReason, Outcome, Queue},
@@ -234,6 +234,7 @@ fn answer(shared: &Shared, stream: &TcpStream, port: u16) -> Result<Option<Strin
         && request.path != ACTIVITY_PATH
         && request.path != DSH_ACTIVITY_PATH
         && request.path != DSH_RESULT_PATH
+        && request.path != DSH_QUESTION_PATH
     {
         return Err(HttpError { status: 404, message: "不认识的路径。" });
     }
@@ -267,7 +268,14 @@ fn answer(shared: &Shared, stream: &TcpStream, port: u16) -> Result<Option<Strin
     };
     // DSH 插件用自己的一套字段；版本不认识就明确拒绝，让插件回落。
     let mut asynchronous = false;
-    let input = if kind == Kind::DshPermission {
+    let input = if kind == Kind::DshQuestion {
+        let (input, version) =
+            parse_dsh_question(&request.body).map_err(|message| HttpError { status: 400, message })?;
+        if version != 1 {
+            return Err(HttpError { status: 400, message: "不支持的 apiVersion。" });
+        }
+        input
+    } else if kind == Kind::DshPermission {
         let (input, version, async_mode, _) =
             HookInput::parse_dsh(&request.body).map_err(|message| HttpError { status: 400, message })?;
         if version != 1 {
@@ -285,7 +293,7 @@ fn answer(shared: &Shared, stream: &TcpStream, port: u16) -> Result<Option<Strin
     let question_elsewhere = match kind {
         Kind::Permission => input.is_question(),
         Kind::Question => !input.is_question(),
-        Kind::DshPermission => false,
+        Kind::DshPermission | Kind::DshQuestion => false,
     };
     let hand_back = !shared.enabled.load(Ordering::Relaxed)
         || question_elsewhere
@@ -294,6 +302,7 @@ fn answer(shared: &Shared, stream: &TcpStream, port: u16) -> Result<Option<Strin
         // DSH 插件不认识 `{}`：明确告诉它「这次岛上没参与」，它必须回落。
         return Ok(Some(match kind {
             Kind::DshPermission => dsh_response(None, None, None),
+            Kind::DshQuestion => dsh_answer_response(None),
             _ => "{}".to_string(),
         }));
     }
@@ -336,6 +345,13 @@ fn answer(shared: &Shared, stream: &TcpStream, port: u16) -> Result<Option<Strin
         Kind::DshPermission => {
             let message = outcome.as_ref().and_then(|outcome| outcome.message.as_deref());
             dsh_response(decision, message, suggestions.as_ref())
+        }
+        Kind::DshQuestion => {
+            let answers = outcome
+                .as_ref()
+                .filter(|_| decision == Some(Decision::Answer))
+                .and_then(|outcome| outcome.answers.as_ref());
+            dsh_answer_response(answers)
         }
     }))
 }

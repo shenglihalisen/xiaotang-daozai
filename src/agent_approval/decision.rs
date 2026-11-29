@@ -30,6 +30,8 @@ pub enum Kind {
     Question,
     /// DSH 插件发来的审批：请求体与回答都是中性的 `decision`，不是 Claude Code 的钩子格式。
     DshPermission,
+    /// DSH 插件发来的提问：内部复用提问卡片，回答是 `{"answers":{…}}`。
+    DshQuestion,
 }
 
 /// Claude Code 的 `PreToolUse`（AskUserQuestion）钩子往哪发。
@@ -41,6 +43,8 @@ pub(crate) const ACTIVITY_PATH: &str = "/claude/activity";
 pub(crate) const DSH_ACTIVITY_PATH: &str = "/dsh/activity";
 /// 异步模式的结果查询：插件 POST `{"id":N}`，拿 `{"pending":true}` 或 `{"decision":"…"}`。
 pub(crate) const DSH_RESULT_PATH: &str = "/dsh/permission-result";
+/// DSH 插件的提问：DSH 问「选 A 还是 B」，用户在岛上或表上选。
+pub(crate) const DSH_QUESTION_PATH: &str = "/dsh/question";
 
 /// 一个端点路径对应哪个 agent、哪种请求。
 pub(crate) fn route(path: &str) -> Option<(Agent, Kind)> {
@@ -49,6 +53,7 @@ pub(crate) fn route(path: &str) -> Option<(Agent, Kind)> {
         "/codex/permission-request" => Some((Agent::Codex, Kind::Permission)),
         "/dsh/permission-request" => Some((Agent::Dsh, Kind::DshPermission)),
         QUESTION_PATH => Some((Agent::ClaudeCode, Kind::Question)),
+        DSH_QUESTION_PATH => Some((Agent::Dsh, Kind::DshQuestion)),
         _ => None,
     }
 }
@@ -188,7 +193,7 @@ impl Decision {
     pub(crate) fn fits(self, kind: Kind) -> bool {
         match kind {
             Kind::Permission | Kind::DshPermission => self != Self::Answer,
-            Kind::Question => matches!(self, Self::Answer | Self::Terminal),
+            Kind::Question | Kind::DshQuestion => matches!(self, Self::Answer | Self::Terminal),
         }
     }
 }
@@ -240,6 +245,60 @@ pub(crate) fn question_response(answers: Option<&Answers>, tool_input: &Value) -
 
 /// DSH 插件的回答：中性 `decision`，由插件翻译成 DSH 自己的审批结果。
 /// `terminal` 表示这次岛上没参与，插件必须回落到 DSH 原生审批。
+/// DSH 插件的提问：`{apiVersion, sessionId, cwd?, questions:[{header,question,options,multiSelect}]}`。
+/// 内部转成 Claude 的 `toolInput.questions` 形状，复用同一张提问卡片。
+pub(crate) fn parse_dsh_question(body: &[u8]) -> Result<(HookInput, u32), &'static str> {
+    let input: Value = serde_json::from_slice(body).map_err(|_| "请求体不是 JSON。")?;
+    let version = input.get("apiVersion").and_then(Value::as_u64).unwrap_or(0);
+    let text = |key: &str| input.get(key).and_then(Value::as_str).filter(|value| !value.is_empty()).map(str::to_string);
+    let questions = input.get("questions").and_then(Value::as_array).cloned().ok_or("缺少 questions。")?;
+    if questions.is_empty() {
+        return Err("questions 不能为空。");
+    }
+    // 选项允许写成纯字符串，卡片层要的是 {label, description}。
+    let normalized: Vec<Value> = questions
+        .into_iter()
+        .map(|question| {
+            let options = question
+                .get("options")
+                .and_then(Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .map(|option| match option {
+                            Value::String(label) => json!({ "label": label, "description": "" }),
+                            other => other.clone(),
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            json!({
+                "header": question.get("header").and_then(Value::as_str).unwrap_or_default(),
+                "question": question.get("question").and_then(Value::as_str).unwrap_or_default(),
+                "multiSelect": question.get("multiSelect").and_then(Value::as_bool).unwrap_or(false),
+                "options": options,
+            })
+        })
+        .collect();
+    let parsed = HookInput {
+        session_id: text("sessionId").ok_or("缺少 sessionId。")?,
+        cwd: text("cwd"),
+        tool_name: "AskUserQuestion".to_string(),
+        tool_input: json!({ "questions": normalized }),
+        permission_suggestions: None,
+        agent_id: None,
+        summary: text("summary"),
+    };
+    Ok((parsed, u32::try_from(version).unwrap_or(0)))
+}
+
+/// DSH 提问的回答：`{"answers":{问题:答案}}`；没答（超时/去终端）回 `{"terminal":true}`。
+pub(crate) fn dsh_answer_response(answers: Option<&Answers>) -> String {
+    match answers.filter(|answers| !answers.is_empty()) {
+        Some(answers) => json!({ "answers": answers }).to_string(),
+        None => json!({ "terminal": true }).to_string(),
+    }
+}
+
 pub(crate) fn dsh_response(decision: Option<Decision>, message: Option<&str>, suggestions: Option<&Value>) -> String {
     let decision = match decision {
         None | Some(Decision::Terminal | Decision::Answer) => "terminal",
@@ -416,6 +475,40 @@ mod tests {
     }
 
     #[test]
+    fn a_dsh_question_is_parsed_into_the_shared_shape() {
+        let body = r#"{"apiVersion":1,"sessionId":"s","questions":[
+            {"header":"部署","question":"用哪种方式？","options":["直接覆盖","先备份"],"multiSelect":false},
+            {"header":"范围","question":"影响哪些？","options":[{"label":"桌面","description":"只改桌面"}],"multiSelect":true}]}"#;
+        let (input, version) = parse_dsh_question(body.as_bytes()).expect("解析");
+        assert_eq!(version, 1);
+        assert_eq!(input.session_id, "s");
+        assert_eq!(input.tool_name, "AskUserQuestion");
+        let questions = super::super::preview::parse_questions(&input.tool_input);
+        assert_eq!(questions.len(), 2);
+        assert_eq!(questions[0].question, "用哪种方式？");
+        assert_eq!(questions[0].options[0].0, "直接覆盖", "纯字符串选项要补成 label");
+        assert!(questions[1].multi_select);
+        assert_eq!(questions[1].options[0].1, "只改桌面");
+    }
+
+    #[test]
+    fn a_dsh_question_needs_questions_and_a_session() {
+        assert!(parse_dsh_question(br#"{"apiVersion":1,"sessionId":"s"}"#).is_err());
+        assert!(parse_dsh_question(br#"{"apiVersion":1,"sessionId":"s","questions":[]}"#).is_err());
+        assert!(parse_dsh_question(br#"{"apiVersion":1,"questions":[{"question":"q"}]}"#).is_err());
+    }
+
+    #[test]
+    fn dsh_answers_are_neutral_or_terminal() {
+        let mut answers = Answers::new();
+        answers.insert("用哪种方式？".into(), "先备份".into());
+        let body: Value = serde_json::from_str(&dsh_answer_response(Some(&answers))).expect("JSON");
+        assert_eq!(body["answers"]["用哪种方式？"], "先备份");
+        let terminal: Value = serde_json::from_str(&dsh_answer_response(None)).expect("JSON");
+        assert_eq!(terminal["terminal"], true);
+    }
+
+    #[test]
     fn dsh_activity_is_parsed_in_its_own_shape() {
         let turn = parse_dsh_activity(br#"{"sessionId":"s","settled":"turn"}"#).expect("解析").expect("有事件");
         assert_eq!(turn.settled, Settled::Turn);
@@ -432,6 +525,7 @@ mod tests {
         assert_eq!(route("/codex/permission-request"), Some((Agent::Codex, Kind::Permission)));
         assert_eq!(route(QUESTION_PATH), Some((Agent::ClaudeCode, Kind::Question)));
         assert_eq!(route("/dsh/permission-request"), Some((Agent::Dsh, Kind::DshPermission)));
+        assert_eq!(route(DSH_QUESTION_PATH), Some((Agent::Dsh, Kind::DshQuestion)));
         assert_eq!(route(ACTIVITY_PATH), None);
         assert_eq!(route(DSH_ACTIVITY_PATH), None);
         assert_eq!(route("/claude/nope"), None);
