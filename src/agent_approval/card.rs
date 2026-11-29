@@ -58,6 +58,8 @@ pub struct CardState {
     id: Option<u64>,
     armed_at: Option<f64>,
     expanded: bool,
+    /// 说明那一段（13px 灰字）是否点开了。
+    note_open: bool,
     deny_open: bool,
     deny_text: String,
     picks: Vec<Pick>,
@@ -72,6 +74,7 @@ impl CardState {
         self.id = Some(id);
         self.armed_at = Some(now + ARM_DELAY_SECS);
         self.expanded = false;
+        self.note_open = false;
         self.deny_open = false;
         self.deny_text.clear();
         self.picks.clear();
@@ -251,13 +254,7 @@ pub fn card_ui(
                             .selectable(true),
                         );
                         if let Some(note) = note {
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(note).size(13.0).line_height(Some(20.0)).color(p.secondary),
-                                )
-                                .wrap()
-                                .selectable(true),
-                            );
+                            note_block(ui, &note, &mut state.note_open, &p);
                         }
                         command_block(ui, &command_text(request, &preview), &mut state.expanded, &p);
                         if state.deny_open {
@@ -345,12 +342,42 @@ fn command_text(request: &ApprovalRequest, preview: &ApprovalPreview) -> String 
     }
 }
 
+/// 说明：13px/20 的灰字，默认只露两行，点一下展开。
+///
+/// 审批理由常常是一整段话，原样铺开会把卡片拉得很长；两行够判断「要不要看下去」。
+fn note_block(ui: &mut egui::Ui, text: &str, expanded: &mut bool, p: &Palette) {
+    const LINE_H: f32 = 20.0;
+    const COLLAPSED_LINES: f32 = 2.0;
+    let max_height = if *expanded { 240.0 } else { LINE_H * COLLAPSED_LINES };
+    let output = egui::ScrollArea::vertical()
+        .id_salt("approval-note")
+        .max_height(max_height)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.add(
+                egui::Label::new(RichText::new(text).size(13.0).line_height(Some(LINE_H)).color(p.secondary))
+                    .wrap()
+                    .selectable(true),
+            )
+        });
+    // 只有真的被裁掉才让它可点，短句子不该出现「展开」的错觉。
+    let clipped = output.content_size.y > max_height + 1.0;
+    let response = output.inner.interact(egui::Sense::click());
+    if clipped && response.clicked() {
+        *expanded = !*expanded;
+    }
+    if clipped {
+        response.on_hover_text(if *expanded { "点一下收起" } else { "点一下看完整理由" });
+    }
+}
+
 /// 命令：等宽 13px、`label-tertiary`、**没有底色**，和 DSH 的 `.command` 一致。
 fn command_block(ui: &mut egui::Ui, text: &str, expanded: &mut bool, p: &Palette) {
     if text.trim().is_empty() {
         return;
     }
-    let max_height = if *expanded { 260.0 } else { 108.0 };
+    let max_height = if *expanded { 260.0 } else { 74.0 };
     let response = egui::ScrollArea::vertical()
         .id_salt("approval-command")
         .max_height(max_height)
