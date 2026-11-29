@@ -16,7 +16,10 @@ use std::{
 };
 
 use super::{
-    decision::{hook_response, question_response, route, Activity, Agent, Decision, HookInput, Kind, ACTIVITY_PATH},
+    decision::{
+        dsh_response, hook_response, parse_dsh_activity, question_response, route, Activity, Agent,
+        Decision, HookInput, Kind, ACTIVITY_PATH, DSH_ACTIVITY_PATH,
+    },
     http::{check_access, read_request, write_response, HttpError},
     queue::{ApprovalRequest, CloseReason, Outcome, Queue},
 };
@@ -148,19 +151,32 @@ fn answer(shared: &Shared, stream: &TcpStream, port: u16) -> Result<Option<Strin
         return Err(HttpError { status: 405, message: "只接受 POST。" });
     }
     let route = route(&request.path);
-    if route.is_none() && request.path != ACTIVITY_PATH {
+    if route.is_none() && request.path != ACTIVITY_PATH && request.path != DSH_ACTIVITY_PATH {
         return Err(HttpError { status: 404, message: "不认识的路径。" });
     }
     check_access(&request, &shared.token, port)?;
     let Some((agent, kind)) = route else {
-        // ACTIVITY_PATH：立刻回答；这个钩子在后台跑，不读回任何东西。
-        let activity = Activity::parse(&request.body).map_err(|message| HttpError { status: 400, message })?;
+        // 活动事件：立刻回答；它们都在后台跑，不读回任何东西。
+        let (agent, activity) = if request.path == DSH_ACTIVITY_PATH {
+            (Agent::Dsh, parse_dsh_activity(&request.body).map_err(|message| HttpError { status: 400, message })?)
+        } else {
+            (Agent::ClaudeCode, Activity::parse(&request.body).map_err(|message| HttpError { status: 400, message })?)
+        };
         if let Some(activity) = activity {
-            shared.settle_elsewhere(Agent::ClaudeCode, &activity);
+            shared.settle_elsewhere(agent, &activity);
         }
         return Ok(Some("{}".to_string()));
     };
-    let input = HookInput::parse(&request.body).map_err(|message| HttpError { status: 400, message })?;
+    // DSH 插件用自己的一套字段；版本不认识就明确拒绝，让插件回落。
+    let input = if kind == Kind::DshPermission {
+        let (input, version, _) = HookInput::parse_dsh(&request.body).map_err(|message| HttpError { status: 400, message })?;
+        if version != 1 {
+            return Err(HttpError { status: 400, message: "不支持的 apiVersion。" });
+        }
+        input
+    } else {
+        HookInput::parse(&request.body).map_err(|message| HttpError { status: 400, message })?
+    };
 
     // 提问也会从 PermissionRequest 过来（PreToolUse 交还之后，或那条钩子没装时）：
     // 立刻让终端去问。反过来，PreToolUse 那条路径只接受 AskUserQuestion，
@@ -168,12 +184,17 @@ fn answer(shared: &Shared, stream: &TcpStream, port: u16) -> Result<Option<Strin
     let question_elsewhere = match kind {
         Kind::Permission => input.is_question(),
         Kind::Question => !input.is_question(),
+        Kind::DshPermission => false,
     };
     let hand_back = !shared.enabled.load(Ordering::Relaxed)
         || question_elsewhere
         || shared.queue().is_shutting_down();
     if hand_back {
-        return Ok(Some("{}".to_string()));
+        // DSH 插件不认识 `{}`：明确告诉它「这次岛上没参与」，它必须回落。
+        return Ok(Some(match kind {
+            Kind::DshPermission => dsh_response(None, None, None),
+            _ => "{}".to_string(),
+        }));
     }
 
     let suggestions = input.permission_suggestions.clone();
@@ -205,6 +226,10 @@ fn answer(shared: &Shared, stream: &TcpStream, port: u16) -> Result<Option<Strin
                 .filter(|_| decision == Some(Decision::Answer))
                 .and_then(|outcome| outcome.answers.as_ref());
             question_response(answers, &tool_input)
+        }
+        Kind::DshPermission => {
+            let message = outcome.as_ref().and_then(|outcome| outcome.message.as_deref());
+            dsh_response(decision, message, suggestions.as_ref())
         }
     }))
 }

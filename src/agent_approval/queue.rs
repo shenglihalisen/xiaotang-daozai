@@ -19,6 +19,8 @@ pub struct ApprovalRequest {
     pub permission_suggestions: Option<Value>,
     /// Unix 毫秒。
     pub received_at: i64,
+    /// 插件自己给的一句话摘要，有就优先显示（DSH 才有）。
+    pub summary: Option<String>,
     /// 发问的子 agent；主 agent 为 None。不显示，只用于匹配。
     pub(crate) agent_id: Option<String>,
 }
@@ -83,6 +85,7 @@ impl Queue {
             tool_input: input.tool_input,
             permission_suggestions: input.permission_suggestions,
             received_at,
+            summary: input.summary,
             agent_id: input.agent_id,
         };
         let shown = !self
@@ -240,6 +243,7 @@ mod tests {
             tool_input: json!({ "command": command }),
             permission_suggestions: None,
             agent_id: None,
+            summary: None,
         }
     }
 

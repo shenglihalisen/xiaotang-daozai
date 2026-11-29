@@ -145,12 +145,14 @@ pub fn card_ui(
         header(ui, request, queued, session_title, &palette);
 
         match request.kind {
-            Kind::Permission => {
+            Kind::Permission | Kind::DshPermission => {
                 let preview = approval_preview(&request.tool_input);
-                if let Some(note) = preview.note.as_deref() {
+                // 插件自己给的摘要比宿主猜的准，优先用它。
+                let text = request.summary.clone().unwrap_or(preview.text);
+                if let Some(note) = preview.note.as_deref().filter(|_| request.summary.is_none()) {
                     ui.label(RichText::new(note).size(12.0).color(palette.muted));
                 }
-                preview_box(ui, &preview.text, preview.kind, &mut state.expanded, &palette);
+                preview_box(ui, &text, preview.kind, &mut state.expanded, &palette);
                 let rule = always_allow_rule(request.permission_suggestions.as_ref());
                 action = permission_buttons(ui, armed, rule.as_deref(), &mut state.deny_open, &mut state.deny_text, &palette);
             }
@@ -189,6 +191,7 @@ fn header(
         // 一个小圆点：审批是琥珀色，提问是蓝色。不用图标字体，免得缺字。
         let color = match request.kind {
             Kind::Permission => Color32::from_rgb(226, 152, 62),
+            Kind::DshPermission => Color32::from_rgb(96, 108, 226),
             Kind::Question => Color32::from_rgb(72, 138, 226),
         };
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), egui::Sense::hover());
@@ -209,7 +212,7 @@ fn header(
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let label = match request.kind {
-                Kind::Permission => tool_label(&request.tool_name),
+                Kind::Permission | Kind::DshPermission => tool_label(&request.tool_name),
                 Kind::Question => "提问".to_string(),
             };
             ui.label(RichText::new(label).size(11.0).color(palette.muted));

@@ -10,6 +10,7 @@ use serde_json::{json, Map, Value};
 pub enum Agent {
     ClaudeCode,
     Codex,
+    Dsh,
 }
 
 impl Agent {
@@ -17,6 +18,7 @@ impl Agent {
         match self {
             Self::ClaudeCode => "Claude Code",
             Self::Codex => "Codex",
+            Self::Dsh => "DSH",
         }
     }
 }
@@ -26,6 +28,8 @@ impl Agent {
 pub enum Kind {
     Permission,
     Question,
+    /// DSH 插件发来的审批：请求体与回答都是中性的 `decision`，不是 Claude Code 的钩子格式。
+    DshPermission,
 }
 
 /// Claude Code 的 `PreToolUse`（AskUserQuestion）钩子往哪发。
@@ -33,12 +37,15 @@ pub(crate) const QUESTION_PATH: &str = "/claude/ask-user-question";
 /// Claude Code 的活动钩子（`PostToolUse`、`Stop` 等）往哪发：会话往前走了，
 /// 说明它等的那张卡片已经在终端里被回答掉了。
 pub(crate) const ACTIVITY_PATH: &str = "/claude/activity";
+/// DSH 插件可选上报的活动事件：会话往前走了，把等着的卡片收掉。
+pub(crate) const DSH_ACTIVITY_PATH: &str = "/dsh/activity";
 
 /// 一个端点路径对应哪个 agent、哪种请求。
 pub(crate) fn route(path: &str) -> Option<(Agent, Kind)> {
     match path {
         "/claude/permission-request" => Some((Agent::ClaudeCode, Kind::Permission)),
         "/codex/permission-request" => Some((Agent::Codex, Kind::Permission)),
+        "/dsh/permission-request" => Some((Agent::Dsh, Kind::DshPermission)),
         QUESTION_PATH => Some((Agent::ClaudeCode, Kind::Question)),
         _ => None,
     }
@@ -50,6 +57,7 @@ impl Agent {
         match self {
             Self::ClaudeCode => "/claude/permission-request",
             Self::Codex => "/codex/permission-request",
+            Self::Dsh => "/dsh/permission-request",
         }
     }
 }
@@ -65,6 +73,8 @@ pub(crate) struct HookInput {
     pub permission_suggestions: Option<Value>,
     /// 发问的子 agent；主 agent 为 None。
     pub agent_id: Option<String>,
+    /// 插件自己给的一句话摘要，有就优先显示（DSH 才有）。
+    pub summary: Option<String>,
 }
 
 impl HookInput {
@@ -79,7 +89,26 @@ impl HookInput {
             permission_suggestions: Some(input["permission_suggestions"].clone())
                 .filter(|value| !value.is_null()),
             agent_id: text("agent_id"),
+            summary: None,
         })
+    }
+
+    /// DSH 插件的请求体：camelCase，字段见 `docs/dsh-plugin-contract.md`。
+    pub(crate) fn parse_dsh(body: &[u8]) -> Result<(Self, u32, Option<Value>), &'static str> {
+        let input: Value = serde_json::from_slice(body).map_err(|_| "请求体不是 JSON。")?;
+        let version = input.get("apiVersion").and_then(Value::as_u64).unwrap_or(0);
+        let text = |key: &str| input.get(key).and_then(Value::as_str).filter(|value| !value.is_empty()).map(str::to_string);
+        let parsed = Self {
+            session_id: text("sessionId").ok_or("缺少 sessionId。")?,
+            cwd: text("cwd"),
+            tool_name: text("toolName").ok_or("缺少 toolName。")?,
+            tool_input: input.get("toolInput").cloned().unwrap_or(Value::Null),
+            permission_suggestions: input.get("suggestions").cloned().filter(|value| !value.is_null()),
+            agent_id: None,
+            summary: text("summary"),
+        };
+        let suggestions = parsed.permission_suggestions.clone();
+        Ok((parsed, u32::try_from(version).unwrap_or(0), suggestions))
     }
 
     /// Claude Code 的 AskUserQuestion，走它的 PreToolUse 钩子回答。
@@ -153,7 +182,7 @@ impl Decision {
     /// `kind` 这种请求接不接受这个决定：提问只能被回答或交还。
     pub(crate) fn fits(self, kind: Kind) -> bool {
         match kind {
-            Kind::Permission => self != Self::Answer,
+            Kind::Permission | Kind::DshPermission => self != Self::Answer,
             Kind::Question => matches!(self, Self::Answer | Self::Terminal),
         }
     }
@@ -202,6 +231,44 @@ pub(crate) fn question_response(answers: Option<&Answers>, tool_input: &Value) -
         }
     })
     .to_string()
+}
+
+/// DSH 插件的回答：中性 `decision`，由插件翻译成 DSH 自己的审批结果。
+/// `terminal` 表示这次岛上没参与，插件必须回落到 DSH 原生审批。
+pub(crate) fn dsh_response(decision: Option<Decision>, message: Option<&str>, suggestions: Option<&Value>) -> String {
+    let decision = match decision {
+        None | Some(Decision::Terminal | Decision::Answer) => "terminal",
+        Some(Decision::Allow) => "allow",
+        Some(Decision::Deny) => "deny",
+        Some(Decision::AllowAlways) => "allowAlways",
+    };
+    let mut body = json!({ "decision": decision });
+    if decision == "deny" {
+        if let Some(message) = message.map(str::trim).filter(|text| !text.is_empty()) {
+            body["message"] = Value::from(message);
+        }
+    }
+    if decision == "allowAlways" {
+        if let Some(suggestions) = suggestions.filter(|value| value.as_array().is_some_and(|list| !list.is_empty())) {
+            body["suggestions"] = suggestions.clone();
+        }
+    }
+    body.to_string()
+}
+
+/// DSH 的活动事件：`{"sessionId":"…","settled":"turn"}` 或 `{"settled":"toolCall","toolName":…,"toolInput":…}`。
+pub(crate) fn parse_dsh_activity(body: &[u8]) -> Result<Option<Activity>, &'static str> {
+    let input: Value = serde_json::from_slice(body).map_err(|_| "请求体不是 JSON。")?;
+    let Some(session_id) = text_field(&input, "sessionId") else { return Ok(None) };
+    let settled = match input.get("settled").and_then(Value::as_str) {
+        Some("turn") => Settled::Turn,
+        Some("toolCall") => Settled::ToolCall {
+            tool_name: text_field(&input, "toolName").ok_or("缺少 toolName。")?,
+            tool_input: input.get("toolInput").cloned().unwrap_or(Value::Null),
+        },
+        _ => return Ok(None),
+    };
+    Ok(Some(Activity { session_id, agent_id: None, settled }))
 }
 
 /// 建议的规则，每条都只在这一轮会话里有效，不写进设置文件。
@@ -272,11 +339,66 @@ mod tests {
     }
 
     #[test]
+    fn a_dsh_request_is_parsed_from_camel_case() {
+        // 路径用正斜杠，避免测试自己陷进转义里。
+        let body = r#"{"apiVersion":1,"sessionId":"ses_1","cwd":"D:/work/demo","toolName":"shell",
+            "toolInput":{"command":"npm test"},"summary":"跑测试","suggestions":["shell:npm test:*"]}"#;
+        let (input, version, suggestions) = HookInput::parse_dsh(body.as_bytes()).expect("解析");
+        assert_eq!(version, 1);
+        assert_eq!(input.session_id, "ses_1");
+        assert_eq!(input.tool_name, "shell");
+        assert_eq!(input.cwd.as_deref(), Some("D:/work/demo"));
+        assert_eq!(input.tool_input["command"], "npm test");
+        assert_eq!(input.summary.as_deref(), Some("跑测试"));
+        assert_eq!(suggestions.unwrap()[0], "shell:npm test:*");
+    }
+
+    #[test]
+    fn a_dsh_request_needs_its_session_and_tool() {
+        assert!(HookInput::parse_dsh(br#"{"apiVersion":1,"toolName":"shell"}"#).is_err());
+        assert!(HookInput::parse_dsh(br#"{"apiVersion":1,"sessionId":"s"}"#).is_err());
+    }
+
+    #[test]
+    fn dsh_answers_are_neutral_decisions() {
+        assert_eq!(dsh_response(Some(Decision::Allow), None, None), r#"{"decision":"allow"}"#);
+        assert_eq!(dsh_response(None, None, None), r#"{"decision":"terminal"}"#);
+        assert_eq!(dsh_response(Some(Decision::Answer), None, None), r#"{"decision":"terminal"}"#);
+
+        let deny: Value = serde_json::from_str(&dsh_response(Some(Decision::Deny), Some("不跑"), None)).expect("JSON");
+        assert_eq!(deny["decision"], "deny");
+        assert_eq!(deny["message"], "不跑");
+
+        let suggestions = json!(["shell:npm test:*"]);
+        let always: Value = serde_json::from_str(&dsh_response(Some(Decision::AllowAlways), None, Some(&suggestions))).expect("JSON");
+        assert_eq!(always["decision"], "allowAlways");
+        assert_eq!(always["suggestions"][0], "shell:npm test:*", "规则原样回传");
+
+        // 没有规则时退化成普通允许，但仍是明确的值。
+        let always: Value = serde_json::from_str(&dsh_response(Some(Decision::AllowAlways), None, None)).expect("JSON");
+        assert_eq!(always["decision"], "allowAlways");
+        assert!(always.get("suggestions").is_none());
+    }
+
+    #[test]
+    fn dsh_activity_is_parsed_in_its_own_shape() {
+        let turn = parse_dsh_activity(br#"{"sessionId":"s","settled":"turn"}"#).expect("解析").expect("有事件");
+        assert_eq!(turn.settled, Settled::Turn);
+        let call = parse_dsh_activity(br#"{"sessionId":"s","settled":"toolCall","toolName":"shell","toolInput":{"command":"ls"}}"#)
+            .expect("解析")
+            .expect("有事件");
+        assert_eq!(call.settled, Settled::ToolCall { tool_name: "shell".into(), tool_input: json!({"command":"ls"}) });
+        assert!(parse_dsh_activity(br#"{"sessionId":"s","settled":"other"}"#).expect("解析").is_none());
+    }
+
+    #[test]
     fn every_path_routes_and_an_unknown_one_does_not() {
         assert_eq!(route("/claude/permission-request"), Some((Agent::ClaudeCode, Kind::Permission)));
         assert_eq!(route("/codex/permission-request"), Some((Agent::Codex, Kind::Permission)));
         assert_eq!(route(QUESTION_PATH), Some((Agent::ClaudeCode, Kind::Question)));
+        assert_eq!(route("/dsh/permission-request"), Some((Agent::Dsh, Kind::DshPermission)));
         assert_eq!(route(ACTIVITY_PATH), None);
+        assert_eq!(route(DSH_ACTIVITY_PATH), None);
         assert_eq!(route("/claude/nope"), None);
     }
 

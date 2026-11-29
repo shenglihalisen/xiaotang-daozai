@@ -208,7 +208,7 @@ impl ApprovalUi {
         // 固定高度，内容在里面滚动：窗口每帧跳高跳低比滚动条烦人得多。
         let size = match request.kind {
             decision::Kind::Question => egui::vec2(440.0, 360.0),
-            decision::Kind::Permission => egui::vec2(440.0, 208.0),
+            decision::Kind::Permission | decision::Kind::DshPermission => egui::vec2(440.0, 208.0),
         };
 
         let id = egui::ViewportId::from_hash_of("daozai-agent-approval");
