@@ -14,6 +14,9 @@
     },
     {
       "name": "system.vibrator"
+    },
+    {
+      "name": "system.storage"
     }
   ],
   "config": {
@@ -21,9 +24,9 @@
     "designWidth": 432
   },
   "router": {
-    "entry": "pages/probe",
+    "entry": "pages/main",
     "pages": {
-      "pages/probe": {
+      "pages/main": {
         "component": "index"
       }
     }

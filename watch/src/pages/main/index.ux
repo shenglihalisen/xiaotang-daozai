@@ -1,0 +1,772 @@
+<template>
+  <div class="app">
+
+    <!-- ============ 未配对：数字键盘输 6 位码 ============ -->
+    <div class="pair" if="{{!paired}}">
+      <text class="pair-title">岛仔 · 配对</text>
+      <text class="pair-host">{{host}}</text>
+      <text class="pair-hint">在电脑上打开 设置 → 通用 → 手表通道，抄下 6 位配对码</text>
+
+      <div class="code-row">
+        <text class="code-cell">{{code0}}</text>
+        <text class="code-cell">{{code1}}</text>
+        <text class="code-cell">{{code2}}</text>
+        <text class="code-cell">{{code3}}</text>
+        <text class="code-cell">{{code4}}</text>
+        <text class="code-cell">{{code5}}</text>
+      </div>
+      <text class="pair-error">{{message}}</text>
+
+      <div class="keys">
+        <input class="key" type="button" value="1" onclick="tapDigit(1)"></input>
+        <input class="key" type="button" value="2" onclick="tapDigit(2)"></input>
+        <input class="key" type="button" value="3" onclick="tapDigit(3)"></input>
+        <input class="key" type="button" value="4" onclick="tapDigit(4)"></input>
+        <input class="key" type="button" value="5" onclick="tapDigit(5)"></input>
+        <input class="key" type="button" value="6" onclick="tapDigit(6)"></input>
+        <input class="key" type="button" value="7" onclick="tapDigit(7)"></input>
+        <input class="key" type="button" value="8" onclick="tapDigit(8)"></input>
+        <input class="key" type="button" value="9" onclick="tapDigit(9)"></input>
+        <input class="key key-rect" type="button" value="删" onclick="tapDelete"></input>
+        <input class="key" type="button" value="0" onclick="tapDigit(0)"></input>
+        <input class="key key-go" type="button" value="配对" onclick="tapPair"></input>
+      </div>
+    </div>
+
+    <!-- ============ 已配对：三页左右滑 ============ -->
+    <div class="main" if="{{paired}}">
+      <div class="topbar">
+        <div class="dot {{pending ? 'dot-warn' : 'dot-idle'}}"></div>
+        <text class="topbar-text">{{pending ? pendingTitle : '没有待处理'}}</text>
+        <text class="topbar-online {{online ? 'online' : 'offline'}}">{{online ? '在线' : '离线'}}</text>
+      </div>
+
+      <swiper class="slides" index="{{page}}" indicator="{{true}}" loop="{{false}}" onchange="onPageChange">
+
+        <!-- 第一页：审批 / 提问 -->
+        <div class="slide">
+          <div class="empty" if="{{!pending}}">
+            <text class="empty-title">没有待处理</text>
+            <text class="empty-hint">AI 要问你的时候会自动出现在这里</text>
+          </div>
+
+          <div class="card" if="{{pending}}">
+            <text class="card-kind">{{pending.kind === 'question' ? '提问' : '审批'}}</text>
+            <text class="card-title">{{pending.title}}</text>
+            <text class="card-command" if="{{pending.command}}">{{pending.command}}</text>
+
+            <!-- 审批：拒绝 / 允许（两段点按防误触） -->
+            <div class="actions" if="{{pending.kind !== 'question'}}">
+              <input class="act act-deny" type="button" value="拒绝" onclick="tapDeny"></input>
+              <input class="act {{confirmAllow ? 'act-confirm' : 'act-allow'}}" type="button"
+                     value="{{confirmAllow ? '再点确认' : '允许'}}" onclick="tapAllow"></input>
+            </div>
+
+            <!-- 提问：选项 + 提交 -->
+            <div class="options" if="{{pending.kind === 'question'}}">
+              <div class="option {{options[0].picked ? 'option-on' : ''}}" if="{{options[0]}}" onclick="tapOption(0)">
+                <text class="option-index">1</text>
+                <text class="option-label">{{options[0].label}}</text>
+              </div>
+              <div class="option {{options[1].picked ? 'option-on' : ''}}" if="{{options[1]}}" onclick="tapOption(1)">
+                <text class="option-index">2</text>
+                <text class="option-label">{{options[1].label}}</text>
+              </div>
+              <div class="option {{options[2].picked ? 'option-on' : ''}}" if="{{options[2]}}" onclick="tapOption(2)">
+                <text class="option-index">3</text>
+                <text class="option-label">{{options[2].label}}</text>
+              </div>
+              <div class="option {{options[3].picked ? 'option-on' : ''}}" if="{{options[3]}}" onclick="tapOption(3)">
+                <text class="option-index">4</text>
+                <text class="option-label">{{options[3].label}}</text>
+              </div>
+              <input class="act act-allow act-submit" type="button" value="提交" onclick="tapSubmit"></input>
+            </div>
+          </div>
+        </div>
+
+        <!-- 第二页：媒体 -->
+        <div class="slide">
+          <div class="empty" if="{{!media}}">
+            <text class="empty-title">电脑没在放歌</text>
+            <text class="empty-hint">播放器一开始播，这里就有了</text>
+          </div>
+          <div class="media" if="{{media}}">
+            <text class="media-title">{{media.title}}</text>
+            <text class="media-artist">{{media.artist}}</text>
+            <progress class="media-progress" percent="{{mediaPercent}}"></progress>
+            <text class="media-time">{{posText}}</text>
+            <div class="media-keys">
+              <input class="media-key" type="button" value="上一首" onclick="tapPrev"></input>
+              <input class="media-key media-key-main" type="button" value="{{media.playing ? '暂停' : '播放'}}" onclick="tapPlay"></input>
+              <input class="media-key" type="button" value="下一首" onclick="tapNext"></input>
+            </div>
+          </div>
+        </div>
+
+        <!-- 第三页：音量 -->
+        <div class="slide">
+          <text class="vol-label">系统音量</text>
+          <text class="vol-value">{{volume.level}}</text>
+          <progress class="vol-progress" percent="{{volume.level}}"></progress>
+          <div class="vol-keys">
+            <input class="vol-key" type="button" value="−" onclick="tapVolDown"></input>
+            <input class="vol-key" type="button" value="＋" onclick="tapVolUp"></input>
+          </div>
+          <input class="vol-mute" type="button" value="{{volume.muted ? '取消静音' : '静音'}}" onclick="tapMute"></input>
+        </div>
+
+      </swiper>
+    </div>
+  </div>
+</template>
+
+<style>
+.app {
+  width: 432px;
+  height: 514px;
+  flex-direction: column;
+  background-color: #0c0d10;
+}
+
+/* ── 配对屏 ───────────────────────────────── */
+.pair {
+  width: 432px;
+  height: 514px;
+  flex-direction: column;
+  align-items: center;
+  padding: 14px 16px 12px 16px;
+}
+.pair-title {
+  color: #e9a63c;
+  font-size: 26px;
+  font-weight: bold;
+}
+.pair-host {
+  color: #6f747b;
+  font-size: 14px;
+  margin-top: 2px;
+}
+.pair-hint {
+  color: #8b9098;
+  font-size: 14px;
+  width: 300px;
+  lines: 2;
+  text-align: center;
+  margin-top: 6px;
+}
+.code-row {
+  flex-direction: row;
+  margin-top: 8px;
+}
+.code-cell {
+  width: 44px;
+  height: 48px;
+  margin: 0 3px 0 3px;
+  background-color: #1b1d22;
+  border-radius: 10px;
+  color: #f2f3f5;
+  font-size: 26px;
+  text-align: center;
+}
+.pair-error {
+  color: #e2603c;
+  font-size: 13px;
+  margin-top: 4px;
+  height: 18px;
+}
+.keys {
+  flex-direction: row;
+  flex-wrap: wrap;
+  width: 332px;
+  margin-top: 4px;
+}
+.key {
+  width: 100px;
+  height: 52px;
+  margin: 4px 5px 4px 5px;
+  background-color: #24262c;
+  color: #eceef1;
+  font-size: 22px;
+  border-radius: 12px;
+}
+.key-rect {
+  background-color: #303239;
+  font-size: 18px;
+}
+.key-go {
+  background-color: #e9a63c;
+  color: #16171b;
+  font-size: 18px;
+  font-weight: bold;
+}
+
+/* ── 主屏 ─────────────────────────────────── */
+.main {
+  width: 432px;
+  height: 514px;
+  flex-direction: column;
+}
+.topbar {
+  height: 44px;
+  flex-direction: row;
+  align-items: center;
+  padding: 0 16px 0 16px;
+}
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 5px;
+  margin-right: 8px;
+}
+.dot-warn {
+  background-color: #e9a63c;
+}
+.dot-idle {
+  background-color: #3c3f46;
+}
+.topbar-text {
+  color: #d6d9dd;
+  font-size: 15px;
+  width: 300px;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.topbar-online {
+  font-size: 12px;
+  width: 40px;
+  text-align: right;
+}
+.online {
+  color: #58c07a;
+}
+.offline {
+  color: #6f747b;
+}
+.slides {
+  width: 432px;
+  height: 470px;
+}
+.slide {
+  width: 432px;
+  height: 470px;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 16px 18px 16px;
+}
+
+/* 空状态 */
+.empty {
+  width: 400px;
+  height: 300px;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+}
+.empty-title {
+  color: #5d6169;
+  font-size: 20px;
+}
+.empty-hint {
+  color: #43464c;
+  font-size: 13px;
+  margin-top: 6px;
+}
+
+/* 审批卡 */
+.card {
+  width: 400px;
+  flex-direction: column;
+  padding: 12px 14px 14px 14px;
+  background-color: #17181d;
+  border-radius: 16px;
+}
+.card-kind {
+  color: #e9a63c;
+  font-size: 12px;
+}
+.card-title {
+  color: #f0f1f3;
+  font-size: 18px;
+  lines: 2;
+  text-overflow: ellipsis;
+  margin-top: 4px;
+}
+.card-command {
+  color: #a8adb5;
+  font-size: 13px;
+  lines: 3;
+  text-overflow: ellipsis;
+  margin-top: 8px;
+  padding: 8px 10px 8px 10px;
+  background-color: #101116;
+  border-radius: 10px;
+}
+.actions {
+  flex-direction: row;
+  margin-top: 14px;
+}
+.act {
+  flex: 1;
+  height: 64px;
+  margin: 0 5px 0 5px;
+  border-radius: 14px;
+  font-size: 19px;
+}
+.act-deny {
+  background-color: #24262c;
+  color: #d6d9dd;
+}
+.act-allow {
+  background-color: #3f8f5e;
+  color: #ffffff;
+}
+.act-confirm {
+  background-color: #e9a63c;
+  color: #16171b;
+  font-weight: bold;
+}
+
+/* 提问选项 */
+.options {
+  flex-direction: column;
+  margin-top: 10px;
+}
+.option {
+  width: 372px;
+  height: 48px;
+  flex-direction: row;
+  align-items: center;
+  margin-bottom: 6px;
+  padding: 0 12px 0 10px;
+  background-color: #1e2027;
+  border-radius: 12px;
+}
+.option-on {
+  background-color: #2c3340;
+}
+.option-index {
+  width: 22px;
+  height: 22px;
+  background-color: #2b2f37;
+  border-radius: 6px;
+  color: #9aa0a8;
+  font-size: 13px;
+  text-align: center;
+  margin-right: 8px;
+}
+.option-label {
+  color: #e7e9ec;
+  font-size: 16px;
+  width: 320px;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.act-submit {
+  height: 56px;
+  margin: 6px 5px 0 5px;
+}
+
+/* 媒体 */
+.media {
+  width: 400px;
+  height: 300px;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 10px;
+}
+.media-title {
+  color: #f0f1f3;
+  font-size: 20px;
+  width: 380px;
+  lines: 2;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+.media-artist {
+  color: #8b9098;
+  font-size: 14px;
+  width: 380px;
+  lines: 1;
+  text-overflow: ellipsis;
+  text-align: center;
+  margin-top: 4px;
+}
+.media-progress {
+  width: 360px;
+  height: 8px;
+  margin-top: 16px;
+  color: #e9a63c;
+  layer-color: #2a2d34;
+}
+.media-time {
+  color: #6f747b;
+  font-size: 12px;
+  margin-top: 6px;
+}
+.media-keys {
+  flex-direction: row;
+  margin-top: 22px;
+}
+.media-key {
+  width: 116px;
+  height: 72px;
+  margin: 0 5px 0 5px;
+  background-color: #1e2027;
+  color: #d6d9dd;
+  font-size: 17px;
+  border-radius: 16px;
+}
+.media-key-main {
+  background-color: #f0f1f3;
+  color: #14151a;
+  font-size: 19px;
+}
+
+/* 音量 */
+.vol-label {
+  color: #8b9098;
+  font-size: 14px;
+  margin-top: 16px;
+}
+.vol-value {
+  color: #f0f1f3;
+  font-size: 72px;
+  font-weight: bold;
+  margin-top: 2px;
+}
+.vol-progress {
+  width: 340px;
+  height: 10px;
+  margin-top: 10px;
+  color: #e9a63c;
+  layer-color: #2a2d34;
+}
+.vol-keys {
+  flex-direction: row;
+  margin-top: 26px;
+}
+.vol-key {
+  width: 140px;
+  height: 84px;
+  margin: 0 8px 0 8px;
+  background-color: #1e2027;
+  color: #eceef1;
+  font-size: 34px;
+  border-radius: 18px;
+}
+.vol-mute {
+  width: 288px;
+  height: 56px;
+  margin-top: 20px;
+  background-color: #24262c;
+  color: #d6d9dd;
+  font-size: 17px;
+  border-radius: 14px;
+}
+</style>
+
+<script>
+import api from '../../common/api.js'
+import vibrator from '@system.vibrator'
+
+/** 允许按钮的两段点按窗口：3 秒内不点第二次就取消。 */
+const CONFIRM_MS = 3000
+
+export default {
+  private: {
+    host: '',
+    paired: false,
+    code: '',
+    message: '',
+    page: 0,
+    online: false,
+    pending: null,
+    pendingTitle: '',
+    options: [],
+    confirmAllow: false,
+    media: null,
+    mediaPercent: 0,
+    posText: '',
+    volume: { level: 0, muted: false },
+    // 定时器与「已选中的选项」在 ViewModel 里显式声明，别指望动态挂属性。
+    timer: null,
+    pickedId: null,
+    pickedLabels: [],
+    code0: '',
+    code1: '',
+    code2: '',
+    code3: '',
+    code4: '',
+    code5: ''
+  },
+
+  onInit() {
+    this.host = api.host()
+    const self = this
+    api.loadToken().then((token) => {
+      self.paired = token !== ''
+      if (self.paired) self.startPolling()
+    })
+    this.syncCodeCells()
+  },
+
+  onShow() {
+    if (this.paired) this.startPolling()
+  },
+
+  onHide() {
+    this.stopPolling()
+  },
+
+  onDestroy() {
+    this.stopPolling()
+  },
+
+  // ── 配对屏 ──────────────────────────────
+  syncCodeCells() {
+    const code = this.code
+    this.code0 = code.length > 0 ? code[0] : '·'
+    this.code1 = code.length > 1 ? code[1] : '·'
+    this.code2 = code.length > 2 ? code[2] : '·'
+    this.code3 = code.length > 3 ? code[3] : '·'
+    this.code4 = code.length > 4 ? code[4] : '·'
+    this.code5 = code.length > 5 ? code[5] : '·'
+  },
+
+  tapDigit(digit) {
+    if (this.code.length >= 6) return
+    this.code = this.code + String(digit)
+    this.message = ''
+    this.syncCodeCells()
+  },
+
+  tapDelete() {
+    this.code = this.code.slice(0, Math.max(0, this.code.length - 1))
+    this.syncCodeCells()
+  },
+
+  tapPair() {
+    if (this.code.length !== 6) {
+      this.message = '还差几位'
+      return
+    }
+    const self = this
+    this.message = '配对中…'
+    api.pair(this.code).then((ok) => {
+      if (!ok) {
+        self.message = '配对码不对，或通道没开'
+        self.code = ''
+        self.syncCodeCells()
+        vibrator.vibrate({ mode: 'long' })
+        return
+      }
+      vibrator.vibrate({ mode: 'short' })
+      self.paired = true
+      self.message = ''
+      self.startPolling()
+    })
+  },
+
+  // ── 轮询 ────────────────────────────────
+  startPolling() {
+    this.stopPolling()
+    const loop = () => {
+      const self = this
+      api.state().then((result) => {
+        if (!result.ok) {
+          self.online = false
+          if (result.status === 401) {
+            // 令牌失效（岛仔换过令牌）：回到配对屏。
+            api.clearToken()
+            self.paired = false
+            self.stopPolling()
+            self.message = '需要重新配对'
+            return
+          }
+        } else {
+          self.online = true
+          self.applyState(result.data)
+        }
+        self.timer = setTimeout(loop, self.pending ? 1000 : 3000)
+      })
+    }
+    loop()
+  },
+
+  stopPolling() {
+    if (this.timer) {
+      clearTimeout(this.timer)
+      this.timer = null
+    }
+  },
+
+  applyState(data) {
+    const pending = data.pending || null
+    const fresh = pending !== null && (this.pending === null || this.pending.id !== pending.id)
+    this.pending = pending
+    this.volume = data.volume || this.volume
+    this.media = data.media || null
+    if (this.media) {
+      const duration = this.media.duration || 0
+      this.mediaPercent = duration > 0 ? Math.round((this.media.position / duration) * 100) : 0
+      this.posText = this.mmss(this.media.position) + ' / ' + this.mmss(duration)
+    }
+    if (pending === null) {
+      this.pendingTitle = ''
+      this.options = []
+      this.confirmAllow = false
+    } else {
+      this.pendingTitle = pending.kind === 'question' ? '有提问等你回答' : '有审批等你决定'
+      this.options = this.buildOptions(pending)
+      if (fresh) {
+        // 新请求：轻轻震一下，并把第一页亮出来。
+        vibrator.vibrate({ mode: 'short' })
+        this.page = 0
+        this.confirmAllow = false
+      }
+    }
+  },
+
+  buildOptions(pending) {
+    const questions = pending.questions || []
+    if (questions.length === 0) return []
+    const first = questions[0]
+    return (first.options || []).map((option) => ({ label: option.label, picked: this.isPicked(pending.id, option.label) }))
+  },
+
+  isPicked(id, label) {
+    if (this.pickedId !== id) {
+      this.pickedId = id
+      this.pickedLabels = []
+    }
+    return this.pickedLabels.indexOf(label) >= 0
+  },
+
+  mmss(seconds) {
+    const total = Math.max(0, Math.round(seconds || 0))
+    const m = Math.floor(total / 60)
+    const s = total % 60
+    return m + ':' + (s < 10 ? '0' + s : String(s))
+  },
+
+  onPageChange(event) {
+    this.page = event.index
+  },
+
+  // ── 审批 ───────────────────────────────
+  tapDeny() {
+    if (!this.pending) return
+    const id = this.pending.id
+    api.decide(id, 'deny').then((result) => {
+      if (result.ok) {
+        vibrator.vibrate({ mode: 'short' })
+        this.pending = null
+      } else {
+        this.message = '这条已经处理过了'
+      }
+    })
+  },
+
+  tapAllow() {
+    if (!this.pending) return
+    if (!this.confirmAllow) {
+      // 第一段：变成确认态，3 秒内不点第二次就复原。
+      this.confirmAllow = true
+      const self = this
+      setTimeout(() => {
+        self.confirmAllow = false
+      }, CONFIRM_MS)
+      return
+    }
+    const id = this.pending.id
+    this.confirmAllow = false
+    api.decide(id, 'allow').then((result) => {
+      if (result.ok) {
+        vibrator.vibrate({ mode: 'short' })
+        this.pending = null
+      } else {
+        this.message = '这条已经处理过了'
+      }
+    })
+  },
+
+  // ── 提问 ───────────────────────────────
+  tapOption(index) {
+    if (!this.pending) return
+    const option = this.options[index]
+    if (!option) return
+    if (this.pickedId !== this.pending.id) {
+      this.pickedId = this.pending.id
+      this.pickedLabels = []
+    }
+    const position = this.pickedLabels.indexOf(option.label)
+    if (position >= 0) {
+      this.pickedLabels.splice(position, 1)
+    } else {
+      const multi = this.pending.questions && this.pending.questions[0] && this.pending.questions[0].multiSelect
+      this.pickedLabels = multi ? this.pickedLabels.concat([option.label]) : [option.label]
+    }
+    this.options = this.buildOptions(this.pending)
+  },
+
+  tapSubmit() {
+    if (!this.pending) return
+    if (!this.pickedLabels || this.pickedLabels.length === 0) {
+      this.message = '先选一个'
+      return
+    }
+    const question = (this.pending.questions || [])[0]
+    if (!question) return
+    const answers = {}
+    answers[question.question] = this.pickedLabels.join(', ')
+    const id = this.pending.id
+    api.answer(id, answers).then((result) => {
+      if (result.ok) {
+        vibrator.vibrate({ mode: 'short' })
+        this.pending = null
+        this.pickedLabels = []
+      } else {
+        this.message = '这条已经处理过了'
+      }
+    })
+  },
+
+  // ── 媒体 ───────────────────────────────
+  tapPlay() {
+    api.media('playpause').then((result) => {
+      if (result.ok && this.media) this.media.playing = result.data.playing
+    })
+  },
+
+  tapNext() {
+    api.media('next')
+  },
+
+  tapPrev() {
+    api.media('prev')
+  },
+
+  // ── 音量 ───────────────────────────────
+  tapVolUp() {
+    const self = this
+    api.volume({ delta: 5 }).then((result) => {
+      if (result.ok) self.volume = { level: result.data.level, muted: result.data.muted }
+    })
+  },
+
+  tapVolDown() {
+    const self = this
+    api.volume({ delta: -5 }).then((result) => {
+      if (result.ok) self.volume = { level: result.data.level, muted: result.data.muted }
+    })
+  },
+
+  tapMute() {
+    const self = this
+    api.volume({ mute: true }).then((result) => {
+      if (result.ok) self.volume = { level: result.data.level, muted: result.data.muted }
+    })
+  }
+}
+</script>
