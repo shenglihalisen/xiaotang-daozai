@@ -44,7 +44,20 @@ struct Service {
     /// 每个 IP 最近一分钟的请求时刻，用来限流。
     hits: Mutex<HashMap<String, Vec<Instant>>>,
     media: crate::smtc::Shared,
+    /// 手表最近一次上报的电量。超过 10 分钟没更新就当离线。
+    battery: Mutex<Option<Report>>,
 }
+
+/// 手表的一次上报：电量、是否充电、收到的时刻。
+#[derive(Clone, Copy)]
+struct Report {
+    level: u8,
+    charging: bool,
+    at: Instant,
+}
+
+/// 上报多久算过期。
+const REPORT_TTL: Duration = Duration::from_secs(10 * 60);
 
 static SERVICE: OnceLock<Arc<Service>> = OnceLock::new();
 static RUNNING: AtomicBool = AtomicBool::new(false);
@@ -66,6 +79,7 @@ pub fn start(media: crate::smtc::Shared) -> Result<u16, String> {
         enabled: AtomicBool::new(false),
         hits: Mutex::new(HashMap::new()),
         media,
+        battery: Mutex::new(None),
     });
     let listener = TcpListener::bind(("0.0.0.0", PORT)).map_err(|error| format!("端口 {PORT} 绑不上：{error}"))?;
     let accept = service.clone();
@@ -288,6 +302,7 @@ fn handle(request: &Request, service: &Service) -> (u16, Value) {
         "/w/answer" => answer(&body),
         "/w/media" => media(&body),
         "/w/volume" => volume(&body),
+        "/w/report" => report(&body, service),
         _ => (404, json!({"ok": false, "error": "没有这条路由"})),
     }
 }
@@ -463,6 +478,27 @@ fn volume(body: &Value) -> (u16, Value) {
     (200, json!({"ok": true, "level": level, "muted": muted}))
 }
 
+/// 手表上报自己的状态（目前只有电量）。不落令牌校验之外的东西，也别记进审计日志刷屏。
+fn report(body: &Value, service: &Service) -> (u16, Value) {
+    let Some(battery) = body.get("battery") else {
+        return (400, json!({"ok": false, "error": "缺少 battery"}));
+    };
+    let Some(level) = battery.get("level").and_then(Value::as_u64) else {
+        return (400, json!({"ok": false, "error": "缺少 battery.level"}));
+    };
+    let charging = battery.get("charging").and_then(Value::as_bool).unwrap_or(false);
+    *lock(&service.battery) = Some(Report { level: level.min(100) as u8, charging, at: Instant::now() });
+    (200, json!({"ok": true}))
+}
+
+/// 手表电量：`Some((百分比, 是否充电))`，过期或没上报过给 None。
+pub fn watch_battery() -> Option<(u8, bool)> {
+    let service = service()?;
+    let report = *lock(&service.battery);
+    let report = report?;
+    (Instant::now().duration_since(report.at) < REPORT_TTL).then_some((report.level, report.charging))
+}
+
 fn audit(event: &str, detail: &str) {
     let line = format!("{} {event} {detail}\n", now_ms() / 1000);
     let path = crate::model::config_dir().join("diagnostics").join("watch.log");
@@ -482,6 +518,14 @@ mod tests {
         assert!(is_lan("127.0.0.1".parse().unwrap()));
         assert!(!is_lan("8.8.8.8".parse().unwrap()));
         assert!(!is_lan("203.0.113.9".parse().unwrap()));
+    }
+
+    #[test]
+    fn battery_reports_expire_after_the_ttl() {
+        let fresh = Report { level: 63, charging: true, at: Instant::now() };
+        assert!(Instant::now().duration_since(fresh.at) < REPORT_TTL);
+        let stale = Report { level: 63, charging: true, at: Instant::now() - REPORT_TTL - Duration::from_secs(1) };
+        assert!(Instant::now().duration_since(stale.at) >= REPORT_TTL);
     }
 
     #[test]

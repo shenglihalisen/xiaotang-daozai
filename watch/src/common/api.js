@@ -104,6 +104,11 @@ export function media(action) {
   return post('/w/media', { action }, true)
 }
 
+/** 上报手表自己的电量；只在变化时调用。 */
+export function report(battery) {
+  return post('/w/report', { battery }, true)
+}
+
 export function volume(body) {
   return post('/w/volume', body, true)
 }
@@ -120,4 +125,5 @@ export default {
   answer,
   media,
   volume,
+  report,
 }

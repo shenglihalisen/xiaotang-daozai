@@ -469,6 +469,7 @@
 <script>
 import api from '../../common/api.js'
 import vibrator from '@system.vibrator'
+import battery from '@system.battery'
 
 /** 允许按钮的两段点按窗口：3 秒内不点第二次就取消。 */
 const CONFIRM_MS = 3000
@@ -493,6 +494,9 @@ export default {
     timer: null,
     pickedId: null,
     pickedLabels: [],
+    // 上一次上报的电量，用来「只在变化时上报」。
+    lastLevel: -1,
+    lastCharging: false,
     code0: '',
     code1: '',
     code2: '',
@@ -588,6 +592,7 @@ export default {
           self.online = true
           self.applyState(result.data)
         }
+        self.reportBattery()
         self.timer = setTimeout(loop, self.pending ? 1000 : 3000)
       })
     }
@@ -648,6 +653,22 @@ export default {
     const m = Math.floor(total / 60)
     const s = total % 60
     return m + ':' + (s < 10 ? '0' + s : String(s))
+  },
+
+  /** 读一次电量，变了才上报（1% 或充电状态变化）。 */
+  reportBattery() {
+    const self = this
+    battery.getStatus({
+      success(data) {
+        const level = Math.round((data.level || 0) * 100)
+        const charging = data.charging === true
+        if (level === self.lastLevel && charging === self.lastCharging) return
+        self.lastLevel = level
+        self.lastCharging = charging
+        api.report({ level, charging })
+      },
+      fail() {}
+    })
   },
 
   onPageChange(event) {

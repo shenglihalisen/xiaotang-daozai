@@ -4269,6 +4269,14 @@ impl App {
         let bk = lerp(1.0, 0.8*fit, m);
         let bpos = (lerp(pb.0, hb.0, m), lerp(pb.1, hb.1, m));
         if show_battery {paint::battery(&base.faded(lerp(layout.clearance(bar::BATTERY),1.0,m)), bpos.0, bpos.1, env.battery, env.charging, bk);}
+        // 手表电量：紧挨本机电池右边，底下写一个字，与「本机电量」区分。
+        if self.settings.watch_battery {
+            if let Some((level, charging)) = crate::watch::watch_battery() {
+                let faded = base.faded(lerp(layout.clearance(bar::BATTERY), 1.0, m));
+                paint::battery(&faded, bpos.0 + 20.0, bpos.1, Some(level), charging, bk * 0.62);
+                faded.text(bpos.0 + 20.0, bpos.1 + 9.0, "表", 8.5, theme::W::Regular, theme::GRAY, crate::paint::H::Center);
+            }
+        }
 
         // 时钟：两个字号沿同一路径交叉淡化，避免逐帧换字号
         let cpos = (lerp(pcx, hc, m), lerp(21.0, 23.0, m));
