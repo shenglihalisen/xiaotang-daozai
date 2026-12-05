@@ -11,6 +11,7 @@ pub mod sdk_spike;
 pub mod watch;
 pub mod mail_oauth;
 pub mod mail_send;
+pub mod mail_compose;
 pub mod display_layout;
 pub mod diagnostics_tool;
 pub mod rtl_text;

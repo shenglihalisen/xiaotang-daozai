@@ -293,6 +293,11 @@ impl Shell {
         let media = smtc::shared();
         let media_enabled=smtc::spawn_poller(media.clone(),cc.egui_ctx.clone());
         media_enabled.store(app.settings.visible_pages[0],std::sync::atomic::Ordering::Relaxed);
+        daozai::mail_compose::init(&cc.egui_ctx, app.settings.mail_compose, app.settings.mail_compose_hotkey as usize);
+        // 联调用：启动就把写信窗口打开，方便截图核对（正常使用走热键）。
+        if std::env::var("DAOZAI_COMPOSE_DEMO").is_ok() {
+            app.open_compose(Some("这是一段从剪贴板带进来的草稿文字，用来核对写信窗口的排版是否合适。".into()));
+        }
         // 手表通道：固定端口 47840，只接局域网，默认关；开关在设置页。
         match daozai::watch::start(media.clone()) {
             Ok(port) => {
@@ -1327,6 +1332,7 @@ impl eframe::App for Shell {
         self.app.settings_ui(ctx, autostart);
         self.app.agent_approval_ui(ctx);
         self.app.translation_ui(ctx);
+        self.app.mail_compose_ui(ctx);
         self.app.agent_sessions_ui(ctx);
         let settings_cost=settings_start.elapsed();
         #[cfg(windows)]

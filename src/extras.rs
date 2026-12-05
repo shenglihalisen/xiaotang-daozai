@@ -2700,6 +2700,40 @@ impl App {
                             } else {
                                 settings_hint(ui,"打开后手表才能连；关掉即完全停止接受外部请求");
                             }
+                            // 快捷写信：热键弹出，发信走已配置的邮箱账号。
+                            let compose_before = self.settings.mail_compose;
+                            setting_row(ui,"快捷写信","热键弹出写信窗口；收件人、主题、正文，用已配好的邮箱账号发出",&mut self.settings.mail_compose);
+                            if self.settings.mail_compose != compose_before {
+                                crate::mail_compose::set_enabled(
+                                    self.settings.mail_compose,
+                                    self.settings.mail_compose_hotkey as usize,
+                                );
+                                ui.ctx().request_repaint();
+                            }
+                            if self.settings.mail_compose {
+                                ui.horizontal(|ui|{
+                                    ui.label(egui::RichText::new("热键").size(14.0));
+                                    let index = (self.settings.mail_compose_hotkey as usize).min(crate::mail_compose::HOTKEYS.len() - 1);
+                                    let mut chosen = index;
+                                    egui::ComboBox::from_id_salt("mail-compose-hotkey")
+                                        .width(150.0)
+                                        .selected_text(crate::mail_compose::HOTKEYS[index])
+                                        .show_ui(ui, |ui| {
+                                            for (option, label) in crate::mail_compose::HOTKEYS.iter().enumerate() {
+                                                ui.selectable_value(&mut chosen, option, *label);
+                                            }
+                                        });
+                                    if chosen != index {
+                                        self.settings.mail_compose_hotkey = chosen as u8;
+                                        crate::mail_compose::set_hotkey(chosen);
+                                    }
+                                    if ui.button("立即写信").clicked() {
+                                        self.mail_compose.open_with(None);
+                                        ui.ctx().request_repaint();
+                                    }
+                                });
+                                settings_hint(ui,"Ctrl+Enter 发送；关窗不丢草稿，发送成功才清；第一次发送要再点一次确认");
+                            }
                         });
                         settings_card(ui,|ui|{
                             settings_label(ui,"备份与恢复");

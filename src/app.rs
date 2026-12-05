@@ -1004,6 +1004,8 @@ pub struct App {
     pub(crate) approval_report: Option<String>,
     /// 快捷翻译窗口。
     pub(crate) translation: crate::translation::Ui,
+    /// 快捷写信窗口。
+    pub(crate) mail_compose: crate::mail_compose::Ui,
     /// 上一次导出/导入的结果，给设置页显示一行。
     pub(crate) backup_report: Option<String>,
     /// AI 会话一览窗口。
@@ -1317,6 +1319,7 @@ impl App {
             approval_ui: crate::agent_approval::ApprovalUi::new(),
             approval_report: None,
             translation: crate::translation::Ui::new(),
+            mail_compose: crate::mail_compose::Ui::default(),
             backup_report: None,
             agent_sessions: crate::agent_sessions::Ui::new(),
         }
@@ -1330,6 +1333,21 @@ impl App {
             .settings_theme
             .dark(crate::settings_theme::system_dark(ctx));
         self.approval_ui.show(ctx, dark);
+    }
+
+    /// 从外部（联调/托盘/设置页）打开写信窗口。
+    pub fn open_compose(&mut self, prefill: Option<String>) {
+        self.mail_compose.open_with(prefill);
+    }
+
+    /// 快捷写信：热键弹出的独立窗口。
+    pub fn mail_compose_ui(&mut self, ctx: &egui::Context) {
+        crate::mail_compose::set_enabled(self.settings.mail_compose, self.settings.mail_compose_hotkey as usize);
+        let dark = self
+            .settings
+            .settings_theme
+            .dark(crate::settings_theme::system_dark(ctx));
+        self.mail_compose.show(ctx, dark);
     }
 
     /// 快捷翻译：开关跟着设置走，窗口独立。
