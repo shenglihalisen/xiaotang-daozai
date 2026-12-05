@@ -21,9 +21,9 @@
     "designWidth": 432
   },
   "router": {
-    "entry": "probe",
+    "entry": "pages/probe",
     "pages": {
-      "probe": {
+      "pages/probe": {
         "component": "index"
       }
     }

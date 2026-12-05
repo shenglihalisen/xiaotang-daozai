@@ -14,7 +14,7 @@
     </div>
 
     <div class="out">
-      <text class="outtext" lines="7">{{log}}</text>
+      <text class="outtext">{{log}}</text>
     </div>
   </div>
 </template>
@@ -68,6 +68,8 @@
   color: #cfd3d6;
   font-size: 18px;
   line-height: 26px;
+  lines: 7;
+  text-overflow: ellipsis;
 }
 </style>
 
