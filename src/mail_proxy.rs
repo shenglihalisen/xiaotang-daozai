@@ -6,7 +6,7 @@ const TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const PROXY_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(8);
 const PROXY_RESPONSE_LIMIT: usize = 8 * 1024;
 
-pub(super) fn connect(host: &str, port: u16, use_windows_proxy: bool) -> Result<TcpStream, String> {
+pub(crate) fn connect(host: &str, port: u16, use_windows_proxy: bool) -> Result<TcpStream, String> {
     if !use_windows_proxy {
         return connect_tcp((host, port)).map_err(|error| crate::tr!("无法连接 {host}：{error}", "Could not connect to {host}: {error}";));
     }

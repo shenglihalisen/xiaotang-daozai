@@ -13,7 +13,7 @@ use std::collections::HashMap;
 pub(crate) mod fetch;
 #[cfg(windows)]
 #[path="mail_proxy.rs"]
-mod mail_proxy;
+pub(crate) mod mail_proxy;
 #[cfg(all(test, windows))]
 #[path="mail_proxy_routing_tests.rs"]
 mod proxy_routing_tests;
@@ -163,7 +163,7 @@ pub struct Account {
 pub struct CustomImap { pub host:String, pub port:u16, pub username:String }
 impl Default for CustomImap {fn default()->Self{Self{host:String::new(),port:993,username:String::new()}}}
 impl Account {
-    fn uses_windows_proxy(&self) -> bool {
+    pub(crate) fn uses_windows_proxy(&self) -> bool {
         self.provider == Provider::Gmail && self.use_windows_proxy
     }
 
