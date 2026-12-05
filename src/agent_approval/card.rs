@@ -67,6 +67,8 @@ pub struct CardState {
     page: usize,
     /// 提问卡是否收起到只剩标题行。
     minimized: bool,
+    /// 答完了、停在「确认一下」那一页。
+    review: bool,
 }
 
 impl CardState {
@@ -84,6 +86,7 @@ impl CardState {
         self.picks.clear();
         self.page = 0;
         self.minimized = false;
+        self.review = false;
     }
 
     fn armed(&self, now: f64) -> bool {
@@ -515,6 +518,56 @@ fn question_page(
     let picks = &mut state.picks;
     let page = &mut state.page;
     let minimized = &mut state.minimized;
+    let review = &mut state.review;
+
+    // ── 确认页：把所有题目和答案摊开，让人过一眼再提交 ────────────────
+    if *review {
+        let answers = answers_for(questions_ref, picks.as_slice()).unwrap_or_default();
+        let mut action = None;
+        egui::Frame::new()
+            .inner_margin(egui::Margin { left: 24, right: 20, top: 18, bottom: 0 })
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new("确认一下").size(11.0).line_height(Some(16.0)).color(p.tertiary));
+                ui.add_space(5.0);
+                ui.label(RichText::new("下面这些答案对吗？").size(16.0).line_height(Some(22.0)).color(p.text));
+                ui.add_space(10.0);
+                egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                    for (index, question) in questions_ref.iter().enumerate() {
+                        ui.label(
+                            RichText::new(format!("{}. {}", index + 1, question.question))
+                                .size(13.0)
+                                .line_height(Some(18.0))
+                                .color(p.tertiary),
+                        );
+                        let answer = answers.get(&question.question).cloned().unwrap_or_else(|| "（没答）".into());
+                        ui.label(RichText::new(answer).size(15.0).line_height(Some(21.0)).color(p.text));
+                        if index + 1 < questions_ref.len() {
+                            ui.add_space(10.0);
+                            let width = ui.available_width();
+                            let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 1.0), egui::Sense::hover());
+                            ui.painter().rect_filled(rect, 0.0, p.line_border.gamma_multiply(0.6));
+                            ui.add_space(10.0);
+                        }
+                    }
+                });
+            });
+        egui::Frame::new()
+            .inner_margin(egui::Margin { left: 16, right: 16, top: 14, bottom: 14 })
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if ui.add_enabled(armed, primary_button("确认提交", armed, p)).clicked() {
+                        action = Some(CardAction::Answer(answers.clone()));
+                    }
+                    if ui.add_enabled(armed, outline_button("返回修改", p)).clicked() {
+                        *review = false;
+                    }
+                });
+            });
+        return action;
+    }
 
     // ── 头部：eyebrow + 收起/关闭 ──────────────────────────────
     egui::Frame::new()
@@ -574,6 +627,10 @@ fn question_page(
                     } else {
                         pick.labels = vec![label.clone()];
                         pick.text.clear();
+                        // 单选：点完自动滑到下一题，省一次翻页。
+                        if *page + 1 < total {
+                            *page += 1;
+                        }
                     }
                 }
             }
@@ -625,7 +682,8 @@ fn question_page(
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     if ui.add_enabled(armed && ready, primary_button("提交", armed && ready, p)).clicked() {
-                        action = answers.clone().map(CardAction::Answer);
+                        // 不直接发：先进确认页，把题目和答案摊开让人看一眼。
+                        *review = true;
                     }
                     if ui.add_enabled(armed, outline_button("跳过", p)).clicked() {
                         action = Some(CardAction::Decide(Decision::Terminal));
@@ -670,17 +728,33 @@ fn pencil(ui: &mut egui::Ui, rect: egui::Rect, color: Color32) {
     ui.painter().line_segment([egui::pos2(c.x + 4.0, c.y - 4.0), egui::pos2(c.x + 5.5, c.y - 2.0)], stroke);
 }
 
+/// 翻页键：44×36 的圆角块。之前 22 太小，手表和触屏都点不准。
 fn pager_button(ui: &mut egui::Ui, glyph: &str, enabled: bool, p: &Palette) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(22.0), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(44.0, 36.0), egui::Sense::click());
+    let hovered = enabled && response.hovered();
+    let fill = if !enabled {
+        Color32::TRANSPARENT
+    } else if hovered {
+        p.line_border
+    } else {
+        p.hover_bg
+    };
     if enabled {
-        ui.painter().text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            glyph,
-            egui::FontId::proportional(15.0),
-            if response.hovered() { p.text } else { p.secondary },
-        );
+        ui.painter().rect_filled(rect, 10.0, fill);
     }
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        glyph,
+        egui::FontId::proportional(20.0),
+        if !enabled {
+            p.tertiary.gamma_multiply(0.5)
+        } else if hovered {
+            p.text
+        } else {
+            p.secondary
+        },
+    );
     response
 }
 
