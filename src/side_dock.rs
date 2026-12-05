@@ -19,7 +19,7 @@ pub const SIDE_H: f32 = 600.0;
 /// 收起时竖向胶囊的厚度。
 pub const SIDE_BAR_W: f32 = 36.0;
 #[cfg(feature="sdk-js")]
-const PINNED_HEIGHT: f32 = 42.0;
+pub(crate) const PINNED_HEIGHT: f32 = 42.0;
 /// 岛体中心能离开屏幕竖直中线的预留：展开面板（最高约 236）与肩部、阴影留在屏幕内。
 pub const SIDE_HALF_EXTENT: f32 = 150.0;
 
@@ -57,7 +57,7 @@ impl App {
         if self.weather_pill().is_some() {items.push(SideItem::Weather);}
         if !self.wireless_resident().is_empty(){items.push(SideItem::Wireless);}
         if self.settings.show_battery && self.resident_power.0.is_some() { items.push(SideItem::Battery); }
-        if self.performance_on_bar() {items.push(SideItem::Performance(self.settings.performance_bar.side_height(self.settings.performance_visible_metrics(),&self.settings.performance_metric_order)));}
+        if self.performance_on_bar() {items.push(SideItem::Performance(self.settings.performance_bar.side_height(self.live_performance_metrics(),&self.settings.performance_metric_order)));}
         if self.media.is_music() { items.push(SideItem::Music); }
         if self.pomo.running { items.push(SideItem::Focus); }
         items.extend(self.quota_side_items().into_iter().map(|(index, h)| SideItem::Quota(index, h)));
@@ -192,12 +192,17 @@ impl App {
                     if c.live && c.rect(cx - width / 2.0, mid - h / 2.0, width, h).intersect(c.painter.clip_rect()).is_positive() {
                         self.visible_plugin_pins.push(index);
                     }
+                    if let Some(rect) = display.entry_rect(c, cx, mid, width, true) {
+                        self.pinned_entry_rects.push((self.dock(),rect));
+                    }
                     let (click, repaint_after, animating) =
-                        display.draw(c, cx, mid, width, true, self.pinned_canvas_theme());
+                        display.draw_side(c, cx, mid, width, self.pinned_canvas_theme(),
+                            self.plugins.pinned_name(&display.plugin),
+                            self.plugins.navigation_icon(&display.plugin));
                     self.pinned_frame.include(repaint_after, animating);
-                    if click {
+                    if let Some(primary) = click {
                         let id=display.plugin.clone();
-                        self.show_status_page(&id);
+                        self.click_pinned(c.ui.ctx(),&id,primary);
                     }
                 },
                 SideItem::Bell => {

@@ -47,9 +47,127 @@ type CoverCache = std::collections::VecDeque<(egui::Id, Option<egui::TextureHand
 struct SourceDialog {
     plugin: String,
     url: String,
-    secret: String,
+    network: Option<source_https::Network>,
+    secrets: BTreeMap<String, SecretInput>,
     error: String,
     result: Option<&'static str>,
+}
+
+#[cfg(windows)]
+#[derive(Clone, Default)]
+struct SecretInput {
+    value: String,
+    stored: bool,
+    clear: bool,
+}
+
+#[cfg(windows)]
+impl SourceDialog {
+    fn load_secrets(&mut self, authorized: bool) {
+        self.secrets.clear();
+        for (slot, _) in self.network.iter().flat_map(source_https::Network::credential_slots) {
+            let mut input = SecretInput::default();
+            if authorized {
+                match source_https::load_secret(&source_https::secret_key(&self.plugin, slot)) {
+                    Ok(value) => input.stored = value.is_some(),
+                    Err(error) => self.error = error.to_string(),
+                }
+            }
+            self.secrets.insert(slot.to_owned(), input);
+        }
+    }
+
+    fn changes(&self) -> source_secrets::Changes {
+        self.secrets.iter().filter_map(|(slot, input)| {
+            if input.clear {
+                Some((slot.clone(), None))
+            } else if !input.value.is_empty() {
+                Some((slot.clone(), Some(input.value.clone())))
+            } else {
+                None
+            }
+        }).collect()
+    }
+}
+
+#[cfg(windows)]
+fn source_destination(ui: &mut egui::Ui, source: &source_https::NetworkSource) {
+    let host = url::Url::parse(&source.url).ok().and_then(|url| url.host_str().map(str::to_owned));
+    let target = format!("{} · {}", host.as_deref().unwrap_or(&source.url), source.key);
+    ui.add(egui::Label::new(target).truncate()).on_hover_text(&source.url);
+    for (header, value) in &source.headers {
+        let text = format!("{header}: {value}");
+        ui.add(egui::Label::new(&text).truncate()).on_hover_text(&text);
+    }
+}
+
+#[cfg(windows)]
+fn source_credentials_ui(ui: &mut egui::Ui, network: &source_https::Network, dialog: &mut SourceDialog) {
+    let sources = network.sources.as_deref().unwrap_or_default();
+    if network.credential.is_none() {
+        for source in sources.iter().filter(|source| source.credential.is_none()) {
+            source_destination(ui, source);
+        }
+    }
+    for (slot, credential) in network.credential_slots() {
+        let input = dialog.secrets.entry(slot.to_owned()).or_default();
+        ui.separator();
+        ui.label(egui::RichText::new(&credential.label).strong());
+        for source in sources.iter().filter(|source| slot.is_empty() || source.credential.as_deref() == Some(slot)) {
+            source_destination(ui, source);
+        }
+        settings_hint(ui, &crate::tr!("凭据请求头 · {}", "Credential header · {}"; &credential.header));
+        if let Some(url) = credential.exchange_url() {
+            settings_hint(ui, crate::tr!("此密钥还会发送到以下地址换取访问令牌。", "This key is also sent to this address to obtain an access token."));
+            ui.add(egui::Label::new(url).truncate()).on_hover_text(url);
+        }
+        let hint = if input.stored && !slot.is_empty() { crate::tr!("已保存，填入新值可更换", "Saved. Enter a new value to replace it") }
+            else if !slot.is_empty() { crate::tr!("未配置，可稍后填写", "Not configured. You can add it later") }
+            else { crate::tr!("输入密钥", "Enter key") };
+        ui.add_enabled(!input.clear, egui::TextEdit::singleline(&mut input.value)
+            .id(egui::Id::new(("source-credential", &dialog.plugin, slot)))
+            .password(true).char_limit(2048).desired_width(365.0).hint_text(hint));
+        if input.stored && !slot.is_empty() {
+            ui.checkbox(&mut input.clear, crate::tr!("清除此凭据", "Clear this credential"));
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn source_credential_fields_show_destinations_and_keep_inputs_separate() -> Result<()> {
+    use super::management_test::{frame, has_text};
+    let ctx = egui::Context::default();
+    crate::theme::load_fonts(&ctx);
+    let single = json!({"hosts":["example.com"], "url":"https://example.com/data",
+        "credential":{"label":"旧版密钥","header":"Authorization"}});
+    let named = json!({"hosts":["api.example.com","usage.example.com"],
+        "sources":[{"key":"balance","url":"https://api.example.com/data","credential":"api"},
+            {"key":"usage","url":"https://usage.example.com/data","credential":"web","headers":{"anthropic-version":"2026-10-21"}}],
+        "credentials":[{"id":"api","label":"余额密钥","header":"Authorization"},
+            {"id":"web","label":"网页登录令牌","header":"Authorization"}]});
+    for (config, labels, slot) in [
+        (single, vec!["旧版密钥"], ""),
+        (named, vec!["余额密钥", "网页登录令牌", "api.example.com · balance", "usage.example.com · usage", "anthropic-version: 2026-10-21"], "web"),
+    ] {
+        let network: source_https::Network = serde_json::from_value(config)?;
+        assert!(network.valid(&Values::new()));
+        let mut dialog = SourceDialog {
+            plugin: "example.form".into(), url: String::new(), network: Some(network.clone()),
+            secrets: BTreeMap::new(), error: String::new(), result: None,
+        };
+        dialog.load_secrets(false);
+        let mut draw = |ui: &mut egui::Ui| source_credentials_ui(ui, &network, &mut dialog);
+        let output = frame(&ctx, vec![], &mut draw);
+        for label in labels { assert!(has_text(&output, label), "缺少授权提示：{label}"); }
+        let input = egui::Id::new(("source-credential", "example.form", slot));
+        assert!(ctx.read_response(input).is_some());
+        ctx.memory_mut(|memory| memory.request_focus(input));
+        let output = frame(&ctx, vec![egui::Event::Text("synthetic-input".into())], &mut draw);
+        assert!(!has_text(&output, "synthetic-input"));
+        assert_eq!(dialog.changes(), BTreeMap::from([(slot.to_owned(), Some("synthetic-input".into()))]));
+    }
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -445,7 +563,7 @@ fn plugin_switch_sized(ui: &mut egui::Ui, id: &str, on: bool, label: &str, size:
     response.on_hover_text(label).clicked()
 }
 
-fn plugin_setting_switch_row(
+pub(crate) fn plugin_setting_switch_row(
     ui: &mut egui::Ui,
     id: &str,
     title: &str,
@@ -553,13 +671,6 @@ fn option_card(ui: &mut egui::Ui, title: &str, detail: &str, danger: bool) -> bo
 enum PluginPage {
     Market(MarketView),
     Mine,
-}
-
-#[cfg(windows)]
-fn last_market_view(ui: &egui::Ui) -> MarketView {
-    ui.data(|data| data.get_temp::<MarketView>(egui::Id::new("settings-plugins-market-view")))
-        .filter(|view| view.is_read_only())
-        .unwrap_or(MarketView::Online)
 }
 
 /// 「开发者工具」入口：代码图标加正常字色，悬停变紫并出现下划线，一看就能点。
@@ -819,6 +930,17 @@ impl LocalPlugins {
         let mut enhancement_toggle = false;
         let mut enhancement_update = false;
         let component = enhancement.status();
+        if component.busy {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        let enhancement_title = match component.verified_install {
+            Some(Some([major, minor, patch])) => crate::tr!(
+                "电量增强 · v{}.{}.{}", "Battery reporting · v{}.{}.{}"; major, minor, patch
+            ),
+            Some(None) => crate::tr!("电量增强 · 版本未知", "Battery reporting · Version unknown").to_owned(),
+            None if component.busy => crate::tr!("电量增强 · 正在准备", "Battery reporting · Preparing").to_owned(),
+            None => crate::tr!("电量增强 · 未安装", "Battery reporting · Not installed").to_owned(),
+        };
         let can_start = enabled && wireless_on;
 
         crate::extras::settings_label(ui, crate::tr!("设备兼容", "Device compatibility"));
@@ -828,7 +950,7 @@ impl LocalPlugins {
             );
             ui.add_enabled_ui(can_start, |ui| {
                 enhancement_toggle = plugin_setting_switch_row(
-                    ui, "wireless-battery-component", crate::tr!("电量增强", "Battery reporting"),
+                    ui, "wireless-battery-component", &enhancement_title,
                     crate::tr!("自动读取已连接的 AirPods 和兼容接收器电量", "Automatically read battery levels for connected AirPods and compatible receivers"),
                     can_start && component.enabled, true,
                 );
@@ -1009,6 +1131,51 @@ impl LocalPlugins {
     }
 
     #[cfg(windows)]
+    pub(crate) fn sidebar_market_listings(&mut self, ui: &egui::Ui, response: &egui::Response) -> bool {
+        let entries: Vec<_> = self.unread_market_listings().collect();
+        if entries.is_empty() {
+            return false;
+        }
+
+        let row = response.rect;
+        let painter = ui.painter();
+        let purple = color(ui.ctx(), Color32::from_rgb(181, 151, 249), Color32::from_rgb(110, 82, 168));
+        let text = color(ui.ctx(), Color32::from_rgb(220, 203, 255), Color32::from_rgb(91, 69, 141));
+        let galley = painter.layout_no_wrap(
+            crate::tr!("上新", "New").to_owned(), egui::FontId::proportional(11.0), text,
+        );
+        let position = row.right_center() - egui::vec2(8.0 + galley.size().x, galley.size().y / 2.0);
+        painter.circle_filled(egui::pos2(position.x - 6.0, row.center().y), 2.5, purple);
+        painter.galley(position, galley, text);
+
+        if response.clicked() {
+            market_browse_ui::open_new_listings(ui, entries.iter().map(|entry| entry.id.clone()).collect());
+            ui.data_mut(|data| data.insert_temp(
+                egui::Id::new("settings-plugins-market"), PluginPage::Market(MarketView::Online),
+            ));
+            self.mark_market_listings_read();
+            ui.ctx().request_repaint();
+            return true;
+        }
+
+        response.clone().on_hover_ui(|ui| {
+            ui.set_max_width(280.0);
+            ui.strong(crate::tr!("插件上新", "New plugins"));
+            for entry in entries.iter().take(5) {
+                let name = &entry.name;
+                let author = &entry.author;
+                ui.label(crate::tr!("{name} · 作者 {author}", "{name} · by {author}";));
+            }
+            if entries.len() > 5 {
+                let remaining = entries.len() - 5;
+                settings_hint(ui, &crate::tr!("另有 {remaining} 款", "{remaining} more";));
+            }
+            settings_hint(ui, crate::tr!("点击查看上新", "Click to see new plugins"));
+        });
+        false
+    }
+
+    #[cfg(windows)]
     pub(crate) fn settings_scroll_id(&self, ui: &egui::Ui) -> egui::Id {
         let page = self.current_page(ui, self.visible_ids().is_empty());
         egui::Id::new(("settings-plugin-list-scroll", page))
@@ -1065,7 +1232,7 @@ impl LocalPlugins {
             ) {
                 market_browse_ui::close_detail(ui);
                 let page = if index == 0 {
-                    let view = last_market_view(ui);
+                    let view = MarketView::Online;
                     forget_covers(ui);
                     if let Err(error) = self.load_market_view(view, true) {
                         self.notice = error.to_string();
@@ -1118,7 +1285,6 @@ impl LocalPlugins {
         }
         #[cfg(windows)]
         if let PluginPage::Market(view) = page {
-            ui.data_mut(|data| data.insert_temp(egui::Id::new("settings-plugins-market-view"), view));
             match self.market(ui, view) {
                 market_browse_ui::MarketNav::Stay => {}
                 market_browse_ui::MarketNav::Mine => {
@@ -1128,11 +1294,6 @@ impl LocalPlugins {
                 market_browse_ui::MarketNav::Source(view) => {
                     forget_covers(ui);
                     self.notice.clear();
-                    if view.is_read_only() {
-                        if let Err(error) = self.load_market_view(view, true) {
-                            self.notice = error.to_string();
-                        }
-                    }
                     ui.data_mut(|data| data.insert_temp(page_id, PluginPage::Market(view)));
                     ui.ctx().request_repaint();
                 }
@@ -1154,7 +1315,7 @@ impl LocalPlugins {
                 settings_hint(ui, crate::tr!("装好后可以在这里管理。", "Installed plugins appear here."));
                 #[cfg(windows)]
                 if ui.add(market_button(ui, crate::tr!("去插件集市", "Browse plugins"))).clicked() {
-                    let view = last_market_view(ui);
+                    let view = MarketView::Online;
                     ui.data_mut(|data| data.insert_temp(page_id, PluginPage::Market(view)));
                 }
             });
@@ -1548,15 +1709,12 @@ impl LocalPlugins {
             Some(SourceGrant::Loopback(url) | SourceGrant::Https { url }) => url.clone(),
             _ => self.records[id].network().and_then(|network| network.url.clone()).unwrap_or_default(),
         };
-        ui.data_mut(|data| {
-            data.insert_temp(egui::Id::new(SOURCE_DIALOG), SourceDialog {
-                plugin: id.to_owned(),
-                url,
-                secret: String::new(),
-                error: String::new(),
-                result: None,
-            });
-        });
+        let mut dialog = SourceDialog {
+            plugin: id.to_owned(), url, network: self.records[id].network().cloned(),
+            secrets: BTreeMap::new(), error: String::new(), result: None,
+        };
+        dialog.load_secrets(self.source_grant(id).is_some());
+        ui.data_mut(|data| data.insert_temp(egui::Id::new(SOURCE_DIALOG), dialog));
     }
 
     #[cfg(windows)]
@@ -1564,7 +1722,8 @@ impl LocalPlugins {
         use crate::extras::{settings_modal_frame, settings_modal_title};
         let key = egui::Id::new(SOURCE_DIALOG);
         let Some(mut dialog) = ui.data(|data| data.get_temp::<SourceDialog>(key)) else { return; };
-        let id = &dialog.plugin;
+        let plugin = dialog.plugin.clone();
+        let id = &plugin;
         let Some(kind) = self.source_kind(id) else {
             ui.data_mut(|data| data.remove::<SourceDialog>(key));
             return;
@@ -1572,6 +1731,15 @@ impl LocalPlugins {
         let name = &self.records[id].package.as_ref().unwrap().manifest.name;
         let grant = self.source_grant(id);
         let network = self.records[id].network().cloned();
+        let same_scope = match (dialog.network.as_ref(), network.as_ref()) {
+            (Some(before), Some(after)) => before.same_authorization(after),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same_scope {
+            self.open_source_dialog(ui, id);
+            return;
+        }
         let ctx = ui.ctx().clone();
         let mut pick = false;
         let mut approve = false;
@@ -1617,21 +1785,16 @@ impl LocalPlugins {
                                 .char_limit(2048).desired_width(385.0).hint_text("https://"));
                         }
                         settings_hint(ui, &crate::tr!("允许的域名 · {}", "Allowed domains · {}"; network.hosts.join("、")));
-                        if let Some(credential) = &network.credential {
-                            ui.label(&credential.label);
-                            ui.add(egui::TextEdit::singleline(&mut dialog.secret)
-                                .password(true).char_limit(2048).desired_width(385.0));
-                            if let Some(url) = credential.exchange_url() {
-                                settings_hint(ui, crate::tr!("API 密钥用于向此地址换取并自动续期访问令牌。", "The API key is exchanged for an access token at this address and used to renew it."));
-                                ui.add(egui::Label::new(url).truncate()).on_hover_text(url);
-                            }
-                        }
-                        if grant.is_none() || !multiple || network.credential.is_some() {
+                        egui::ScrollArea::vertical().max_height((ctx.screen_rect().height() - 245.0).clamp(100.0, 440.0))
+                            .show(ui, |ui| source_credentials_ui(ui, network, &mut dialog));
+                        let has_credentials = !dialog.secrets.is_empty();
+                        if grant.is_none() || !multiple || has_credentials {
                             let label = if grant.is_some() { crate::tr!("更新授权", "Update access") }
                                 else if multiple { crate::tr!("授权读取这些来源", "Grant access to these sources") }
                                 else { crate::tr!("授权读取此地址", "Grant access to this address") };
                             approve = ui.add_enabled((multiple || !dialog.url.trim().is_empty())
-                                && (network.credential.is_none() || !dialog.secret.is_empty()),
+                                && (network.credential.is_none() || dialog.secrets.get("").is_some_and(|input| !input.value.is_empty()))
+                                && (network.credentials.is_none() || grant.is_none() || dialog.secrets.values().any(|input| input.clear || !input.value.is_empty())),
                                 egui::Button::new(egui::RichText::new(label).color(Color32::WHITE))
                                     .fill(plugin_accent(ui))).clicked();
                         }
@@ -1669,7 +1832,7 @@ impl LocalPlugins {
             dialog.result = None;
             dialog.error = changed.and_then(|grant| {
                 if approve && kind == SourceKind::Https {
-                    self.set_source_grant_with_secret(id, grant, Some(&dialog.secret))
+                    self.set_source_secrets(id, grant, dialog.changes())
                 } else {
                     self.set_source_grant(id, grant)
                 }.map_err(|err| err.to_string())
@@ -1678,8 +1841,8 @@ impl LocalPlugins {
                 if let Some(draft) = draft {
                     self.drafts.insert(id.clone(), draft);
                 }
-                dialog.secret.clear();
-                dialog.result = Some(if revoke { "已撤销授权" } else { crate::tr!("授权成功", "Access granted") });
+                dialog.load_secrets(!revoke);
+                dialog.result = Some(if revoke { crate::tr!("已撤销授权", "Access revoked") } else { crate::tr!("授权成功", "Access granted") });
                 if revoke {
                     dialog.url = network.and_then(|network| network.url).unwrap_or_default();
                 }

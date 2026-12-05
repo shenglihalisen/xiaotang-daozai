@@ -15,8 +15,11 @@ mod graphics;
 struct Shell {
     app: App,
     t0: Instant,
+    interaction_interval: Duration,
     #[cfg(windows)]
     frame_at: Instant,
+    #[cfg(windows)]
+    had_interactive_capture: bool,
     /// 兼容渲染上一次请求读回画面的时刻（无输入的持续动画按约 30 帧/秒读回）。
     #[cfg(windows)]
     readback_at: Option<Instant>,
@@ -92,7 +95,7 @@ struct Shell {
     #[cfg(windows)]
     tray: Option<daozai::tray::Tray>,
     #[cfg(windows)]
-    autostart: bool,
+    autostart: (daozai::model::AutostartState, PollClock),
     /// v0.5.4：蓝牙音频设备（后台线程推送）与音量回声的静默窗口。
     #[cfg(windows)]
     bt_rx: Option<daozai::bt::Service>,
@@ -300,12 +303,9 @@ impl Shell {
             Err(error) => eprintln!("手表通道没起来：{error}"),
         }
         #[cfg(windows)]
-        let autostart = daozai::tray::autostart_enabled();
-        #[cfg(windows)]
         let tray = if profiling_island(){None}else{app.start_tray(daozai::tray::State {
             pet: app.settings.pet,
             minimal: app.settings.minimal,
-            autostart,
         })};
         diagnostics::startup("初始化通知监听");
         #[cfg(windows)]
@@ -374,8 +374,11 @@ impl Shell {
         Self {
             app,
             t0: Instant::now(),
+            interaction_interval: daozai::display_layout::DEFAULT_INTERACTION_INTERVAL,
             #[cfg(windows)]
             frame_at: Instant::now(),
+            #[cfg(windows)]
+            had_interactive_capture: false,
             #[cfg(windows)]
             readback_at: None,
             #[cfg(windows)]
@@ -432,7 +435,7 @@ impl Shell {
             #[cfg(windows)]
             tray,
             #[cfg(windows)]
-            autostart,
+            autostart: Default::default(),
             #[cfg(windows)]
             bt_rx: None,
             bt: Vec::new(),
@@ -466,21 +469,37 @@ impl Shell {
                     self.app.set_minimal(!self.app.settings.minimal);
                     self.app.say(if self.app.settings.minimal { daozai::tr!("极简刘海已打开", "Minimal notch enabled") } else { daozai::tr!("极简刘海已关闭", "Minimal notch disabled") });
                 }
-                Event::ToggleAutostart => {
-                    let want = !self.autostart;
-                    match tray::set_autostart(want) {
-                        Ok(()) => {
-                            self.autostart = want;
-                            self.app.say(if want { daozai::tr!("已设为开机启动", "Starts with Windows") } else { daozai::tr!("已取消开机启动", "Launch at startup disabled") });
-                        }
-                        Err(e) => self.app.say(e),
-                    }
-                }
+                Event::SetAutostart(on) => self.set_autostart(on),
             }
         }
         if let Some(t) = &self.tray {
-            t.sync(tray::State { pet: self.app.settings.pet, minimal: self.app.settings.minimal, autostart: self.autostart });
+            t.sync(tray::State { pet: self.app.settings.pet, minimal: self.app.settings.minimal });
         }
+    }
+
+    #[cfg(windows)]
+    fn set_autostart(&mut self, on: bool) {
+        use daozai::model::AutostartState;
+        let result = daozai::tray::set_autostart(on);
+        let status = daozai::tray::autostart_status();
+        self.autostart = (status, PollClock::now());
+        if let Err(error) = result {
+            self.app.say(error);
+            return;
+        }
+        let message = match (on, status) {
+            (true, AutostartState::DisabledByWindows) => {
+                if open_path(std::path::Path::new("ms-settings:startupapps")).is_ok() {
+                    daozai::tr!("请在 Windows「启动应用」中启用岛仔", "Enable Daozai in Windows Startup apps")
+                } else {
+                    daozai::tr!("请在任务管理器的「启动应用」中启用岛仔", "Enable Daozai in Task Manager's Startup apps")
+                }
+            }
+            (true, AutostartState::On) => daozai::tr!("已设为开机启动", "Starts with Windows"),
+            (false, AutostartState::Off) => daozai::tr!("已取消开机启动", "Launch at startup disabled"),
+            _ => daozai::tr!("无法确认开机启动状态", "Could not verify startup status"),
+        };
+        self.app.say(message);
     }
 
     #[cfg(windows)]
@@ -535,6 +554,7 @@ impl Shell {
         let screen_locked=false;
         Env {
             t: self.t0.elapsed().as_secs_f64(),
+            interaction_interval: self.interaction_interval,
             clock,
             today,
             date,
@@ -599,7 +619,9 @@ impl eframe::App for Shell {
 
     #[cfg(windows)]
     fn raw_input_hook(&mut self, ctx:&egui::Context, input:&mut egui::RawInput) {
-        if input.viewport_id != egui::ViewportId::ROOT || self.native.is_none() {return;}
+        if input.viewport_id != egui::ViewportId::ROOT {return;}
+        input.predicted_dt=self.interaction_interval.as_secs_f32();
+        if self.native.is_none() {return;}
         let size=if self.app.settings.dock.is_side() {
             egui::vec2(daozai::side_dock::SIDE_W,daozai::side_dock::SIDE_H)
         } else {
@@ -663,23 +685,6 @@ impl eframe::App for Shell {
         // 设置里改了岛体大小：下一帧起主窗口按新倍率栅格化，定位逻辑随像素比变化同步调整画布。
         #[cfg(windows)] eframe::set_root_viewport_scale(self.app.settings.island_scale());
         #[cfg(windows)]
-        thread_local!{static AFTER_INTERACTIVE_CAPTURE:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
-        #[cfg(windows)]
-        if let Some(start)=_frame.interactive_frame_start {
-            self.frame_at=start;
-            AFTER_INTERACTIVE_CAPTURE.set(true);
-        } else if AFTER_INTERACTIVE_CAPTURE.replace(false) {
-            // 交互截图帧之后紧跟的这一帧负责把读回画面交给分层窗口，只隔几毫秒就会到来。
-            // 再按帧间隔睡一次会错过下一次屏幕刷新，切页等动画掉到 30 帧；节奏已由交互截图的截止时间控制。
-            self.frame_at=Instant::now();
-        } else {
-            // 用帧间隔限制刷新，绕过部分 Intel 驱动在垂直同步中的忙等待。
-            let delay=Duration::from_secs_f64(1.0/60.0).saturating_sub(self.frame_at.elapsed());
-            if !delay.is_zero(){std::thread::sleep(delay);}
-            self.frame_at=Instant::now();
-        }
-        mark!("帧间隔等待");
-        #[cfg(windows)]
         self.poll_tray();
         #[cfg(windows)]
         let foreground_changed=self.native.as_mut().is_some_and(|window|window.take_foreground_change());
@@ -694,7 +699,12 @@ impl eframe::App for Shell {
         let shift=self.oled_shift;
         // 拖动时位置不取整，按万分之一比例比较，窗口逐帧平滑跟随。
         #[cfg(windows)]
-        if self.native.as_ref().is_some_and(|w|w.take_display_change()) {self.placement_at=PollClock::default();}
+        let display_changed=self.native.as_ref().is_some_and(|w|w.take_display_change());
+        #[cfg(windows)]
+        if display_changed {
+            daozai::display_layout::invalidate_refresh_rates();
+            self.placement_at=PollClock::default();
+        }
         #[cfg(windows)]
         let placement_key=(self.app.settings.display_id.clone(),(offset*10000.0).round() as i32,self.app.settings.dock,self.app.settings.avoids_top_bar(),shift);
         #[cfg(windows)]
@@ -706,6 +716,26 @@ impl eframe::App for Shell {
         }
         #[cfg(windows)]
         let display=daozai::display_layout::selected(&self.app.displays,&self.app.settings.display_id);
+        #[cfg(windows)]
+        {
+            let period=display.map_or(daozai::display_layout::DEFAULT_INTERACTION_INTERVAL,|d|d.interaction_interval());
+            let capture_start=_frame.interactive_frame_start;
+            let previous_capture=std::mem::replace(&mut self.had_interactive_capture,capture_start.is_some());
+            // 截图回包立即交付；换屏后从新屏幕的第一帧开始计时。
+            let reset=display_changed || self.placement_key.0!=placement_key.0 || self.interaction_interval!=period
+                || previous_capture && capture_start.is_none();
+            self.interaction_interval=period;
+            let target=self.frame_at+period;
+            let actual=if let Some(start)=capture_start {
+                start
+            } else {
+                let wait=if reset {Duration::ZERO} else {target.saturating_duration_since(Instant::now())};
+                if !wait.is_zero(){std::thread::sleep(wait);}
+                Instant::now()
+            };
+            self.frame_at=paced_frame_start(target,actual,period,reset);
+        }
+        mark!("帧间隔等待");
         #[cfg(windows)]
         let bounds=display.map(|d|d.dock_bounds(self.app.settings.dock,self.app.settings.avoids_top_bar()));
         #[cfg(windows)]
@@ -742,6 +772,8 @@ impl eframe::App for Shell {
         #[cfg(windows)]
         {
             while let Ok(observation)=self.system_rx.try_recv(){
+                #[cfg(feature="sdk-js")]
+                self.app.set_plugin_input_state(observation.plugin_input_state);
                 let next=observation.input;
                 let manual=next.is_some_and(|state|self.input_keys.as_ref().is_some_and(|keys|keys.allows(state.context)));
                 if let Some(label)=self.input_state.observe(next,manual){
@@ -980,6 +1012,8 @@ impl eframe::App for Shell {
         #[cfg(windows)]
         let interactive_transition = !self.hidden && (out.interactive_transition || page_animating);
         #[cfg(windows)]
+        let visual_interval=if page_animating || !out.animating {self.interaction_interval} else {out.repaint_after.max(self.interaction_interval)};
+        #[cfg(windows)]
         let last_transition_frame = std::mem::replace(&mut self.was_interactive_transition,interactive_transition);
 
         #[cfg(windows)]
@@ -1004,7 +1038,9 @@ impl eframe::App for Shell {
 
         #[cfg(windows)]
         if let Some(native) = &mut self.native {
-            native.begin_crop_frame(_frame.root_gl_front_ready);
+            if ctx.output(|out|out.num_completed_passes==0) {
+                native.begin_crop_frame(_frame.root_gl_front_ready);
+            }
             // 兼容渲染：读回的画面交给分层窗口，边缘保留抗锯齿。画面变化（或有其他输入）时才请求下一次读回，
             // 读回完成本身触发的那一帧若画面没变就停下，静止时不会一直空转。
             if native.wants_frames() {
@@ -1020,14 +1056,15 @@ impl eframe::App for Shell {
                     }),
                     i.events.iter().any(|e|!matches!(e,egui::Event::Screenshot{..})),
                 ));
-                let changed = shot.as_ref().is_some_and(|(image, region)| {
+                let result = shot.as_ref().and_then(|(image, region)| {
                     let start = Instant::now();
-                    let changed = native.present_readback(image.size, image.as_raw(), *region);
-                    readback_trace = (image.size, start.elapsed(), changed);
-                    changed
+                    let result = native.present_readback(image.size, image.as_raw(), *region);
+                    readback_trace = (image.size, start.elapsed(), result == Some(true));
+                    result
                 });
+                let retry_full = shot.is_some() && result.is_none();
                 let startup_capture=(!self.hidden && native.waiting_for_first_layered_frame())
-                    .then(||self.frame_at+Duration::from_secs_f64(1.0/60.0));
+                    .then(||self.frame_at+self.interaction_interval);
                 // 若首张截图没产生回调，也继续尝试，直到正常交接或走轮廓回退。
                 if let Some(deadline)=startup_capture {schedule_repaint(ctx,deadline.saturating_duration_since(Instant::now()));}
                 // 动画刚停稳时也交付最后一帧，避免最终位置延迟到下一次闲置刷新。
@@ -1036,27 +1073,33 @@ impl eframe::App for Shell {
                     self.layered_capture_bounds = egui::Rect::NOTHING;
                 }
                 let interactive=other_input || capture_transition || startup_capture.is_some();
-                if shot.is_none() || changed || interactive {
+                if result != Some(false) || interactive {
                     // 输入结束后，短暂的切换过渡仍需逐帧交付。
                     let now=Instant::now();
-                    match daozai::layered::readback_delay(self.readback_at,now,interactive,out.repaint_after) {
+                    // 循环画布的下一次采样交给事件循环，等待期间仍可立即响应输入。
+                    let wait=if capture_transition {
+                        transition_readback_wait(self.readback_at,now,self.interaction_interval,visual_interval,
+                            other_input || retry_full || startup_capture.is_some() || !interactive_transition)
+                    } else {daozai::layered::readback_delay(self.readback_at,now,interactive,out.repaint_after)};
+                    match wait {
                         None=>{
                             self.readback_at=Some(now);
                             let data=if let Some(deadline)=startup_capture {
                                 egui::UserData::new(eframe::InteractiveCapture { deadline, region: None })
                             } else if capture_transition && self.app.render_compat_running {
-                                let region = native.layered_readback_surface().and_then(|surface| {
+                                let region = native.layered_readback_surface().filter(|_| !retry_full).and_then(|surface| {
                                     self.layered_capture_bounds = self.layered_capture_bounds.union(ctx.paint_bounds()).union(out.region);
                                     daozai::layered::readback_region(surface, self.layered_capture_bounds, ctx.pixels_per_point())
                                 });
                                 egui::UserData::new(eframe::InteractiveCapture {
-                                    deadline: self.frame_at + Duration::from_secs_f64(1.0 / 60.0),
+                                    // 已取的帧在下个刷新周期交付，低频内容的取帧间隔单独控制。
+                                    deadline: self.frame_at + self.interaction_interval,
                                     region,
                                 })
                             } else {Default::default()};
                             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(data));
                         }
-                        Some(wait)=>ctx.request_repaint_after(wait),
+                        Some(wait)=>schedule_repaint(ctx,wait),
                     }
                 }
             }
@@ -1105,7 +1148,7 @@ impl eframe::App for Shell {
         #[cfg(all(windows, feature = "sdk-material"))]
         if let Some((material, window)) = self.material.as_mut().zip(self.native.as_mut()) {
             // 原生定位、裁剪及样式更新完毕后，再确认截图排除和采样位置。
-            match material.finish(ctx, window, &mut out, env.t, env.desktop_cursor) {
+            match material.finish(ctx, window, &mut out, env.t, env.desktop_cursor, env.interaction_interval) {
                 Ok(delay) => {
                     self.app.material_capture_forced |= material.capture_ready();
                     if let Some(delay) = delay { schedule_repaint(ctx, delay); }
@@ -1217,8 +1260,9 @@ impl eframe::App for Shell {
                     }else{self.app.say(daozai::tr!("请稍后再刷新", "Try refreshing again shortly"));}
                 },
                 Cmd::QuotaConnected=>{self.quota_sig=None;},
-                Cmd::ToggleAutostart=>{
-                    #[cfg(windows)] {let want=!self.autostart;match daozai::tray::set_autostart(want){Ok(())=>self.autostart=want,Err(e)=>self.app.say(e)}}
+                Cmd::SetAutostart(on)=>{
+                    #[cfg(windows)] self.set_autostart(on);
+                    #[cfg(not(windows))] let _=on;
                 },
                 Cmd::SetVolume(v)=>{
                     #[cfg(windows)] daozai::system::set_volume(v);
@@ -1266,8 +1310,19 @@ impl eframe::App for Shell {
         }
 
 
-        #[cfg(windows)] let autostart = self.autostart;
-        #[cfg(not(windows))] let autostart = false;
+        #[cfg(windows)]
+        let autostart = {
+            if self.app.settings_open {
+                if self.autostart.1.ready(Duration::from_secs(1)) {
+                    self.autostart = (daozai::tray::autostart_status(), PollClock::now());
+                }
+                ctx.request_repaint_after(Duration::from_secs(1));
+            } else {
+                self.autostart.1 = PollClock::default();
+            }
+            self.autostart.0
+        };
+        #[cfg(not(windows))] let autostart = daozai::model::AutostartState::Off;
         let settings_start=Instant::now();
         self.app.settings_ui(ctx, autostart);
         self.app.agent_approval_ui(ctx);
@@ -1281,7 +1336,7 @@ impl eframe::App for Shell {
         self.app.mail_reader_ui(ctx);
         // 交互切换以帧起点为准，扣掉本帧已经花费的时间。
         #[cfg(windows)] let repaint_after=if self.hidden {Duration::from_secs(1)}
-            else if interactive_transition {out.repaint_after.saturating_sub(self.frame_at.elapsed())}
+            else if interactive_transition {visual_interval.saturating_sub(self.frame_at.elapsed())}
             else {out.repaint_after};
         #[cfg(not(windows))] let repaint_after=out.repaint_after;
         schedule_repaint(ctx,repaint_after);
@@ -1306,29 +1361,30 @@ impl eframe::App for Shell {
         }
         // 设了 DAOZAI_FRAME_TRACE 时逐帧记下动画帧：上一帧逻辑和逻辑之外（绘制、读回、提交、等待）各占多少。
         thread_local!{
-            static PREVIOUS_FRAME:std::cell::Cell<Option<(Instant,Duration)>>=const{std::cell::Cell::new(None)};
+            static PREVIOUS_FRAME:std::cell::Cell<Option<(Instant,Duration,Instant)>>=const{std::cell::Cell::new(None)};
             static PREVIOUS_PARTS:std::cell::Cell<[Duration;4]>=const{std::cell::Cell::new([Duration::ZERO;4])};
         }
         let parts=PREVIOUS_PARTS.replace([pre_cost,settings_cost,elapsed.saturating_sub(pre_cost+draw_cost+native_cost+settings_cost),update_start.elapsed().saturating_sub(elapsed)]);
         // 动画帧会请求很快的下一帧；闲置和定时刷新不计。
         let animating=out.repaint_after<=Duration::from_millis(34)
             || ctx.requested_repaint_last_pass() && std::env::var_os("DAOZAI_FRAME_TRACE").is_some();
-        if let Some((start,logic))=PREVIOUS_FRAME.get().filter(|_|animating) {
+        if let Some((start,logic,previous_update))=PREVIOUS_FRAME.get().filter(|_|animating) {
             let interval=frame_start.duration_since(start);
             if std::env::var_os("DAOZAI_FRAME_TRACE").is_some() {
                 let (page,open)=self.app.debug_state();
                 daozai::resources::append_log(&daozai::model::config_dir().join("diagnostics"),"frames",
-                    &format!("间隔 {:.0} ms｜页面 {}｜展开 {}｜上帧逻辑 {:.1}（前置 {:.1}、设置窗口 {:.1}、其余 {:.1}、材质与提醒 {:.1}）｜逻辑之外 {:.1}｜本帧岛体 {:.1}（插件 {:.1}）｜窗口 {:.1}｜本帧前置：{}｜过渡 {} 交互起点 {} 兼容 {}｜读回 {}×{}｜分层呈现 {} {:.2} ms",
+                    &format!("间隔 {:.0} ms｜页面 {}｜展开 {}｜上帧逻辑 {:.1}（前置 {:.1}、设置窗口 {:.1}、其余 {:.1}、材质与提醒 {:.1}）｜逻辑之外 {:.1}｜本帧岛体 {:.1}（插件 {:.1}）｜窗口 {:.1}｜本帧前置：{}｜过渡 {} 交互起点 {} 兼容 {}｜读回 {}×{}｜分层呈现 {} {:.2} ms｜屏幕目标 {:.2} ms｜更新间隔 {:.2} ms｜设置 {}",
                         interval.as_secs_f64()*1000.0,page,open,logic.as_secs_f64()*1000.0,
                         parts[0].as_secs_f64()*1000.0,parts[1].as_secs_f64()*1000.0,parts[2].as_secs_f64()*1000.0,parts[3].as_secs_f64()*1000.0,
                         interval.saturating_sub(logic).as_secs_f64()*1000.0,draw_cost.as_secs_f64()*1000.0,
                         daozai::resources::PLUGIN_FRAME_US.load(std::sync::atomic::Ordering::Relaxed) as f64/1000.0,
                         native_cost.as_secs_f64()*1000.0,pre_parts,out.interactive_transition,
                         _frame.interactive_frame_start.is_some(),self.app.render_compat_running,
-                        readback_trace.0[0], readback_trace.0[1], readback_trace.2, readback_trace.1.as_secs_f64() * 1000.0));
+                        readback_trace.0[0], readback_trace.0[1], readback_trace.2, readback_trace.1.as_secs_f64() * 1000.0,
+                        self.interaction_interval.as_secs_f64()*1000.0,update_start.duration_since(previous_update).as_secs_f64()*1000.0,self.app.settings_open));
             }
         }
-        PREVIOUS_FRAME.set(Some((frame_start,elapsed)));
+        PREVIOUS_FRAME.set(Some((frame_start,elapsed,update_start)));
     }
 }
 
@@ -1354,8 +1410,8 @@ fn messenger_foreground_sources(pending:&[app::Unread],changed:bool,poll_due:boo
     let mut sources=Vec::new();
     if changed || poll_due{
         for unread in pending{
-            // 办公窗口的前台事件可能早于最小化状态的恢复，同一窗口恢复后无需再次换前台。
-            if !changed && (unread.pid==0 || !app::Messenger::OFFICE.contains(&unread.source)){continue;}
+            // 任务栏窗口切到前台时可能仍在最小化，定期复查已知账号，覆盖同一窗口恢复的情况。
+            if !changed && (unread.pid==0 || unread.source.adapter().capture!=messenger::Capture::Taskbar){continue;}
             if !sources.contains(&unread.source){sources.push(unread.source);}
         }
     }
@@ -1368,15 +1424,16 @@ mod messenger_foreground_tests {
     use app::{Messenger,Unread};
 
     #[test]
-    fn a_restored_office_window_gets_rechecked_without_another_foreground_event(){
+    fn restored_taskbar_clients_get_rechecked_without_another_foreground_event(){
         let pending=[
             Unread{source:Messenger::Feishu,pid:21,window:42},
             Unread::of(Messenger::DingTalk),
             Unread{source:Messenger::Wechat,pid:22,window:43},
+            Unread{source:Messenger::Qq,pid:23,window:44},
         ];
-        assert_eq!(messenger_foreground_sources(&pending,true,false),[Messenger::Feishu,Messenger::DingTalk,Messenger::Wechat]);
+        assert_eq!(messenger_foreground_sources(&pending,true,false),[Messenger::Feishu,Messenger::DingTalk,Messenger::Wechat,Messenger::Qq]);
         assert!(messenger_foreground_sources(&pending,false,false).is_empty());
-        assert_eq!(messenger_foreground_sources(&pending,false,true),[Messenger::Feishu]);
+        assert_eq!(messenger_foreground_sources(&pending,false,true),[Messenger::Feishu,Messenger::Wechat]);
     }
 }
 
@@ -1417,6 +1474,19 @@ mod quota_sig_tests {
 
 // ---------------- 系统信息 ----------------
 
+#[cfg(any(windows,test))]
+fn paced_frame_start(target:Instant,actual:Instant,interval:Duration,reset:bool)->Instant {
+    // 一帧内的小幅迟醒沿用原时基，错过较多则从现在起算，避免连续补帧。
+    if reset || actual.saturating_duration_since(target)>interval/4 {actual} else {target.min(actual)}
+}
+
+#[cfg(any(windows,test))]
+fn transition_readback_wait(last:Option<Instant>,now:Instant,screen:Duration,visual:Duration,immediate:bool)->Option<Duration>{
+    if immediate || visual<=screen {return None;}
+    let wait=visual.saturating_sub(now.saturating_duration_since(last?));
+    (!wait.is_zero()).then_some(wait)
+}
+
 fn schedule_repaint(ctx:&egui::Context,interval:Duration){
     // egui 会预减一帧；本程序自行调度刷新，补回后才能保持实际的等待间隔。
     let predicted=ctx.input(|i|Duration::from_secs_f32(i.predicted_dt));
@@ -1427,11 +1497,11 @@ fn schedule_repaint(ctx:&egui::Context,interval:Duration){
 mod repaint_tests {
     use super::*;
 
-    fn scheduled_delay(interval:Duration,immediate:bool)->Duration{
+    fn scheduled_delay(interval:Duration,predicted_dt:f32,immediate:bool)->Duration{
         let ctx=egui::Context::default();
         let mut delay=Duration::ZERO;
         for frame in 0..4 {
-            let output=ctx.run(egui::RawInput{time:Some(frame as f64),predicted_dt:1.0/60.0,..Default::default()},|ctx|{
+            let output=ctx.run(egui::RawInput{time:Some(frame as f64),predicted_dt,..Default::default()},|ctx|{
                 if immediate{ctx.request_repaint();}
                 schedule_repaint(ctx,interval);
             });
@@ -1442,16 +1512,56 @@ mod repaint_tests {
 
     #[test]
     fn background_repaint_keeps_the_requested_frame_interval(){
-        for fps in [60.0,30.0,20.0,10.0,1.0] {
+        for fps in [240.0,144.0,120.0,60.0,30.0,20.0,10.0,1.0] {
             let interval=Duration::from_secs_f64(1.0/fps);
-            let actual=scheduled_delay(interval,false);
-            assert!(actual.abs_diff(interval)<Duration::from_micros(1),"目标 {fps} 帧不应被提前唤醒：{actual:?}");
+            for screen_hz in [60.0,120.0,144.0] {
+                let actual=scheduled_delay(interval,1.0/screen_hz,false);
+                assert!(actual.abs_diff(interval)<Duration::from_micros(1),"屏幕 {screen_hz} Hz，目标 {fps} 帧：{actual:?}");
+            }
         }
     }
 
     #[test]
     fn interaction_and_service_events_still_repaint_immediately(){
-        assert_eq!(scheduled_delay(Duration::from_secs(1),true),Duration::ZERO);
+        assert_eq!(scheduled_delay(Duration::from_secs(1),1.0/144.0,true),Duration::ZERO);
+    }
+
+    #[test]
+    fn slight_wakeup_jitter_does_not_drift_over_many_frames(){
+        let start=Instant::now();
+        for hz in [60.0,144.0] {
+            let period=Duration::from_secs_f64(1.0/hz);
+            let mut frame=start;
+            for tick in 1..=240 {
+                let target=frame+period;
+                frame=paced_frame_start(target,target+Duration::from_millis(1),period,false);
+                assert_eq!(frame,start+period*tick,"{hz} Hz 的第 {tick} 帧丢失了时基");
+            }
+        }
+    }
+
+    #[test]
+    fn long_idle_or_a_missed_frame_starts_a_new_period(){
+        let target=Instant::now();
+        let period=Duration::from_secs_f64(1.0/120.0);
+        for late in [period/2,period*2,Duration::from_secs(2)] {
+            let now=target+late;
+            assert_eq!(paced_frame_start(target,now,period,false)+period,now+period);
+        }
+        let switched=target+Duration::from_millis(1);
+        assert_eq!(paced_frame_start(target,switched,period,true),switched);
+    }
+
+    #[test]
+    fn layered_canvas_keeps_its_rate_and_input_can_interrupt_the_wait(){
+        let at=Instant::now();
+        let screen=Duration::from_secs_f64(1.0/144.0);
+        let visual=Duration::from_secs_f64(1.0/30.0);
+        let elapsed=Duration::from_millis(10);
+        assert_eq!(transition_readback_wait(Some(at),at+elapsed,screen,visual,false),Some(visual-elapsed));
+        assert_eq!(transition_readback_wait(Some(at),at+elapsed,screen,visual,true),None);
+        assert_eq!(transition_readback_wait(Some(at),at+visual,screen,visual,false),None);
+        assert_eq!(transition_readback_wait(Some(at),at,screen,screen,false),None);
     }
 }
 
