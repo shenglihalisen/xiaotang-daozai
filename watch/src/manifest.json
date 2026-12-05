@@ -1,11 +1,10 @@
 {
   "package": "cn.daozai.watch",
   "name": "岛仔",
+  "icon": "/common/icon.png",
   "versionName": "0.1.0",
   "versionCode": 1,
   "minPlatformVersion": 1000,
-  "icon": "/common/icon.png",
-  "designWidth": 432,
   "deviceTypeList": [
     "watch"
   ],
@@ -14,19 +13,7 @@
       "name": "system.fetch"
     },
     {
-      "name": "system.storage"
-    },
-    {
-      "name": "system.prompt"
-    },
-    {
-      "name": "system.router"
-    },
-    {
       "name": "system.vibrator"
-    },
-    {
-      "name": "system.device"
     }
   ],
   "config": {
@@ -34,9 +21,9 @@
     "designWidth": 432
   },
   "router": {
-    "entry": "pages/probe",
+    "entry": "probe",
     "pages": {
-      "pages/probe": {
+      "probe": {
         "component": "index"
       }
     }
