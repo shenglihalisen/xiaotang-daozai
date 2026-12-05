@@ -256,7 +256,7 @@ impl ApprovalUi {
 
                 if !state.placed {
                     state.placed = true;
-                    if let Some(position) = top_center(ctx, size) {
+                    if let Some(position) = card_position(ctx, size) {
                         ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(position));
                     }
                 }
@@ -306,7 +306,7 @@ impl ApprovalUi {
 
 /// 主屏工作区顶部居中。
 #[cfg(windows)]
-fn top_center(ctx: &egui::Context, size: egui::Vec2) -> Option<egui::Pos2> {
+fn card_position(ctx: &egui::Context, size: egui::Vec2) -> Option<egui::Pos2> {
     use windows::Win32::{
         Foundation::RECT,
         UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETWORKAREA, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS},
@@ -324,14 +324,31 @@ fn top_center(ctx: &egui::Context, size: egui::Vec2) -> Option<egui::Pos2> {
         return None;
     }
     let ppp = ctx.pixels_per_point();
+    let left = work.left as f32 / ppp;
     let width = (work.right - work.left) as f32 / ppp;
     let top = work.top as f32 / ppp;
-    let x = (work.left as f32 / ppp) + (width - size.x) / 2.0;
-    Some(egui::pos2(x.max(0.0), top + top_gap()))
+    let height = (work.bottom - work.top) as f32 / ppp;
+    // 卡片跟着岛仔的停靠边走：停在左右边缘时，卡片出现在岛体旁边，而不是顶上居中。
+    let settings = crate::model::Settings::load();
+    let scale = settings.island_scale();
+    let side_thickness = crate::side_dock::SIDE_BAR_W * scale + 10.0;
+    let centered_x = left + (width - size.x) / 2.0;
+    let centered_y = top + ((height - size.y) / 2.0).max(0.0);
+    let position = match settings.dock {
+        crate::model::Dock::Top => egui::pos2(centered_x.max(0.0), top + top_gap()),
+        crate::model::Dock::Bottom => egui::pos2(centered_x.max(0.0), top + height - size.y - 12.0),
+        crate::model::Dock::Left => {
+            egui::pos2((left + side_thickness).max(0.0), centered_y)
+        }
+        crate::model::Dock::Right => {
+            egui::pos2(left + width - size.x - side_thickness, centered_y)
+        }
+    };
+    Some(position)
 }
 
 #[cfg(not(windows))]
-fn top_center(_ctx: &egui::Context, _size: egui::Vec2) -> Option<egui::Pos2> {
+fn card_position(_ctx: &egui::Context, _size: egui::Vec2) -> Option<egui::Pos2> {
     None
 }
 
