@@ -160,6 +160,20 @@ pub fn set_volume(percent: u32) {
     }
 }
 
+/// 读主音量与静音状态（拿不到设备时返回 None）。手表通道要用它回「现在是 45、没静音」。
+#[cfg(windows)]
+pub fn volume() -> Option<(u32, bool)> {
+    unsafe {
+        let a = audio().ok()?;
+        let level = (a.GetMasterVolumeLevelScalar().ok()? * 100.0).round() as u32;
+        let muted = a.GetMute().ok()?.as_bool();
+        Some((level.min(100), muted))
+    }
+}
+
+#[cfg(not(windows))]
+pub fn volume() -> Option<(u32, bool)> { None }
+
 /// 切换静音，返回切换后的静音状态（拿不到设备时返回 None）。
 #[cfg(windows)]
 pub fn toggle_mute() -> Option<bool> {

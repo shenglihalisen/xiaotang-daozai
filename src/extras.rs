@@ -2568,6 +2568,27 @@ impl App {
                                 }
                             });
                             settings_hint(ui,"窗口里按 Ctrl+Enter 翻译，可一键复制译文");
+                            // 手表通道：给 Redmi Watch 6 上的快应用用，只接局域网。
+                            let watch_before = self.settings.watch_bridge;
+                            setting_row(ui,"手表通道","让手表看审批、控媒体与音量；只接局域网，配对码一次一换",&mut self.settings.watch_bridge);
+                            if self.settings.watch_bridge != watch_before {
+                                crate::watch::set_enabled(self.settings.watch_bridge);
+                                ui.ctx().request_repaint();
+                            }
+                            if self.settings.watch_bridge {
+                                let code = crate::watch::current_code();
+                                ui.horizontal(|ui|{
+                                    ui.label(egui::RichText::new(format!("配对码 {code}")).size(15.0).strong());
+                                    if ui.button("换一个").clicked() {
+                                        crate::watch::renew_code();
+                                        ui.ctx().request_repaint();
+                                    }
+                                });
+                                settings_hint(ui,&format!("端口 {} · 令牌尾号 {}",crate::watch::PORT,crate::watch::token_tail()));
+                                settings_hint(ui,"手表输入这 6 位就完成配对；码用过即失效，可随时换");
+                            } else {
+                                settings_hint(ui,"打开后手表才能连；关掉即完全停止接受外部请求");
+                            }
                         });
                         settings_card(ui,|ui|{
                             settings_label(ui,"备份与恢复");

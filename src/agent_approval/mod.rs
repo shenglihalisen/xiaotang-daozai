@@ -13,7 +13,7 @@ mod config;
 mod decision;
 mod hooks;
 mod http;
-mod preview;
+pub mod preview;
 mod queue;
 mod server;
 
@@ -26,14 +26,15 @@ use std::{
 };
 
 pub use card::CardAction;
+pub use decision::{Answers, Decision, Kind};
 pub use hooks::InstallReport;
 pub use preview::ApprovalPreview;
 pub use queue::{ApprovalRequest, CloseReason};
 
+
 use eframe::egui;
 
 use card::CardState;
-use decision::{Answers, Decision};
 use crate::hotkeys::Binding;
 use queue::Outcome;
 use server::{ApprovalEvent, Shared};

@@ -290,6 +290,15 @@ impl Shell {
         let media = smtc::shared();
         let media_enabled=smtc::spawn_poller(media.clone(),cc.egui_ctx.clone());
         media_enabled.store(app.settings.visible_pages[0],std::sync::atomic::Ordering::Relaxed);
+        // 手表通道：固定端口 47840，只接局域网，默认关；开关在设置页。
+        match daozai::watch::start(media.clone()) {
+            Ok(port) => {
+                daozai::watch::set_enabled(app.settings.watch_bridge);
+                diagnostics::startup(if app.settings.watch_bridge { "手表通道已开启" } else { "手表通道已就绪（关）" });
+                let _ = port;
+            }
+            Err(error) => eprintln!("手表通道没起来：{error}"),
+        }
         #[cfg(windows)]
         let autostart = daozai::tray::autostart_enabled();
         #[cfg(windows)]
