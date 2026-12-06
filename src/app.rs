@@ -2510,10 +2510,12 @@ impl App {
             return if vertical { (280.0, 176.0) } else { (360.0, 136.0) };
         }
         if a.source==crate::extras::AlertSource::Internal && a.title=="蓝牙设备" {
-            return if vertical { (280.0, 104.0) } else { (HUD_W, 48.0) };
+            // 竖版：图标居中在上、名称与状态、电量条在下。
+            return if vertical { (200.0, 150.0) } else { (HUD_W, 48.0) };
         }
         if a.is_hud() && a.title == "系统音量" {
-            return if vertical { (240.0, 116.0) } else { (HUD_W, 38.0) };
+            // 竖版音量：窄而高，滑条竖着走。
+            return if vertical { (132.0, 208.0) } else { (HUD_W, 38.0) };
         }
         if a.is_hud() {
             return if vertical { (240.0, 84.0) } else { (HUD_W, 38.0) };

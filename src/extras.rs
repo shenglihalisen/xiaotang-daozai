@@ -919,22 +919,24 @@ impl App {
             return;
         }
 
-        // ── 蓝牙设备 HUD ─────────────────────────────────────────────
+        // ── 蓝牙设备 HUD（竖向：图标在上、文字居中、电量条在下）────────
         if a.is_hud() && a.title=="蓝牙设备" {
+            const BW: f32 = 200.0;
             let (name,status,battery)=bluetooth_notice_content(&a.body);
             let badge=if status=="已连接"{Color32::from_rgb(10,132,255)}else if let Some(level)=battery.filter(|_|status!="已断开"){crate::bluetooth_ui::level_color(level)}else{Color32::from_gray(95)};
-            nc.circle(26.0,28.0,14.0,badge);
+            nc.circle(BW/2.0,36.0,16.0,badge);
             let kind=a.bluetooth.map(|(kind,_)|kind).unwrap_or(crate::bt::DeviceKind::Other);
-            device_icon(&nc,kind,17.0,19.0,18.0);
+            device_icon(&nc,kind,BW/2.0-9.0,27.0,18.0);
             let shown=if a.body=="已断开连接"{a.display_title()}else{name};
-            nc.centered_text(48.0,22.0,&nc.fit(shown,12.0,W::Semibold,W-64.0),12.0,W::Semibold,theme::WHITE,H::Left);
-            nc.centered_text(48.0,40.0,&nc.fit(bluetooth_hud_status(status),10.5,W::Regular,W-64.0),10.5,W::Regular,theme::GRAY,H::Left);
+            nc.centered_text(BW/2.0,72.0,&nc.fit(shown,12.0,W::Semibold,BW-32.0),12.0,W::Semibold,theme::WHITE,H::Center);
+            nc.centered_text(BW/2.0,92.0,&nc.fit(bluetooth_hud_status(status),10.5,W::Regular,BW-32.0),10.5,W::Regular,theme::GRAY,H::Center);
             if let Some(level)=battery.filter(|_|status!="已断开") {
                 let x=16.0;
-                nc.stroke(x,70.0,W-32.0,6.0,3.0,1.0,Color32::from_gray(175));
-                let fill=(W-32.0)*level as f32/100.0;
-                if fill>0.0 {nc.fill(x+1.0,71.0,fill.max(2.0),4.0,2.0,crate::bluetooth_ui::level_color(level));}
-                nc.centered_text(W-16.0,88.0,&format!("{level}%"),10.5,W::Semibold,theme::WHITE,H::Right);
+                let track_w=BW-32.0;
+                nc.stroke(x,118.0,track_w,6.0,3.0,1.0,Color32::from_gray(175));
+                let fill=track_w*level as f32/100.0;
+                if fill>0.0 {nc.fill(x+1.0,119.0,fill.max(2.0),4.0,2.0,crate::bluetooth_ui::level_color(level));}
+                nc.centered_text(BW/2.0,140.0,&format!("{level}%"),10.5,W::Semibold,theme::WHITE,H::Center);
             }
             return;
         }
@@ -1030,28 +1032,45 @@ impl App {
 
     /// v0.5.4：可交互音量条。样式参考 oyenza-studio（MIT）的 HUD 音量条：
     /// 圆角胶囊、填充缓动、拖动时加粗并出现手柄；拖动/滚轮改音量，点喇叭静音。
-    /// 左右停靠时的竖版音量：标题与数值在上、滑条在中（仍是横向）、提示在下。
+    /// 左右停靠时的竖版音量：上面喇叭、中间**竖向滑条**（从下往上填充）、下面数值与提示。
     fn draw_volume_hud_vertical(&mut self, nc: &Card) {
-        const VW: f32 = 240.0;
-        let track_x = 16.0;
-        let track_w = VW - 32.0;
-        let bar_y = 54.0;
+        const VW: f32 = 132.0;
+        const TRACK_X: f32 = 63.0;
+        const TRACK_W: f32 = 6.0;
+        const TRACK_TOP: f32 = 88.0;
+        const TRACK_H: f32 = 92.0;
+        let track_bottom = TRACK_TOP + TRACK_H;
         let (v, muted) = self.volume_ui.unwrap_or((0, false));
         let v = v.min(100);
-        // 喇叭：点击静音 / 恢复
-        let icon = nc.hit(12.0, 8.0, 30.0, 26.0, "volume-mute");
+
+        // 顶部喇叭：点击静音 / 恢复
+        let icon = nc.hit(46.0, 10.0, 40.0, 32.0, "volume-mute");
+        let icon_rect = egui::Rect::from_min_size(nc.pos(46.0, 10.0), egui::vec2(40.0, 32.0));
+        let icon_c = icon_rect.center();
+        let struck = muted;
+        nc.poly(&[(icon_c.x-9.0,icon_c.y-4.0),(icon_c.x-4.0,icon_c.y-4.0),(icon_c.x+2.0,icon_c.y-9.0),(icon_c.x+2.0,icon_c.y+9.0),(icon_c.x-4.0,icon_c.y+4.0),(icon_c.x-9.0,icon_c.y+4.0)],theme::WHITE);
+        if struck {
+            nc.seg((icon_c.x+6.0,icon_c.y-6.0),(icon_c.x+12.0,icon_c.y+2.0),1.4,theme::WHITE);
+            nc.seg((icon_c.x+12.0,icon_c.y-6.0),(icon_c.x+6.0,icon_c.y+2.0),1.4,theme::WHITE);
+        } else {
+            nc.arc(icon_c.x+2.0,icon_c.y,5.0,-0.8,0.8,1.5,theme::WHITE);
+            nc.arc(icon_c.x+2.0,icon_c.y,8.0,-0.7,0.7,1.3,theme::WHITE);
+        }
         if icon.clicked() && nc.live {
             self.volume_ui = Some((v, !muted));
             self.volume_quiet_until = self.t + 0.9;
             self.pending.push(Cmd::ToggleMute);
         }
-        // 滑条：拖动 / 点击定位；滚轮微调
-        let track = nc.hit_drag(track_x, 36.0, track_w, 32.0, "volume-track");
+
+        // 竖向滑条：拖动 / 点击定位；滚轮微调
+        let track = nc.hit_drag(TRACK_X - 8.0, TRACK_TOP, TRACK_W + 16.0, TRACK_H, "volume-track");
         let mut want: Option<u32> = None;
         if track.dragged() || track.clicked() {
             if let Some(p) = track.interact_pointer_pos() {
-                let x = nc.to_local(p).x;
-                want = Some((((x - track_x) / track_w) * 100.0).clamp(0.0, 100.0).round() as u32);
+                let y = nc.to_local(p).y;
+                // 越靠上音量越大。
+                let ratio = ((track_bottom - y) / TRACK_H).clamp(0.0, 1.0);
+                want = Some((ratio * 100.0).round() as u32);
             }
         } else if nc.live && track.hovered() {
             let dy = nc.ui.ctx().input(|i| i.raw_scroll_delta.y);
@@ -1071,21 +1090,24 @@ impl App {
         let target = if muted { 0.0 } else { v as f32 / 100.0 };
         self.volume_a = crate::anim::approach(self.volume_a, target, if pressed { 34.0 } else { 13.0 }, self.dt);
 
-        nc.centered_text(46.0, 20.0, crate::tr!("音量", "Volume"), 11.5, W::Semibold, theme::WHITE, H::Left);
-        let label = if muted { crate::tr!("静音", "Muted").to_string() } else { format!("{v}%") };
-        nc.centered_text(VW - 16.0, 20.0, &label, 11.5, if pressed { W::Semibold } else { W::Regular }, if muted { theme::GRAY } else { theme::WHITE }, H::Right);
-
-        let h = if pressed { 7.0 } else { 5.0 };
-        let y = bar_y - h / 2.0;
-        nc.fill(track_x, y, track_w, h, h / 2.0, Color32::from_white_alpha(if pressed { 46 } else { 34 }));
+        // 轨道
+        let w = if pressed { 8.0 } else { TRACK_W };
+        let x = TRACK_X + (TRACK_W - w) / 2.0;
+        nc.fill(x, TRACK_TOP, w, TRACK_H, w / 2.0, Color32::from_white_alpha(if pressed { 46 } else { 34 }));
+        // 从下往上填充
         if self.volume_a > 0.0 {
-            let w = (track_w * self.volume_a).max(h);
+            let filled = (TRACK_H * self.volume_a).max(w);
             let col = if muted { Color32::from_gray(150) } else { theme::WHITE };
-            nc.fill(track_x, y, w, h, h / 2.0, col);
-            nc.fill(track_x, y + 0.8, (w - 1.2).max(0.0), h * 0.4, h * 0.2, Color32::from_white_alpha(64));
-            if pressed { nc.circle(track_x + w - h / 2.0, y + h / 2.0, h * 0.95, col); }
+            nc.fill(x, track_bottom - filled, w, filled, w / 2.0, col);
+            if pressed {
+                nc.circle(x + w / 2.0, track_bottom - filled, w * 1.05, col);
+            }
         }
-        nc.centered_text(track_x, 86.0, crate::tr!("拖动调整 · 点喇叭静音", "Drag to adjust · tap the icon to mute"), 9.5, W::Regular, theme::GRAY, H::Left);
+
+        // 数值与提示
+        let label = if muted { crate::tr!("静音", "Muted").to_string() } else { format!("{v}%") };
+        nc.centered_text(VW / 2.0, 200.0, &label, 12.0, if pressed { W::Bold } else { W::Semibold }, if muted { theme::GRAY } else { theme::WHITE }, H::Center);
+        nc.centered_text(VW / 2.0, 76.0, crate::tr!("音量", "Volume"), 10.0, W::Regular, theme::GRAY, H::Center);
     }
 
     pub(crate) fn draw_volume_hud(&mut self, nc: &Card) {
