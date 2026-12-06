@@ -216,8 +216,19 @@ pub(crate) fn notice_badge(c:&Card,x:f32,y:f32,a:&Alert){
     }else{notice_icon(&c.scaled(x,y,0.85),x,y,a);}
 }
 pub(crate) fn messenger_icon(c:&Card,x:f32,y:f32,source:crate::app::Messenger){(source.adapter().paint_icon)(c,x,y);}
+/// 彩色圆圈底座：图标缩到圈内，颜色区分类型。
+/// `r` 是半径；图标由调用方按 `k` 缩放后画在圆心。
+fn icon_disc(c:&Card,x:f32,y:f32,r:f32,color:Color32) {
+    c.circle(x,y,r,color);
+}
+
 fn notice_icon(c:&Card,x:f32,y:f32,a:&Alert) {
-    if a.source!=AlertSource::Internal{crate::paint::bell(c,x,y,theme::WHITE,0.0);return;}
+    if a.source!=AlertSource::Internal {
+        // 外部通知（微信/QQ/其他应用）：灰蓝圆圈托着铃铛。
+        icon_disc(c,x,y,13.0,Color32::from_rgb(52,56,64));
+        crate::paint::bell(&c.scaled(x,y,0.72),x,y,theme::WHITE,0.0);
+        return;
+    }
     match a.title.as_str() {
         "系统音量"=>{
             c.poly(&[(x-9.0,y-3.0),(x-5.0,y-3.0),(x,y-7.0),(x,y+7.0),(x-5.0,y+3.0),(x-9.0,y+3.0)],theme::WHITE);
@@ -259,8 +270,16 @@ fn notice_icon(c:&Card,x:f32,y:f32,a:&Alert) {
                 c.poly(&[(x+0.5,y-0.8),(x+4.0,y-0.8),(x-1.0,y+4.5)],ink);
             }else{c.fill(x-8.0,y-3.5,12.0,7.0,1.0,ink);}
         },
-        "喝水时间到了"=>HealthReminder::Water.icon(c,x,y,1.0),
-        crate::app::SIT_TITLE=>HealthReminder::Sit.icon(c,x,y,1.0),
+        "喝水时间到了"=>{
+            // 水蓝圆圈 + 白色水滴
+            icon_disc(c,x,y,13.0,Color32::from_rgb(38,110,170));
+            HealthReminder::Water.icon(&c.scaled(x,y,0.74),x,y,1.0);
+        },
+        crate::app::SIT_TITLE=>{
+            // 暖橙圆圈 + 白色起身图标
+            icon_disc(c,x,y,13.0,Color32::from_rgb(170,104,42));
+            HealthReminder::Sit.icon(&c.scaled(x,y,0.74),x,y,1.0);
+        },
         "待办到时间了"=>crate::paint::checklist(c,x,y,23.0,Color32::from_rgb(190,180,255),Color32::from_rgb(43,35,66)),
         "会议提醒"=>{
             let label=a.meeting.as_ref().map(|(_,source)|source.as_str()).unwrap_or("");
@@ -349,7 +368,7 @@ impl App {
     }
 
     pub(crate) fn health_badges(&self)->Vec<HealthReminder> {
-        if self.fullscreen_hidden || !self.module_on(crate::app::WATER_PAGE){return Vec::new();}
+        if !self.settings.notifications || self.fullscreen_hidden || !self.module_on(crate::app::WATER_PAGE){return Vec::new();}
         HealthReminder::ALL.into_iter().filter(|kind|self.health_pending[*kind as usize]
             && (match kind {HealthReminder::Water=>self.water.remind,HealthReminder::Sit=>self.settings.sit_remind})
             && (self.open || !self.notice.as_ref().is_some_and(|a|a.health()==Some(*kind)))).collect()
@@ -491,7 +510,7 @@ impl App {
             (reminder_module(&a.title).is_some_and(|page|!self.module_on(page))
                 || mail_invitation(&a.title,&a.body)&&!self.module_on(crate::app::MAIL_PAGE)) {return;}
         if let Some(kind)=a.health() {
-            if self.health_pending[kind as usize]{return;}
+            if !self.settings.notifications || self.health_pending[kind as usize]{return;}
             self.health_pending[kind as usize]=true;
             crate::model::save_health_pending(self.health_pending);
         }
@@ -841,7 +860,10 @@ impl App {
             }else{
                 let label=if is_focus{crate::tr!("开始", "Start")}else if is_power{crate::tr!("知道了", "Got it")}else{crate::tr!("查看", "View")};
                 if notice_button(&nc,257.0,12.0,60.0,label,"notice-action"){
-                    self.notice=None;if is_power{return;}if is_focus{self.pomo.running=true;}else if a.page<6{
+                    self.notice=None;if is_power{return;}if is_focus{
+                        self.pomo.completion_pending=false;
+                        self.pomo.running=true;
+                    }else if a.page<6{
                         self.show_page(a.page);
                         if a.page==4 {
                             let order=self.todos.display_order(&self.today);
@@ -2866,6 +2888,34 @@ impl App {
                                 }
                             });
                         });
+                        #[cfg(windows)]
+                        {
+                            settings_label(ui,crate::tr!("系统托盘", "System tray"));
+                            settings_card(ui,|ui|{
+                                let before=self.settings.show_tray_shortcut;
+                                setting_row(ui,crate::tr!("在岛上显示托盘按钮", "Show tray button on the island"),
+                                    "",&mut self.settings.show_tray_shortcut);
+                                if self.settings.show_tray_shortcut!=before {ctx.request_repaint_of(egui::ViewportId::ROOT);}
+                                ui.separator();
+                                crate::settings_window::hidden_icons_action(ui);
+                            });
+                        }
+                        #[cfg(windows)]
+                        settings_card(ui, |ui| {
+                            setting_row(ui, crate::tr!("鼠标穿透", "Mouse click-through"),
+                                crate::tr!("开启后，按住下方快捷键再点击，可操作岛仔下方的应用。", "Enable to hold the key below and click through to the app behind Daozai."),
+                                &mut self.mouse_passthrough_enabled);
+                            ui.separator();
+                            let key = &mut self.settings.mouse_passthrough_key;
+                            settings_control_row(ui, crate::tr!("鼠标穿透快捷键", "Click-through key"), 122.0, |ui| {
+                                egui::ComboBox::from_id_salt("mouse-passthrough-key").width(100.0)
+                                    .selected_text(key.name()).show_ui(ui, |ui| {
+                                        for &(name, choice) in crate::model::MousePassthroughKey::CHOICES {
+                                            ui.selectable_value(key, choice, name);
+                                        }
+                                    }).response
+                            });
+                        });
                         settings_label(ui,crate::tr!("设置页外观", "Settings Appearance"));
                         settings_card(ui,|ui|{
                             use crate::settings_theme::SettingsTheme;
@@ -2913,6 +2963,8 @@ impl App {
                             if a!=enabled{self.pending.push(Cmd::SetAutostart(a));}
                             ui.separator();
                             setting_row(ui,crate::tr!("全屏时隐藏", "Hide in Full Screen"),crate::tr!("全屏隐藏岛仔，健康提醒静默保留", "Hide Daozai during full-screen activity. Health alerts stay quiet."),&mut self.settings.hide_fullscreen);
+                            ui.separator();
+                            setting_row(ui,crate::tr!("游戏全屏防误触", "Full-Screen Game Protection"),crate::tr!("识别到同屏全屏游戏时收起岛仔，鼠标经过也不会展开", "Keep Daozai closed while a full-screen game is active on this display."),&mut self.settings.fullscreen_game_guard);
                             ui.separator();
                             #[cfg(windows)]
                             let supported = crate::native::Window::capture_exclusion_supported();
@@ -3223,6 +3275,10 @@ impl App {
                                 let mut advance=-self.settings.lyric_delay_ms as f64/1000.0;
                                 if setting_number(ui,crate::tr!("时间偏移", "Timing Offset"),&mut advance,-5.0,5.0,crate::tr!(" 秒", " sec"),0.1){self.settings.lyric_delay_ms=(-advance*1000.0).round()as i32;}
                                 settings_hint(ui,crate::tr!("歌词和歌声对不上时调整：正数提前，负数延后；默认提前 0.35 秒。", "Use positive values to show lyrics sooner and negative values to delay them. Default: 0.35 seconds sooner."));
+                            });
+                            settings_label(ui,crate::tr!("音量", "Volume"));
+                            settings_card(ui,|ui|{
+                                setting_row(ui,crate::tr!("统一音量", "Unified Volume"),crate::tr!("音乐应用音量固定 100%，岛上的音量条直接调系统主音量。蓝牙耳机或音箱自带的音量与系统共用同一个数字，不再出现「岛上调了没反应」。", "The music app stays at 100%, so the island's volume slider drives the system volume directly. Bluetooth headsets and speakers share the same number instead of drifting apart."),&mut self.settings.unified_volume);
                             });
                         });
                     }

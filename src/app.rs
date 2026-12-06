@@ -155,7 +155,7 @@ pub struct Env {
     pub screen_locked: bool,
     /// 正在生成岛仔演示录屏。
     pub recording: bool,
-    /// 因「全屏时隐藏」而隐藏岛体，沿用外壳对设置和所在屏幕的判断。
+    /// 所在屏幕已触发全屏隐藏或游戏防误触。
     pub fullscreen_hidden: bool,
     /// 前台浏览器的顶部是否与岛重叠；岛仔自身窗口或暂不可读时为 None。
     pub browser_at_top: Option<bool>,
@@ -514,6 +514,7 @@ pub struct FrameOut {
     pub water_view_transition: bool,
     /// 展开、收起、翻页或内容滚动仍有画面需要逐帧交付。
     pub interactive_transition: bool,
+    pub plugin_action_changed: bool,
     pub repaint_after: std::time::Duration,
     pub cmds: Vec<Cmd>,
 }
@@ -537,6 +538,7 @@ pub(crate) struct Pomo {
     pub phase: Phase,
     pub remaining: f32,
     pub running: bool,
+    pub(crate) completion_pending: bool,
     #[cfg(feature="sdk-js")]
     configured_minutes: u32,
 }
@@ -544,6 +546,7 @@ pub(crate) struct Pomo {
 impl Pomo {
     pub(crate) fn reset_remaining(&mut self, seconds: f32) {
         self.remaining=seconds;
+        self.completion_pending=false;
         #[cfg(feature="sdk-js")]
         {self.configured_minutes=(seconds/60.0).round() as u32;}
     }
@@ -921,9 +924,10 @@ pub struct App {
     #[cfg(feature="sdk-js")]
     plugin_canvas_frame: Option<(usize, crate::plugin_status_ui::InteractionResponse)>,
     page_from_offset: f32,
-    page_from_elapsed: f32,
+    page_from_opacity: f32,
+    page_from_title_opacity: f32,
     page_scroll_area: Option<Rect>,
-    page_dir: f32,
+    page_to_offset: f32,
     page_t0: f64,
     dots: [Spring; PAGE_NAMES.len()],
     wheel_delta: f32,
@@ -1001,6 +1005,7 @@ pub struct App {
     pub(crate) music_artwork: Option<(std::sync::Arc<egui::ColorImage>,egui::TextureHandle)>,
 
     forced_open_until:f64,
+    pub(crate) mouse_passthrough_enabled: bool,
     pub settings_open:bool,
     /// AI 审批小窗：卡片正等着回答时显示。
     pub(crate) approval_ui: crate::agent_approval::ApprovalUi,
@@ -1218,9 +1223,10 @@ impl App {
             #[cfg(feature="sdk-js")]
             plugin_canvas_frame: None,
             page_from_offset: 0.0,
-            page_from_elapsed: PAGE_TURN_DURATION,
+            page_from_opacity: 0.0,
+            page_from_title_opacity: 0.0,
             page_scroll_area: None,
-            page_dir: 1.0,
+            page_to_offset: 0.0,
             page_t0: -10.0,
             dots: std::array::from_fn(|i| Spring::new(if i == initial_page { 16.0 } else { 4.0 }, 380.0, 0.86)),
             wheel_delta: 0.0,
@@ -1262,7 +1268,7 @@ impl App {
             sit_start: 0.0,
             sit_t: Spring::new(1.0, 400.0, 0.8),
             pomo: Pomo {
-                phase: Phase::Focus, remaining: focus_seconds, running: false,
+                phase: Phase::Focus, remaining: focus_seconds, running: false, completion_pending: false,
                 #[cfg(feature="sdk-js")]
                 configured_minutes: (focus_seconds/60.0).round() as u32,
             }, settings_editing:false,
@@ -1284,6 +1290,7 @@ impl App {
             music_artwork: None,
             #[cfg(feature="sdk-js")]
             settings_plugin:None,
+            mouse_passthrough_enabled: false,
             forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), browser_at_top:false, browser_minimal_active:false, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), screen:None, horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
             listener_status: crate::tr!("尚未连接", "Not connected").into(),
             notification_bell_until: 0.0, notification_bell_at: -10.0, notice: None, hud_notice: None, hud_alpha: 0.0, notice_width:Spring::new(0.0,CLOSE.0,CLOSE.1), notice_details:false, pending_messengers:Vec::new(), messenger_scroll:0.0, alerts: Default::default(), history: Default::default(), pending: vec![],
@@ -2023,6 +2030,10 @@ impl App {
         })
     }
 
+    pub fn active_mouse_passthrough_key(&self) -> Option<crate::model::MousePassthroughKey> {
+        self.mouse_passthrough_enabled.then_some(self.settings.mouse_passthrough_key)
+    }
+
     pub fn open_settings(&mut self){
         #[cfg(feature="sdk-js")]
         if self.settings_tab != crate::extras::SETTINGS_TAB_PLUGIN_DETAIL { self.settings_plugin = None; }
@@ -2101,7 +2112,10 @@ impl App {
         if page==SHELF_PAGE {self.clipboard.set_enabled(self.clipboard_active());}
         if !visible {
             match page {
-                FOCUS_PAGE=>self.pomo.running=false,
+                FOCUS_PAGE=>{
+                    self.pomo.running=false;
+                    self.pomo.completion_pending=false;
+                },
                 MAIL_PAGE=>self.close_mail_module(),
                 CALENDAR_PAGE=>{
                     self.calendar.view.loading=false;
@@ -2334,14 +2348,23 @@ impl App {
         }
         self.music_volume_open=false;
         self.subpage=None;
-        // 连点时，尚在滑入的页面从当前的位置和透明度开始淡出。
         let elapsed = self.page_e();
-        self.page_from_offset = self.page_slide_offset(elapsed);
-        self.page_from_elapsed = elapsed;
-        self.page_from = self.page;
+        let outgoing = self.page_outgoing_opacity(elapsed);
+        let returning = outgoing > 0.5 && page == self.page_from;
+        let next_offset = if returning { self.page_from_offset } else { dir * PAGE_SLIDE };
+        // 连续切页时保留较亮的一页淡出。若切回它，让它从原位置接回正文。
+        if outgoing > 0.5 && !returning {
+            self.page_from_opacity = outgoing;
+            self.page_from_title_opacity = self.page_outgoing_title_opacity(elapsed);
+        } else {
+            self.page_from_offset = self.page_slide_offset(elapsed);
+            self.page_from_opacity = 1.0 - outgoing;
+            self.page_from_title_opacity = Self::page_header_alpha(elapsed);
+            self.page_from = self.page;
+        }
         self.page = page;
         if page==CALENDAR_PAGE {self.request_calendar_month(false);}
-        self.page_dir = dir;
+        self.page_to_offset = next_offset;
         self.page_t0 = self.t;
         self.dots_target();
         self.cancel_edit();
@@ -2352,11 +2375,16 @@ impl App {
     }
 
     fn page_slide_offset(&self, elapsed: f32) -> f32 {
-        self.page_dir * PAGE_SLIDE * (1.0 - smoothstep(0.0, PAGE_TURN_DURATION, elapsed))
+        self.page_to_offset * (1.0 - smoothstep(0.0, PAGE_TURN_DURATION, elapsed))
     }
 
-    fn page_slide_alpha(elapsed: f32) -> f32 {
-        smoothstep(0.03, 0.28, elapsed)
+    fn page_outgoing_opacity(&self, elapsed: f32) -> f32 {
+        if self.page_from == self.page || !self.module_on(self.page_from) { return 0.0; }
+        self.page_from_opacity * (1.0 - smoothstep(0.0, 0.20, elapsed))
+    }
+
+    fn page_outgoing_title_opacity(&self, elapsed: f32) -> f32 {
+        self.page_from_title_opacity * (1.0 - smoothstep(0.0, 0.10, elapsed))
     }
 
     fn page_header_alpha(elapsed: f32) -> f32 {
@@ -2666,7 +2694,19 @@ impl App {
         let elapsed = self.last_t.map(|at| (env.t - at).max(0.0) as f32).unwrap_or(0.0);
         self.last_t = Some(env.t);
         self.t = env.t;
+        #[cfg(windows)]
+        if let Some(error) = crate::settings_window::HiddenIconsEntry::Island.take_failure(&ctx) {
+            use crate::wechat::HiddenIconsError;
+            self.say(match error {
+                HiddenIconsError::ButtonUnavailable => crate::tr!("没有可显示的隐藏图标", "No hidden icons available"),
+                HiddenIconsError::Busy => crate::tr!("托盘正在响应，请稍后重试", "The tray is busy. Try again shortly."),
+                HiddenIconsError::TaskbarUnavailable | HiddenIconsError::PanelUnavailable =>
+                    crate::tr!("暂时无法打开托盘，请重试", "Could not open the tray. Try again."),
+            });
+            self.toast_below = !self.open;
+        }
         self.fullscreen_hidden=env.fullscreen_hidden;
+        if env.fullscreen_hidden { ui.disable(); }
         self.quota_tick();
         self.weather_tick();
         // GitHub 贡献绿格：有用户名和令牌时每小时自动拉一次；在贡献页上才轮询结果。
@@ -2749,6 +2789,8 @@ impl App {
         }
         let mut cmds = Vec::new();
 
+        #[cfg(all(windows, feature="sdk-js"))]
+        self.plugins.poll_selection(&ctx, !env.recording && !env.screen_locked && !env.fullscreen_hidden);
         self.tick(env, dt, elapsed);
         #[cfg(all(windows, feature="sdk-js"))]
         self.tick_codex_live(&ctx, env);
@@ -2868,12 +2910,12 @@ impl App {
         let dock = self.dock();
 
         // ---------- 输入：拖放 ----------
-        let (hovering_files, dropped) = ctx.input(|i| {
+        let (hovering_files, dropped) = if env.fullscreen_hidden { (false, Vec::new()) } else { ctx.input(|i| {
             (
                 !i.raw.hovered_files.is_empty(),
                 i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect::<Vec<_>>(),
             )
-        });
+        }) };
         #[cfg(all(windows, feature="sdk-js"))]
         let (plugin_drop_hovered, dropped) = {
             self.plugin_file_drop.poll(&self.plugins);
@@ -2913,7 +2955,7 @@ impl App {
         let hit = if side {self.side_hit_rect(win,p_prev,self.page_height.pos).translate(offset)} else {orient(self.hit_rect(cx, top, p_prev))};
         let page_before=self.page;
         let previous_menu=self.shelf_menu_rect.take();
-        let inside = env.cursor.is_some_and(|c| hit.contains(c) || previous_menu.is_some_and(|r|r.contains(c)));
+        let inside = !env.fullscreen_hidden && env.cursor.is_some_and(|c| hit.contains(c) || previous_menu.is_some_and(|r|r.contains(c)));
         let can_keep_hover = !env.fullscreen_hidden && !env.screen_locked && self.position_drag.is_none();
         if !can_keep_hover || !self.open && !self.hover_lock {
             self.hover_open_area = None;
@@ -3443,6 +3485,10 @@ impl App {
         let repaint_after=if pet_visible {
             repaint_after.min(self.pet.body_frame_delay().unwrap_or(std::time::Duration::MAX))
         } else { repaint_after };
+        #[cfg(feature="sdk-js")]
+        let repaint_after=if self.plugins.has_queued_status_action() {
+            repaint_after.min(Duration::from_millis(32))
+        } else { repaint_after };
         cmds.append(&mut self.pending);
         let next_hit=if side {self.side_hit_rect(win,self.progress(),self.page_height.pos).translate(offset)} else {orient(self.hit_rect(cx,top,self.progress()))};
         #[cfg(feature="sdk-js")]
@@ -3503,6 +3549,10 @@ impl App {
             water_view_transition,
             // 常驻动画按环境帧交付，结束时交付一次完整的最终画面。
             interactive_transition:interactive_transition || canvas_animating || pinned_animation_ended,
+            #[cfg(feature="sdk-js")]
+            plugin_action_changed:self.plugins.take_action_update(),
+            #[cfg(not(feature="sdk-js"))]
+            plugin_action_changed:false,
             repaint_after,
             cmds,
         }
@@ -3578,8 +3628,11 @@ impl App {
     fn unread_slot(&self,height:f32)->f32 {
         if self.unread_count()>=3 {(height-4.0)/3.0} else {UNREAD_SLOT}
     }
+    fn focus_completion_visible(&self)->bool {
+        self.open && self.pomo.completion_pending && self.settings.notifications && !self.fullscreen_hidden
+    }
     fn unread_count(&self)->usize {
-        let count=self.pending_messengers.len()+self.health_badges().len();
+        let count=self.pending_messengers.len()+self.health_badges().len()+usize::from(self.focus_completion_visible());
         #[cfg(windows)]
         let count=count+self.plugin_notice_ui.item_count();
         count
@@ -3660,6 +3713,7 @@ impl App {
         if scale<0.02 || self.open && (self.calendar.draft.is_some() || self.task_dialog.is_some()){return None;}
         let side_column=self.side() && self.notice.is_none();
         let length=self.unread_stack_len(!side_column);
+        if length==0.0{return None;}
         let (width,height)=if side_column {(32.0,length)}else{(length,BAR_H)};
         let (width,height)=(width*scale,height*scale);
         let (x,y)=if side_column {
@@ -3686,9 +3740,27 @@ impl App {
         let c=c.faded(self.messenger_appear());
         let inner=c.clipped(0.0,2.0,UNREAD_W,height-4.0);
         let x=UNREAD_W/2.0;
+        let focus=usize::from(self.focus_completion_visible());
+        if focus!=0 {
+            let cy=2.0+slot*0.5-self.messenger_scroll;
+            paint::stopwatch(&inner,x,cy,14.0,0.0,theme::WHITE);
+            inner.circle(x+10.0,cy-9.0,2.6,Color32::from_rgb(255,59,48));
+            let label=if self.pomo.phase==Phase::Rest {
+                crate::tr!("专注时间到 · 点击确认", "Focus finished · Click to acknowledge")
+            }else{crate::tr!("休息时间到 · 点击确认", "Break finished · Click to acknowledge")};
+            let button=crate::quota_ui::bar_tooltip(inner.hit(0.0,cy-slot/2.0,UNREAD_W,slot,"focus-completion"),label.into());
+            if button.clicked(){
+                self.pomo.completion_pending=false;
+                let is_focus=|alert:&Alert|alert.source==crate::extras::AlertSource::Internal && alert.page==FOCUS_PAGE;
+                self.alerts.retain(|alert|!is_focus(alert));
+                if self.notice.as_ref().is_some_and(is_focus) {
+                    self.notice=None;
+                }
+            }
+        }
         for i in 0..self.pending_messengers.len() {
             let u=self.pending_messengers[i];
-            let cy=2.0+slot*(i as f32+0.5)-self.messenger_scroll;
+            let cy=2.0+slot*((i+focus) as f32+0.5)-self.messenger_scroll;
             if cy< -slot || cy>height+slot {continue;}
             let scale=u.source.adapter().icon_scale;
             crate::extras::messenger_icon(&inner.scaled(x,cy,scale),x,cy,u.source);
@@ -3704,7 +3776,7 @@ impl App {
             if button.clicked(){cmds.push(Cmd::ViewMessenger(u));}
         }
         let health=self.health_badges();
-        let health_offset=self.pending_messengers.len();
+        let health_offset=focus+self.pending_messengers.len();
         #[cfg(windows)]
         self.draw_plugin_notice_capsule(&inner, health_offset+health.len(), slot, height, self.messenger_scroll, UNREAD_W, cmds);
         for (i,kind) in health.into_iter().enumerate() {
@@ -3959,7 +4031,7 @@ impl App {
             let current_id=&self.settings.display_id;
             let monitor=if *current_id==drag.original_display {drag.original_monitor.as_ref()}else{Some(current_id)};
             let disconnected=monitor.is_some_and(|id|!self.displays.iter().any(|d|d.id==*id));
-            if disconnected || env.cancel_position_drag || ctx.input(|i|i.key_pressed(egui::Key::Escape)) {
+            if disconnected || env.fullscreen_hidden || env.cancel_position_drag || ctx.input(|i|i.key_pressed(egui::Key::Escape)) {
                 self.settings.display_id=drag.original_display;
                 (self.settings.dock,self.settings.island_offset)=drag.original;
                 self.drag_glide=None;
@@ -4187,8 +4259,8 @@ impl App {
     /// 悬停状态机：意图缓冲 → 弹簧展开 → 离开延迟 → 临界阻尼收起；全程可打断。
     fn morph(&mut self, want: bool, inside: bool, t: f64, dt: f32) {
         let (bw, bh) = self.base_size();
-        if self.position_drag.is_some() {
-            // 拿起后面板快速收成常驻形态；放大效果由 `drag_scale` 叠加在外形上。
+        if self.fullscreen_hidden || self.position_drag.is_some() {
+            // 全屏期间清掉悬停意图，鼠标离开原区域后才重新接受悬停。
             self.open=false;
             self.hover_lock=true;
             self.hover_since=None;
@@ -4199,6 +4271,10 @@ impl App {
             self.h.tune(CLOSE.0, CLOSE.1);
             self.w.target=bw;
             self.h.target=bh;
+            if self.fullscreen_hidden {
+                self.w.snap(bw);
+                self.h.snap(bh);
+            }
         } else if want {
             self.leave_since = None;
             let since = *self.hover_since.get_or_insert(t);
@@ -4261,7 +4337,9 @@ impl App {
             if self.open || self.h.pos > start + 0.5 {
                 let k = ((self.h.pos - start) / (full - start).max(1.0)).clamp(0.0, 1.0);
                 let ease = 1.0 - (1.0 - k) * (1.0 - k);
-                self.w.pos = lerp(from, PW, ease);
+                let width = lerp(from, PW, ease);
+                // 展开时切到更高的页面，不能把已经收窄的宽度重新拉向常驻条。
+                self.w.pos = if self.open { width.min(prev_w.max(PW)) } else { width };
                 self.w.vel = 0.0;
                 self.w.target = if self.open {PW} else {bw};
             }
@@ -4341,7 +4419,7 @@ impl App {
         let battery_space=if show_battery {24.0}else{0.0};
         let group = battery_space + date_w + 8.0 + clock_w;
         // 顶栏共用日程「新增」和天气「刷新」之间的空间，切页时日期和时钟保持原位。
-        let (left,right)=(155.0,300.0-self.header_music_shift());
+        let (left,right)=(155.0,300.0-self.right_header_shift());
         // 直接过渡时钟实际需要移动的距离，避免先等边界追上，再在最后几帧挤动文字。
         let ctx=base.ui.ctx();
         let target_fit=((right-left)/group).min(1.0);
@@ -4425,7 +4503,7 @@ impl App {
             }
         }
         if has_music && (p>0.1 || layout.x[bar::MUSIC].is_some()) {
-            let x=lerp(local_cx+layout.x[bar::MUSIC].unwrap_or(0.0),367.0-self.header_music_shift(),m);
+            let x=lerp(local_cx+layout.x[bar::MUSIC].unwrap_or(0.0),367.0-self.right_header_shift(),m);
             let y=lerp(15.0,18.0,m);
             paint::playback_bars(base,x,y,self.t,self.media.playing,theme::WHITE);
             if self.open && reveal>0.6 && base.hit(x-13.0,y-14.0,26.0,28.0,"header-music")
@@ -4545,8 +4623,31 @@ impl App {
         self.hold_open || self.page==SHELF_PAGE && self.calendar.draft.is_none() && self.task_dialog.is_none()
     }
 
-    pub(crate) fn header_music_shift(&self)->f32 {
+    pub(crate) fn right_header_shift(&self)->f32 {
+        if cfg!(windows) && self.settings.show_tray_shortcut {
+            // 托盘固定在图钉左侧，播放时把声波留在托盘左侧。
+            return if self.media.is_music() {56.0} else {28.0};
+        }
         if self.media.is_music() {28.0*smoothstep(0.0,0.65,self.hold_slot)}else{0.0}
+    }
+
+    #[cfg(windows)]
+    fn draw_tray_shortcut(&self,c:&Card) {
+        use crate::settings_window::{HiddenIconsAction, HiddenIconsEntry};
+        if !self.settings.show_tray_shortcut || !self.open || self.reveal<0.85 {return;}
+        let Some(button)=c.edge_control(326.0,4.0,26.0,28.0) else{return;};
+        let entry=HiddenIconsEntry::Island;
+        let busy=matches!(entry.current(c.ui.ctx()),HiddenIconsAction::Opening);
+        let button=if busy {button.ghost().faded(0.55)} else {button};
+        let label=crate::tr!("显示隐藏的图标", "Show hidden icons");
+        let response=button.hit(326.0,4.0,26.0,28.0,"system-tray")
+            .on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
+        response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,button.live,label));
+        let (hover,press)=button.hover_t(&response);
+        button.circle(339.0,18.0,12.0,Color32::from_white_alpha((hover*28.0+press*20.0) as u8));
+        button.scaled(339.0,18.0,1.0-press*0.08).path(&[(334.5,20.0),(339.0,15.5),(343.5,20.0)],
+            1.7,paint::mix(theme::GRAY,theme::WHITE,0.45+0.55*hover));
+        if response.clicked() {entry.start(c.ui.ctx());}
     }
 
     fn draw_hold_open(&mut self,c:&Card) {
@@ -4575,6 +4676,8 @@ impl App {
     }
 
     fn panel_body(&mut self, c: &Card, env: &Env, cmds: &mut Vec<Cmd>) -> bool {
+        #[cfg(windows)]
+        self.draw_tray_shortcut(c);
         let settings_card=if self.side() {c.edge_control(380.0,4.0,28.0,28.0)} else {Some(c.clone())};
         if let Some(c)=settings_card {
             let settings=c.hit(380.0,4.0,28.0,28.0,"page-settings").on_hover_text(crate::tr!("打开{}设置窗口", "Open {} settings";self.navigation_page_name(self.page)));
@@ -4612,12 +4715,12 @@ impl App {
         let e = self.page_e();
         let in_tx = e < PAGE_TURN_DURATION && self.page_from != self.page;
         if in_tx {
-            // 旧页停在当前位置淡出，新页朝目标单向滑入。
-            let old_a = Self::page_slide_alpha(self.page_from_elapsed) * (1.0 - smoothstep(0.0, 0.16, e));
-            let new_a = Self::page_slide_alpha(e);
-            if old_a > 0.0 && self.module_on(self.page_from) {
+            // 两页共用一条淡入淡出曲线，避免正文同时过暗。
+            let old_a = self.page_outgoing_opacity(e);
+            let new_a = 1.0 - old_a;
+            if old_a > 0.0 {
                 let oc = c.faded(old_a).ghost();
-                let old_header=c.faded(Self::page_header_alpha(self.page_from_elapsed)*(1.0-smoothstep(0.0,0.10,e))).ghost();
+                let old_header=c.faded(self.page_outgoing_title_opacity(e)).ghost();
                 self.page_title(self.page_from, &old_header);
                 self.render_page(self.page_from, &oc.shifted(self.page_from_offset, 0.0), &old_header, env, &mut Vec::new());
             }
@@ -4667,6 +4770,15 @@ impl App {
     }
 
     #[cfg(feature="sdk-js")]
+    fn keyboard_page_key(&self, page: usize) -> String {
+        if let Some(key) = PAGE_SHORTCUT_KEYS.get(page) {
+            (*key).into()
+        } else {
+            format!("plugin:{}", self.status_pages[page - PAGE_NAMES.len()].0)
+        }
+    }
+
+    #[cfg(feature="sdk-js")]
     fn handle_plugin_keyboard(&mut self, ctx: &egui::Context, env: &Env, notice_detail: bool) {
         let jump = self.plugins.take_keyboard_jump();
         if !self.open || env.screen_locked || env.fullscreen_hidden || notice_detail || self.is_editing()
@@ -4675,26 +4787,31 @@ impl App {
             self.plugin_keyboard = None;
             return;
         }
-        let Some(session) = self.plugin_keyboard.as_mut() else { return; };
+        let Some(mut session) = self.plugin_keyboard.take() else { return; };
         let focused = ctx.input(|input| input.focused);
         if !session.valid(focused) || self.plugins.keyboard_keys(&session.plugin).is_none()
             || focused && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
-            self.plugin_keyboard = None;
             return;
         }
         if focused {
             let key = ctx.input(|input| input.events.iter().rev()
                 .find_map(crate::sdk_spike::local::plugin_keyboard::digit));
             if let Some(key) = key {
-                session.send(&mut self.plugins, key);
+                let pages = self.navigation_pages().map(|page| serde_json::json!({
+                    "id": self.keyboard_page_key(page),
+                    "name": self.navigation_page_name(page),
+                })).collect();
+                session.send(&mut self.plugins, key, pages);
             }
         }
         let page = jump.and_then(|(token, page)| (focused && session.accept(&token)).then_some(page));
         if session.pending() {
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
         }
-        if let Some(page) = page.filter(|&page| self.module_on(page)) {
+        self.plugin_keyboard = Some(session);
+        let target = page.and_then(|id| self.navigation_pages().find(|&page| self.keyboard_page_key(page) == id));
+        if let Some(page) = target {
             self.show_page(page);
         }
     }
@@ -4955,7 +5072,7 @@ impl App {
             return;
         }
         // 页面内容横向滑动，右侧操作只随切页淡入淡出，避免滑过图钉。
-        let actions=header.shifted(-self.header_music_shift(),0.0);
+        let actions=header.shifted(-self.right_header_shift(),0.0);
         #[cfg(any(feature="sdk-js",feature="sdk-wasm"))]
         if page==4 && crate::sdk_spike::live_card(c){return;}
         match page {
@@ -5039,6 +5156,7 @@ impl App {
                 self.pomo.phase = next;
                 self.pomo.reset_remaining(self.phase_secs(next));
                 self.pomo.running = false;
+                self.pomo.completion_pending=self.settings.notifications;
                 let reminder = match next {
                     Phase::Focus => crate::tr!("该专注时间了", "Time to focus"),
                     Phase::Rest => crate::tr!("该休息了", "Time for a break"),
@@ -5051,12 +5169,19 @@ impl App {
         self.reset_spin.step(dt);
         self.todo_pop.step(dt);
 
-        if self.module_on(WATER_PAGE) && self.water.remind && !self.health_pending[HealthReminder::Water as usize] && self.water.percent() < 100.0 && self.remind_window(env) && self.t - self.last_reminder >= self.settings.water_minutes as f64 * 60.0 {
+        if !self.settings.notifications && self.health_pending.iter().any(|pending| *pending) {
+            // 清理关闭提醒时留下的待处理状态，保留计时，恢复提醒后可以正常触发。
+            self.health_pending = [false, false];
+            model::save_health_pending(self.health_pending);
+            self.clear_module_reminders(WATER_PAGE);
+        }
+        let health_reminders_active = self.settings.notifications && self.module_on(WATER_PAGE) && self.remind_window(env);
+        if health_reminders_active && self.water.remind && !self.health_pending[HealthReminder::Water as usize] && self.water.percent() < 100.0 && self.t - self.last_reminder >= self.settings.water_minutes as f64 * 60.0 {
             self.alert("喝水时间到了", crate::tr!("休息一下，喝 {} ml 水吧", "Take a break and drink {} mL of water"; self.settings.serving_ml), 2, true);
         }
         // 专注阶段不打断，等专注结束（通常正好进入休息）再提醒。
         let focusing = self.pomo.running && self.pomo.phase == Phase::Focus;
-        if self.module_on(WATER_PAGE) && self.settings.sit_remind && !self.health_pending[HealthReminder::Sit as usize] && !focusing && self.remind_window(env) && self.t >= self.sit_due() {
+        if health_reminders_active && self.settings.sit_remind && !self.health_pending[HealthReminder::Sit as usize] && !focusing && self.t >= self.sit_due() {
             self.alert(SIT_TITLE, crate::tr!("起来走走，休息一下", "Get up and take a short walk"), 2, true);
         }
         let now = format!("{} {}", env.today, env.clock.get(..5).unwrap_or("00:00"));
@@ -5066,6 +5191,7 @@ impl App {
             let plugin_start=std::time::Instant::now();
             let calendar_on=self.module_on(CALENDAR_PAGE);
             let quota_on=self.quota_active();
+            self.plugins.update_quota_shares(&self.quota, quota_on);
             let island_visible = !env.fullscreen_hidden && !env.screen_locked;
             let shown_page = self.plugin_canvas_frame.as_ref()
                 .filter(|(page, _)| island_visible && self.open && *page == self.page)
@@ -5178,7 +5304,12 @@ impl App {
         let mut np = m.clone();
         if self.media.source!=m.source || m.volume.is_none(){self.music_volume_open=false;}
         if self.media.source!=m.source || self.t>=self.music_volume_quiet_until || m.volume.is_none() {
-            self.music_volume_ui=m.volume;
+            // 统一音量：显示系统主音量（与系统音量条、蓝牙耳机是同一个数字）。
+            self.music_volume_ui = if self.settings.unified_volume {
+                self.volume_ui.or(m.volume)
+            } else {
+                m.volume
+            };
         }
         if m.playing {
             let (_, pos, _, _) = &self.media_anchor;

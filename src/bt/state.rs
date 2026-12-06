@@ -100,26 +100,31 @@ struct SourceReading { value:BatteryReading, active:bool }
 
 struct Entry {
     key:String,aliases:BTreeSet<String>,name:String,kind:DeviceKind,connected:bool,seen:bool,last_seen:Instant,session:u64,readings:Vec<SourceReading>,
+    ble: bool,
 }
 #[derive(Default)]
 pub(super) struct State {entries:Vec<Entry>,endpoints:Vec<Endpoint>,generation:u64}
 impl State {
     pub fn discover(&mut self,mut endpoints:Vec<Endpoint>,now:Instant) {
         endpoints.sort_by(|a,b|a.id.cmp(&b.id));
-        for entry in &mut self.entries {entry.seen=false;}
+        for entry in &mut self.entries {
+            entry.seen=false;
+            entry.ble=false;
+        }
         for endpoint in &endpoints {
             let aliases=endpoint.aliases();
             let mut matches:Vec<_>=self.entries.iter().enumerate().filter(|(_,e)|!e.aliases.is_disjoint(&aliases)).map(|(i,_)|i).collect();
             if matches.is_empty(){
                 self.generation+=1;
                 let key=endpoint.address.as_deref().and_then(normalize_address).map(|v|format!("mac:{v}")).unwrap_or_else(||format!("endpoint:{}",endpoint.id.to_ascii_uppercase()));
-                self.entries.push(Entry{key,aliases:aliases.clone(),name:endpoint.name.clone(),kind:endpoint.kind,connected:true,seen:true,last_seen:now,session:self.generation,readings:vec![]});
+                self.entries.push(Entry{key,aliases:aliases.clone(),name:endpoint.name.clone(),kind:endpoint.kind,connected:true,seen:true,last_seen:now,session:self.generation,readings:vec![],ble:endpoint.ble});
                 continue;
             }
             let first=matches.remove(0);
             for index in matches.into_iter().rev(){
                 let other=self.entries.remove(index);
                 let entry=&mut self.entries[first];entry.aliases.extend(other.aliases);
+                entry.ble |= other.ble;
                 if other.kind==DeviceKind::Phone {entry.kind=DeviceKind::Phone;}
                 for reading in other.readings {merge_reading(&mut entry.readings,reading);}
             }
@@ -133,9 +138,15 @@ impl State {
             // 同一轮按端点 ID 排序，优先使用首个端点的名称。
             if !entry.seen&&!endpoint.name.trim().is_empty() {entry.name.clone_from(&endpoint.name);}
             entry.aliases.extend(aliases);entry.connected=true;entry.seen=true;entry.last_seen=now;
+            entry.ble |= endpoint.ble;
             if entry.kind==DeviceKind::Other || endpoint.kind==DeviceKind::Phone {entry.kind=endpoint.kind;}
         }
-        for entry in &mut self.entries {entry.connected=entry.seen;}
+        for entry in &mut self.entries {
+            entry.connected=entry.seen;
+            if entry.connected && !entry.ble {
+                entry.readings.retain(|reading| reading.value.source != BatterySource::Gatt);
+            }
+        }
         self.entries.retain(|e|e.connected||now.saturating_duration_since(e.last_seen)<Duration::from_secs(600));
         self.endpoints=endpoints;
     }
@@ -150,7 +161,11 @@ impl State {
     }
     pub fn ingest(&mut self,sample:Sample) {
         if sample.reading.percent>100 {return;}
-        if let Some(entry)=self.entries.iter_mut().find(|e|e.key==sample.key&&e.session==sample.session&&e.connected){merge_reading(&mut entry.readings,SourceReading{value:sample.reading,active:true});}
+        if let Some(entry)=self.entries.iter_mut().find(|e|e.key==sample.key&&e.session==sample.session&&e.connected){
+            // 异步查询完成前 BLE 端点可能已消失，此时只采用当前连接可用的来源。
+            if sample.reading.source==BatterySource::Gatt && !entry.ble {return;}
+            merge_reading(&mut entry.readings,SourceReading{value:sample.reading,active:true});
+        }
     }
     pub fn devices(&self,now:Instant)->Vec<Device> {
         let mut devices:Vec<_>=self.entries.iter().filter(|e|e.kind!=DeviceKind::Phone).map(|e|{

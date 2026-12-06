@@ -358,10 +358,22 @@ fn start(
 }
 
 fn child_environment() -> Vec<u16> {
-    let mut entries: Vec<_> = env::vars_os()
-        .filter(|(key, _)| !key.eq_ignore_ascii_case(UPDATE_KEY))
-        .collect();
-    // 每次查询沿用当前环境，只关闭本次官方 CLI 进程的自动更新。
+    child_environment_with(env::vars_os().collect(), crate::quota::system_proxy)
+}
+
+fn child_environment_with(
+    mut entries: Vec<(std::ffi::OsString, std::ffi::OsString)>,
+    system_proxy: impl FnOnce() -> Option<String>,
+) -> Vec<u16> {
+    let explicit = entries.iter().any(|(key, value)| !value.is_empty()
+        && ["HTTPS_PROXY", "ALL_PROXY", "HTTP_PROXY"].iter().any(|name| key.eq_ignore_ascii_case(*name)));
+    if !explicit {
+        if let Some(proxy) = system_proxy() {
+            entries.retain(|(key, _)| !key.eq_ignore_ascii_case("HTTPS_PROXY"));
+            entries.push(("HTTPS_PROXY".into(), proxy.into()));
+        }
+    }
+    entries.retain(|(key, _)| !key.eq_ignore_ascii_case(UPDATE_KEY));
     entries.push((UPDATE_KEY.into(), "true".into()));
     entries.sort_unstable_by_key(|(key, _)| key.to_string_lossy().to_uppercase());
     entries
@@ -427,6 +439,24 @@ fn run(exe: &Path, arguments: &str, dir: &Path, timeout: Duration) -> Result<Out
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quota_child_inherits_manual_proxy_without_overriding_explicit_settings() {
+        let block = |items: &[(&str, &str)]| {
+            let vars = items.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect();
+            let block = child_environment_with(vars, || Some("http://system.test:3128".into()));
+            String::from_utf16(&block).unwrap().split('\0').filter(|s| !s.is_empty()).map(str::to_owned).collect::<Vec<_>>()
+        };
+        assert!(block(&[]).contains(&"HTTPS_PROXY=http://system.test:3128".to_owned()));
+        for key in ["https_proxy", "ALL_PROXY", "HTTP_PROXY"] {
+            let explicit = block(&[(key, "http://explicit.test:3128")]);
+            assert!(explicit.contains(&format!("{key}=http://explicit.test:3128")));
+            assert!(!explicit.iter().any(|item| item.contains("system.test")));
+        }
+        let empty = block(&[("https_proxy", ""), ("NO_PROXY", "localhost")]);
+        assert_eq!(empty.iter().filter(|v| v.to_ascii_uppercase().starts_with("HTTPS_PROXY=")).count(), 1);
+        assert!(empty.contains(&"NO_PROXY=localhost".into()));
+    }
 
     #[test]
     fn quota_process_has_no_console() {

@@ -5,7 +5,7 @@ from time import sleep
 import hid
 
 from providers.base import DeviceStatus, Provider
-from providers import compx
+from providers import areson, compx
 
 
 _RAPOO_REPORT_ID = 0xBA
@@ -118,6 +118,47 @@ class RapooVt9AirProvider(Provider):
                  or (row.get("product_string") or "").strip().casefold() == "rapoo gaming device"),
             self.name, "雷柏 VT9 Air", self._read,
         )
+
+
+class RapooMt760MiniProvider(Provider):
+    name = "rapoo_mt760mini"
+
+    @staticmethod
+    def _read(device, caps):
+        if (caps["input"], caps["output"]) != (32, 32):
+            return None
+        query = bytes.fromhex("BA A5 AA") + bytes(29)
+        if device.write(query) != len(query):
+            return None
+        sleep(0.04)
+        report = bytes(device.get_input_report(_RAPOO_REPORT_ID, 32))
+        if not (len(report) == 31 or len(report) == 32 and report[0] == _RAPOO_REPORT_ID):
+            return None
+        return _rapoo_battery(report)
+
+    def poll(self):
+        return _poll_mouse(0x24AE, 0x1871, lambda row: row.get("rapoo_ba_report_verified") is True
+                           and (row["usage_page"], row["usage"]) == (0xFF00, 0x000E),
+                           self.name, "雷柏 MT760mini", self._read)
+
+
+class DareuEm905Provider(areson.AresonProvider):
+    name = "dareu_em905"
+
+    def poll(self):
+        rows = [row for row in hid.enumerate(0x25A7, 0xFA93) if row.get("em905_report_verified") is True
+                and (row["vendor_id"], row["product_id"]) == (0x25A7, 0xFA93)]
+        command = [row["path"] for row in rows if (row["usage_page"], row["usage"]) == (0xFF02, 2)]
+        reply = [row["path"] for row in rows if (row["usage_page"], row["usage"]) == (0xFF01, 0)]
+        if len(command) != 1 or len(reply) != 1:
+            return []
+        self._diag.clear()
+        sample = self._read(command[0], reply[0])
+        if sample is None:
+            return []
+        level, charging = sample
+        return [DeviceStatus(self.name, "达尔优 EM905 双模", level, charging, source=self.name, kind="mouse",
+                             approx=f"about {level}%")]
 
 
 class VgnF1MobaProvider(Provider):

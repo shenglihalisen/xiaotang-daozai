@@ -249,6 +249,20 @@ impl App {
     }
 
     fn change_music_volume(&mut self,command:Transport,cmds:&mut Vec<Cmd>){
+        // 统一音量：不碰播放器会话，直接把音量条映射到系统主音量，
+        // 这样系统、播放器、蓝牙耳机三者是同一个数字。
+        if self.settings.unified_volume {
+            match command {
+                Transport::SetVolume(v)=>cmds.push(Cmd::SetVolume(v)),
+                Transport::SetMute(muted)=>{
+                    if muted { cmds.push(Cmd::ToggleMute); }
+                    else if self.volume_ui.is_some_and(|(_,m)|m) { cmds.push(Cmd::ToggleMute); }
+                }
+                _=>{}
+            }
+            self.music_volume_quiet_until=self.t+0.9;
+            return;
+        }
         let Some((volume,_))=self.music_volume_ui else{return;};
         let next=match command{Transport::SetVolume(v)=>(v,false),Transport::SetMute(muted)=>(volume,muted),_=>return};
         if self.music_volume_ui==Some(next){return;}
@@ -452,6 +466,7 @@ impl App {
         paint::play_pause(&c2, 264.0, 106.5, 11.0, run, theme::WHITE);
         let b2=b2.on_hover_text(if self.pomo.running{crate::tr!("暂停计时", "Pause timer")}else{crate::tr!("开始计时", "Start timer")});
         if b2.clicked() {
+            self.pomo.completion_pending=false;
             if self.pomo.remaining <= 0.0 {
                 self.pomo.reset_remaining(self.phase_secs(self.pomo.phase));
             }
@@ -789,7 +804,7 @@ impl App {
         // 拖文件进来时回到「文件」分栏。
         if drag > 0.002 { self.shelf_tab = 0; }
         self.shelf_tabs(header, 13.0);
-        let header=header.shifted(-self.header_music_shift(),0.0);
+        let header=header.shifted(-self.right_header_shift(),0.0);
         if self.shelf_tab == 1 {
             self.page_clipboard(c, &header, env, cmds);
             return;
@@ -926,7 +941,7 @@ impl App {
             if r.clicked() { self.settings.clipboard_history = true; self.clipboard.set_enabled(true); self.settings.save(); }
             return;
         }
-        let items = self.clipboard.lock().items.clone();
+        let items = self.clipboard.lock().display_items();
         let n = items.len();
         let recent = items.iter().filter(|clip| !clip.pinned).count();
         self.clip_first = self.clip_first.min(n.saturating_sub(CLIP_ROWS));
@@ -977,10 +992,13 @@ impl App {
             c.fill(371.0, top, 2.5, track, 1.25, Color32::from_white_alpha(14));
             c.fill(371.0, y, 2.5, thumb, 1.25, Color32::from_white_alpha(70));
         }
-        let mut action: Option<(usize, u8)> = None; // 0 复制 1 固定 2 删除
-        for (row, (index, clip)) in items.iter().enumerate().skip(self.clip_first).take(CLIP_ROWS).enumerate() {
+        enum Action { Copy, Top, Pin, Delete }
+        let mut action = None;
+        for (row, clip) in items.iter().skip(self.clip_first).take(CLIP_ROWS).enumerate() {
             let y = 44.0 + row as f32 * 22.5;
-            let r = c.hit(48.0, y - 10.0, 323.0, 20.0, ("clip", index, clip.text.len(), clip.at.as_str()));
+            let key = clip.text.as_str();
+            let widget_key = egui::Id::new(key);
+            let r = c.hit(48.0, y - 10.0, 254.0, 20.0, ("clip", widget_key));
             let (h, _) = c.hover_t(&r);
             if h > 0.01 {
                 c.fill(48.0, y - 10.0, 323.0, 20.0, 7.0, Color32::from_white_alpha((12.0 * h) as u8));
@@ -990,30 +1008,55 @@ impl App {
             } else {
                 c.circle(58.0, y, 2.2, Color32::from_gray(110));
             }
-            let text = c.fit(&crate::clipboard::preview(&clip.text), size::BODY, W::Regular, 210.0);
+            let text = c.fit(&crate::clipboard::preview(&clip.text), size::BODY, W::Regular, 192.0);
             c.text(68.0, y + 3.8, &text, size::BODY, W::Regular, Color32::from_gray(235), H::Left);
-            c.text(318.0, y + 3.5, &clip.at, size::TINY, W::Regular, theme::DIM, H::Right);
+            c.text(297.0, y + 3.5, &clip.at, size::TINY, W::Regular, theme::DIM, H::Right);
             let tip: String = clip.text.chars().take(400).collect();
             let r = r.on_hover_text(crate::tr!("{tip}{ellipses}\n点击复制", "{tip}{ellipses}\nClick to copy"; ellipses=if clip.text.chars().count()>400 { "…" } else { "" }));
-            let pin = c.hit(323.0, y - 9.0, 18.0, 18.0, ("clip-pin", index)).on_hover_text(if clip.pinned { crate::tr!("取消固定", "Unpin") } else { crate::tr!("固定（清空时保留）", "Pin to keep when clearing history") });
+            let topped = clip.top_order.is_some();
+            let top = c.hit(302.0, y - 9.0, 18.0, 18.0, ("clip-top", widget_key)).on_hover_text(if topped {
+                crate::tr!("取消置顶", "Remove from top")
+            } else {
+                crate::tr!("置顶显示", "Move to top")
+            });
+            let top_color = if topped || top.hovered() { theme::BLUE } else { theme::GRAY };
+            c.seg((306.5, y - 4.5), (315.5, y - 4.5), 1.2, top_color);
+            c.seg((311.0, y - 1.5), (311.0, y + 5.0), 1.2, top_color);
+            c.seg((311.0, y - 1.5), (307.9, y + 1.5), 1.2, top_color);
+            c.seg((311.0, y - 1.5), (314.1, y + 1.5), 1.2, top_color);
+            let pin = c.hit(323.0, y - 9.0, 18.0, 18.0, ("clip-pin", widget_key)).on_hover_text(if clip.pinned { crate::tr!("取消固定", "Unpin") } else { crate::tr!("固定（清空时保留）", "Pin to keep when clearing history") });
             paint::pin(c, 332.0, y, 9.0, if clip.pinned || pin.hovered() { theme::BLUE } else { theme::GRAY });
-            let delete = c.hit(345.0, y - 9.0, 17.0, 18.0, ("clip-delete", index)).on_hover_text(crate::tr!("删除这条记录", "Delete item"));
+            let delete = c.hit(345.0, y - 9.0, 17.0, 18.0, ("clip-delete", widget_key)).on_hover_text(crate::tr!("删除这条记录", "Delete item"));
             paint::close(c, 353.5, y, 2.4, theme::GRAY);
-            if delete.clicked() { action = Some((index, 2)); }
-            else if pin.clicked() { action = Some((index, 1)); }
-            else if r.clicked() { action = Some((index, 0)); }
+            if delete.clicked() { action = Some((key, Action::Delete)); }
+            else if pin.clicked() { action = Some((key, Action::Pin)); }
+            else if top.clicked() { action = Some((key, Action::Top)); }
+            else if r.clicked() { action = Some((key, Action::Copy)); }
         }
         match action {
-            Some((index, 0)) => {
-                #[cfg(windows)]
-                self.say(if crate::clipboard::copy_history(&items[index].text) { crate::tr!("已复制", "Copied") } else { crate::tr!("复制失败，请重试", "Couldn't copy. Try again.") });
-                #[cfg(not(windows))]
-                _cmds.push(Cmd::Copy(items[index].text.clone()));
+            Some((key, Action::Copy)) => {
+                #[cfg(all(windows, not(test)))]
+                self.say(if crate::clipboard::copy_history(key) { crate::tr!("已复制", "Copied") } else { crate::tr!("复制失败，请重试", "Couldn't copy. Try again.") });
+                #[cfg(any(not(windows), test))]
+                _cmds.push(Cmd::Copy(key.to_string()));
             }
-            Some((index, 1)) => {
-                if !self.clipboard.lock().toggle_pin(index) { self.say(crate::tr!("最多固定 {max} 条", "Up to {max} pinned items"; max=crate::clipboard::MAX_PINNED)); }
+            Some((key, Action::Top)) => {
+                let topped = self.clipboard.lock().toggle_top(key);
+                if let Some(topped) = topped {
+                    if topped { self.clip_first = 0; }
+                    c.ui.ctx().request_repaint();
+                }
             }
-            Some((index, _)) => { self.clipboard.lock().remove(index); }
+            Some((key, Action::Pin)) => {
+                let mut history = self.clipboard.lock();
+                let limit_reached = history.position(key).is_some_and(|index| !history.toggle_pin(index));
+                drop(history);
+                if limit_reached { self.say(crate::tr!("最多固定 {max} 条", "Up to {max} pinned items"; max=crate::clipboard::MAX_PINNED)); }
+            }
+            Some((key, Action::Delete)) => {
+                let mut history = self.clipboard.lock();
+                if let Some(index) = history.position(key) { history.remove(index); }
+            }
             None => {}
         }
     }

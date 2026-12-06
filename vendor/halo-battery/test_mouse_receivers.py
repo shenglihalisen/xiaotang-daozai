@@ -62,6 +62,41 @@ def metadata(vid, pid, page, usage, path="control", interface=1):
 
 
 class MouseReceiversTests(unittest.TestCase):
+    def test_mt760mini_reads_the_reported_connection_only(self):
+        row = metadata(0x24AE, 0x1871, 0xFF00, 0x000E)
+        device = FakeDevice(32, 32, [bytes.fromhex("BA 01 01 2D") + bytes(28)])
+        hid = SimpleNamespace(enumerate=lambda *_: [row], device=lambda: device)
+        with patch.object(mouse_receivers, "hid", hid), patch.object(mouse_receivers, "sleep"):
+            provider = mouse_receivers.RapooMt760MiniProvider()
+            self.assertEqual(provider.poll(), [])
+            row["rapoo_ba_report_verified"] = True
+            status, = provider.poll()
+            self.assertEqual((status.name, status.level, status.charging), ("雷柏 MT760mini", 45, False))
+            self.assertEqual(device.writes, [bytes.fromhex("BA A5 AA") + bytes(29)])
+            row["interface_number"] = 0
+            self.assertEqual(provider.poll(), [])
+            self.assertEqual(len(device.writes), 1)
+
+    def test_em905_pairs_only_verified_collections_and_reports_coarse_charge(self):
+        cmd = metadata(0x25A7, 0xFA93, 0xFF02, 2, "cmd")
+        rep = metadata(0x25A7, 0xFA93, 0xFF01, 0, "rep")
+        rows = [cmd, rep]
+        hid = SimpleNamespace(enumerate=lambda *_: rows)
+        frame = bytes.fromhex("09 04 00 00 00 02 09 00 00 00 00 00 00 00 00 00 3D")
+        with patch.object(mouse_receivers, "hid", hid):
+            provider = mouse_receivers.DareuEm905Provider()
+            with patch.object(provider, "_read", return_value=mouse_receivers.areson.parse_reply(frame)) as read:
+                self.assertEqual(provider.poll(), [])
+                cmd["em905_report_verified"] = rep["em905_report_verified"] = True
+                status, = provider.poll()
+                self.assertEqual((status.name, status.level, status.charging, status.approx), ("达尔优 EM905 双模", 90, False, "about 90%"))
+                rows.append(dict(cmd, path=b"other"))
+                self.assertEqual(provider.poll(), [])
+                rows.pop()
+                cmd["product_id"] = 0xFA94
+                self.assertEqual(provider.poll(), [])
+                read.assert_called_once_with(b"cmd", b"rep")
+
     def test_gm01_uses_the_battery_collection_and_leaves_charging_unknown(self):
         response = bytes.fromhex("4B 80 27 06 00 00 00 00 01 32") + bytes(54)
         device = FakeDevice(64, 64, [b"\x54" + bytes(63), response])

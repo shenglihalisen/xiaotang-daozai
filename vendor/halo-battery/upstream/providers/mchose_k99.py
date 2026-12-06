@@ -54,7 +54,7 @@ ATTEMPTS = 3
 READ_TIMEOUT_MS = 250
 ATTEMPT_GAP = 0.15
 
-NAME = "MCHOSE K99 V3"
+MODELS = {"mchose k99 v3": "MCHOSE K99 V3", "mchose g75 v2": "迈从 G75 V2", "mchose g87 v2": "迈从 G87 V2"}
 KEY = "mchose_k99:3033"
 
 
@@ -122,7 +122,9 @@ class MchoseK99Provider(Provider):
         d = self._pick(infos)
         if d is None:
             return []
-        self._diag.append(f"[MCHOSE K99 V3] pid=3837:{PID:04x} "
+        product = (d.get("product_string") or "").strip().casefold().removesuffix(" 2.4g")
+        self._device_name = MODELS.get(product, "迈从 2.4G 键盘")
+        self._diag.append(f"[{self._device_name}] pid=3837:{PID:04x} "
                           f"'{d.get('product_string') or ''}' "
                           f"iface={d.get('interface_number')} "
                           f"{d.get('usage_page'):04x}:{d.get('usage'):04x}")
@@ -162,12 +164,12 @@ class MchoseK99Provider(Provider):
     def _status(self):
         assert self._last is not None
         level, charging, _ = self._last
-        return DeviceStatus(KEY, NAME, level, charging, True, "mchose_k99",
+        return DeviceStatus(KEY, self._device_name, level, charging, True, "mchose_k99",
                             kind="keyboard", wake_on_input=True, charging_known=True)
 
     def _idle_status(self, paused: bool):
         level = self._last[0] if self._last else None
-        return DeviceStatus(KEY, NAME, level, False, False, "mchose_k99",
+        return DeviceStatus(KEY, self._device_name, level, False, False, "mchose_k99",
                             kind="keyboard", wake_on_input=True,
                             charging_known=False, polling_paused=paused)
 

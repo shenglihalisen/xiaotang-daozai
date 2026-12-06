@@ -1496,6 +1496,7 @@ struct H {
     system_idle: Option<f64>,
     screen_locked: bool,
     fullscreen: bool,
+    fullscreen_game: bool,
     browser_at_top: Option<bool>,
     file_drop_zone:Option<Rect>,
     hovered_files:Vec<egui::HoveredFile>,
@@ -1516,7 +1517,7 @@ impl H {
         std::env::set_var("DAOZAI_DATA_DIR", &dir);
         let ctx = egui::Context::default();
         let app = App::new(&ctx, Options { fetch_lyrics: false, pet_idle: 1e9 });
-        Self { ctx, app, t: 0.0, cursor: None,cmds:vec![],region:Rect::NOTHING,hit:Rect::NOTHING,top_bar_notice:None,animating:false,interactive_transition:false,shapes:Vec::new(), bt:Vec::new(),receivers:Vec::new(),media:Default::default(),power:(None,false),network:None,system_idle:None,screen_locked:false,fullscreen:false,browser_at_top:None,file_drop_zone:None,hovered_files:vec![],dropped_files:vec![] }
+        Self { ctx, app, t: 0.0, cursor: None,cmds:vec![],region:Rect::NOTHING,hit:Rect::NOTHING,top_bar_notice:None,animating:false,interactive_transition:false,shapes:Vec::new(), bt:Vec::new(),receivers:Vec::new(),media:Default::default(),power:(None,false),network:None,system_idle:None,screen_locked:false,fullscreen:false,fullscreen_game:false,browser_at_top:None,file_drop_zone:None,hovered_files:vec![],dropped_files:vec![] }
     }
     fn frame(&mut self, events: Vec<egui::Event>) {
         self.frame_at_refresh(events, 60.0);
@@ -1533,6 +1534,8 @@ impl H {
             focused: true,
             ..Default::default()
         };
+        let monitor = crate::display_layout::Bounds { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let activity = crate::display_layout::Fullscreen { monitor, game: self.fullscreen_game };
         let env = Env {
             t: self.t,
             interaction_interval: std::time::Duration::from_secs_f64(1.0 / hz),
@@ -1549,7 +1552,7 @@ impl H {
             network:self.network,
             idle_seconds:self.system_idle,
             screen_locked:self.screen_locked,
-            fullscreen_hidden:self.fullscreen && self.app.settings.hide_fullscreen,
+            fullscreen_hidden:self.fullscreen && activity.hides_island(&self.app.settings, Some(monitor), false),
             browser_at_top:self.browser_at_top,
             ..Default::default()
         };
@@ -2376,6 +2379,8 @@ fn kugou_position_advances_without_duration_and_respects_pause_and_seek(){
 fn music_volume_popup_opens_and_mute_restores_the_selected_players_level(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     let mut h=H::new();
+    // 验证会话音量的静音恢复，不涉及系统音量。
+    h.app.settings.unified_volume=false;
     h.media=crate::smtc::NowPlaying{source:"QQMusic.exe".into(),title:"Track".into(),artist:"Artist".into(),duration:120.0,volume:Some((60,false)),..Default::default()};
     h.app.volume_ui=Some((45,false));
     h.hover(Pos2::new(WIN_W/2.0,12.0),1.0);
@@ -2395,6 +2400,8 @@ fn music_volume_popup_opens_and_mute_restores_the_selected_players_level(){
 #[test]
 fn music_volume_popup_slider_unmutes_and_scrolls_without_changing_pages(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
+    // 验证会话音量，不涉及系统音量：关掉统一模式。
+    h.app.settings.unified_volume=false;
     h.media=crate::smtc::NowPlaying{source:"QQMusic.exe".into(),title:"Track".into(),artist:"Artist".into(),volume:Some((60,true)),..Default::default()};
     h.hover(Pos2::new(WIN_W/2.0,12.0),1.0);h.click(H::local(367.0,118.0));h.hover(H::local(367.0,53.5),0.2);
     h.click(H::local(367.0,53.5));
@@ -2442,8 +2449,25 @@ fn music_volume_popup_gallery(){
 }
 
 #[test]
+fn unified_volume_drives_system_volume_instead_of_the_app_session(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
+    assert!(h.app.settings.unified_volume,"统一音量默认开启");
+    h.app.settings.unified_volume=true;
+    h.media=crate::smtc::NowPlaying{source:"QQMusic.exe".into(),title:"Track".into(),artist:"Artist".into(),volume:Some((60,false)),..Default::default()};
+    h.app.volume_ui=Some((45,false));h.frame(vec![]);
+    // 统一模式下，音量条显示的是系统主音量，不是播放器会话的 60。
+    assert_eq!(h.app.music_volume_ui,Some((45,false)),"统一模式应显示系统音量");
+    h.hover(Pos2::new(WIN_W/2.0,12.0),1.0);h.hover(H::local(367.0,118.0),0.2);h.cmds.clear();h.wheel(120.0);
+    // 滚轮应发 SetVolume（系统），而不是 MusicVolume（会话）。
+    assert!(h.cmds.iter().any(|c|matches!(c,crate::app::Cmd::SetVolume(_))),"统一模式应调系统音量：{:?}",h.cmds);
+    assert!(!h.cmds.iter().any(|c|matches!(c,crate::app::Cmd::MusicVolume(..))),"统一模式不应再改会话音量：{:?}",h.cmds);
+}
+
+#[test]
 fn music_volume_wheel_and_player_switch_keep_system_volume_untouched(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
+    // 非统一模式：确认不会误伤系统音量。
+    h.app.settings.unified_volume=false;
     h.media=crate::smtc::NowPlaying{source:"QQMusic.exe".into(),title:"Track".into(),artist:"Artist".into(),volume:Some((60,true)),..Default::default()};
     h.app.volume_ui=Some((45,false));h.hover(Pos2::new(WIN_W/2.0,12.0),1.0);h.hover(H::local(367.0,118.0),0.2);h.wheel(120.0);
     assert!(h.cmds.contains(&crate::app::Cmd::MusicVolume(crate::smtc::Transport::SetVolume(64),"QQMusic.exe".into())),"音量={:?} 命令={:?} 页={} 指针={:?}",h.app.music_volume_ui,h.cmds,h.app.page,h.cursor);
@@ -3000,6 +3024,49 @@ fn music_lyrics_respect_the_switch_and_do_not_show_stale_or_unsynced_lines() {
 }
 
 #[test]
+fn fullscreen_preferences_round_trip_independently() {
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _h = H::new();
+    let path = crate::model::config_dir().join("settings.txt");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    for hide in [false, true] {
+        std::fs::write(&path, format!("hide_fullscreen={}\n", hide as u8)).unwrap();
+        let mut settings = crate::model::Settings::load();
+        assert_eq!(settings.hide_fullscreen, hide);
+        assert!(settings.fullscreen_game_guard);
+        for guard in [false, true] {
+            settings.fullscreen_game_guard = guard;
+            settings.save();
+            let saved = crate::model::Settings::load();
+            assert_eq!((saved.hide_fullscreen, saved.fullscreen_game_guard), (hide, guard));
+        }
+    }
+}
+
+#[test]
+fn fullscreen_hover_stays_closed_until_the_pointer_reenters() {
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.settings.hide_fullscreen = false;
+    h.fullscreen = true;
+    let island = Pos2::new(WIN_W / 2.0, 12.0);
+    h.hover(island, 0.8);
+    assert!(h.app.open, "只开游戏防误触时，全屏视频仍可展开岛仔");
+    h.fullscreen_game = true;
+    h.frame(vec![]);
+    assert!(!h.app.open, "进入全屏应立即收起已展开的岛仔");
+    h.hover(island, 0.8);
+    h.click(island);
+    assert!(!h.app.open, "鼠标停在隐藏的岛上不能触发展开");
+    h.fullscreen = false;
+    h.hover(island, 0.8);
+    assert!(!h.app.open, "切出时不能沿用游戏里的悬停");
+    h.hover(Pos2::new(WIN_W - 1.0, PH + 30.0), 0.1);
+    h.hover(island, 0.8);
+    assert!(h.app.open, "重新移入后应能照常展开");
+}
+
+#[test]
 fn hover_expands_with_overshoot_and_leave_collapses() {
     let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut h = H::new();
@@ -3413,6 +3480,67 @@ fn wheel_overflowing_todos_stay_at_both_edges(){
 }
 
 #[test]
+fn clipboard_top_actions_through_shelf_tab() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+    let mut h = H::new();
+    for index in 0..6 {
+        h.app.clipboard.lock().push(&format!("clipfixture-{index}"), "09:00");
+    }
+    h.app.show_page(crate::app::SHELF_PAGE);
+    h.hover(H::local(210.0, 70.0), 1.0);
+    h.click_text(crate::tr!("剪贴板", "Clipboard"));
+    assert_eq!(h.app.shelf_tab, 1);
+
+    let visible_rows = |h: &H| {
+        h.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text().starts_with("clipfixture-") => {
+                Some(text.galley.text().to_owned())
+            }
+            _ => None,
+        }).collect::<Vec<_>>()
+    };
+    let click_row_control = |h: &mut H, action, text| {
+        // 滚动或重排后，先让上一帧和当前帧的命中区域同步。
+        h.frame(vec![]);
+        let id = egui::Id::new(("card", true, (action, egui::Id::new(text))));
+        let point = h.ctx.read_response(id).expect("对应记录应有行内按钮").rect.center();
+        h.click(point);
+        h.frame(vec![]);
+    };
+
+    h.hover(H::local(240.0, 55.0), 0.35);
+    h.wheel(-40.0);
+    assert_eq!(h.app.clip_first, 1);
+    assert_eq!(visible_rows(&h), ["clipfixture-4", "clipfixture-3", "clipfixture-2", "clipfixture-1"]);
+
+    click_row_control(&mut h, "clip-top", "clipfixture-4");
+    assert_eq!(h.app.clip_first, 0);
+    assert_eq!(visible_rows(&h), ["clipfixture-4", "clipfixture-5", "clipfixture-3", "clipfixture-2"]);
+    click_row_control(&mut h, "clip-top", "clipfixture-5");
+    assert_eq!(&visible_rows(&h)[..2], ["clipfixture-5", "clipfixture-4"]);
+
+    h.app.clipboard.record("clipfixture-4");
+    h.frame(vec![]);
+    assert_eq!(&visible_rows(&h)[..2], ["clipfixture-5", "clipfixture-4"]);
+    click_row_control(&mut h, "clip-top", "clipfixture-5");
+    assert_eq!(visible_rows(&h), ["clipfixture-4", "clipfixture-5", "clipfixture-3", "clipfixture-2"]);
+
+    click_row_control(&mut h, "clip", "clipfixture-5");
+    assert!(h.cmds.contains(&crate::app::Cmd::Copy("clipfixture-5".into())));
+    assert_eq!(&visible_rows(&h)[..2], ["clipfixture-4", "clipfixture-5"]);
+
+    click_row_control(&mut h, "clip-pin", "clipfixture-4");
+    click_row_control(&mut h, "clip-top", "clipfixture-3");
+    h.click_text(crate::tr!("清空", "Clear"));
+    h.frame(vec![]);
+    h.click_text(crate::tr!("确认", "Confirm"));
+    h.frame(vec![]);
+    assert_eq!(visible_rows(&h), ["clipfixture-4"]);
+    click_row_control(&mut h, "clip-delete", "clipfixture-4");
+    assert!(visible_rows(&h).is_empty());
+}
+
+#[test]
 fn wheel_clipboard_stays_at_both_edges() {
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     let mut h=H::new();
@@ -3505,12 +3633,18 @@ fn page_turn_fades_old_content_in_place_and_slides_new_content_without_rebound()
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     let mut h=H::new();
     h.app.settings.pet=false;
-    let labels=["暂无音乐","专注时间"];
+    let labels=["暂无音乐","专注时间","喝一口"];
     let body_text=|h:&H,page:usize| h.shapes.iter().find_map(|shape|match &shape.shape {
         egui::Shape::Text(text) if text.galley.text()==labels[page] && text.fallback_color.a()>2
             =>Some((text.pos.x,text.fallback_color.a())),
         _=>None,
     });
+    let assert_body_opacity = |h: &H| {
+        let total: u16 = (0..labels.len())
+            .map(|page| body_text(h, page).map_or(0, |(_, alpha)| u16::from(alpha)))
+            .sum();
+        assert!(total >= 250, "切页时正文不透明度不应骤降，合计为 {total}");
+    };
     h.hover(H::local(210.0,18.0),1.2);
 
     for (wheel,target,direction) in [(false,1,1.0),(false,0,-1.0),(true,1,1.0),(true,0,-1.0)] {
@@ -3527,6 +3661,7 @@ fn page_turn_fades_old_content_in_place_and_slides_new_content_without_rebound()
         let mut saw_fade=false;
         let mut incoming=Vec::new();
         for _ in 0..40 {
+            assert_body_opacity(&h);
             if let Some((x,alpha))=body_text(&h,previous) {
                 assert!((x-old_x).abs()<0.05,"旧页正文应在原位淡出：{old_x} → {x}");
                 saw_fade|=alpha<old_alpha;
@@ -3550,11 +3685,17 @@ fn page_turn_fades_old_content_in_place_and_slides_new_content_without_rebound()
     for _ in 0..4 {h.frame(vec![]);}
     assert_eq!(h.app.page(),1);
     let (sliding_x,_)=body_text(&h,1).expect("反向前应已出现专注正文");
+    let (return_x,return_alpha)=body_text(&h,0).expect("反向前音乐页应仍在淡出");
     h.wheel(40.0);
     assert_eq!(h.app.page(),0);
+    let (resumed_x,resumed_alpha)=body_text(&h,0).expect("掉头时应接续仍可见的音乐页");
+    // 滚轮输入在下一帧处理，允许淡出曲线推进一帧。
+    assert!((resumed_x-return_x).abs()<1.0 && resumed_alpha.abs_diff(return_alpha)<=33,
+        "掉头应接续原位置和亮度：{return_x}/{return_alpha} → {resumed_x}/{resumed_alpha}");
     let (fading_x,_)=body_text(&h,1).expect("反向后应保留专注正文淡出");
     assert!((fading_x-sliding_x).abs()<5.0,"淡出位置应接续上一个滑入帧");
     for _ in 0..12 {
+        assert_body_opacity(&h);
         if let Some((x,_))=body_text(&h,1) {
             assert!((x-fading_x).abs()<0.05,"中途反向后旧正文应停在当前位置");
         }
@@ -3563,6 +3704,20 @@ fn page_turn_fades_old_content_in_place_and_slides_new_content_without_rebound()
         h.frame(vec![]);
     }
     assert!(body_text(&h,1).is_none(),"中途反向也应完成旧页淡出");
+
+    // 连续滚过三页时，保留仍较亮的一页，最后抵达目标页。
+    h.app.set_page_visible(crate::app::WATER_PAGE, true);
+    h.hover(H::local(210.0,18.0),0.4);
+    h.wheel(-40.0);
+    for _ in 0..4 { h.frame(vec![]); }
+    h.wheel(-40.0);
+    assert_eq!(h.app.page(), crate::app::WATER_PAGE);
+    assert!(body_text(&h,0).is_some() && body_text(&h,1).is_none());
+    for _ in 0..24 {
+        assert_body_opacity(&h);
+        h.frame(vec![]);
+    }
+    assert_eq!(body_text(&h,2).map(|(_,alpha)|alpha),Some(255));
 }
 
 #[test]
@@ -8404,7 +8559,7 @@ fn general_settings_controls_fit_when_resizing_to_minimum_width() {
             *capture.lock().unwrap()=Some(ctx.run(input,|ctx|(viewport.viewport_ui_cb)(ctx)));
         });
         // 皮肤与大小在「外观」，位置微调在「位置」。
-        for (tab,labels) in [(crate::extras::SETTINGS_TAB_APPEARANCE,vec!["经典","奶油","毛玻璃·浅","毛玻璃·深","悬浮云","恢复默认"]),(crate::extras::SETTINGS_TAB_POSITION,vec!["恢复居中"])] {
+        for (tab,labels) in [(0,vec!["全屏时隐藏","游戏全屏防误触"]),(crate::extras::SETTINGS_TAB_APPEARANCE,vec!["经典","奶油","毛玻璃·浅","毛玻璃·深","悬浮云","恢复默认"]),(crate::extras::SETTINGS_TAB_POSITION,vec!["恢复居中"])] {
         h.app.settings_tab=tab;
         for _ in 0..3 {let _=h.ctx.run(Default::default(),|ctx|h.app.settings_ui(ctx,false));}
         let frame=output.lock().unwrap().take().unwrap();
@@ -11377,6 +11532,16 @@ fn quota_acceptance_relay_key_only_response_shows_balance_unavailable(){
 }
 
 #[test]
+fn compatible_billing_card_shows_the_reported_remaining_percentage(){
+    use crate::quota::{Account,Provider,relay};
+    let _guard=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
+    let data=relay::parse_one_api(&serde_json::json!({"object":"billing_subscription","hard_limit_usd":100}),&serde_json::json!({"object":"list","total_usage":7900})).unwrap();
+    h.app.quota.config.accounts=vec![Account{id:"计费".into(),provider:Provider::OneApi,alias:"兼容站点".into(),source:"fixture".into(),slot:None,enabled:true,pinned:true}];
+    h.app.quota.config.selected="计费".into();h.app.quota.rows.insert("计费".into(),Ok(data));h.app.show_page(6);h.hover(H::local(230.0,65.0),1.0);
+    assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="21%")));
+}
+
+#[test]
 fn quota_acceptance_new_api_user_balance_is_visible(){
     use crate::quota::{Provider,Account,relay};
     let _guard=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
@@ -11687,6 +11852,43 @@ fn raised(h:&H,title:&str)->bool{
 }
 
 #[test]
+fn expanded_focus_completion_stays_visible_until_acknowledged() {
+    let _guard=ENV_LOCK.lock().unwrap_or_else(|err|err.into_inner());
+    let mut h=H::new();
+    h.app.settings.notifications=true;
+    h.app.settings.system_notify=false;
+    h.hover(H::local(209.0,15.0),0.8);
+    h.app.pomo.running=true;
+    h.app.pomo.remaining=0.01;
+    h.frame(vec![]);
+    let id=egui::Id::new(("card",true,"focus-completion"));
+    assert!(h.ctx.read_response(id).is_some(),"展开时应显示专注结束入口");
+    h.t+=10.0;
+    h.frame(vec![]);
+    assert!(h.app.notice.is_none(),"收起态的横幅应已过期");
+    let point=h.ctx.read_response(id).expect("确认前应保留提醒").rect.center();
+    h.click(point);
+    assert!(!h.app.pomo.completion_pending);
+    assert!(h.app.open);
+    assert_eq!(h.app.page,crate::app::MUSIC_PAGE);
+}
+
+#[test]
+fn focus_completion_starting_next_phase_also_acknowledges_reminder() {
+    let _guard=ENV_LOCK.lock().unwrap_or_else(|err|err.into_inner());
+    let mut h=H::new();
+    h.app.settings.notifications=true;
+    h.app.settings.system_notify=false;
+    h.app.pomo.running=true;
+    h.app.pomo.remaining=0.01;
+    for _ in 0..55 {h.frame(vec![]);}
+    assert!(h.app.pomo.completion_pending);
+    h.click_text("开始");
+    assert!(h.app.pomo.running);
+    assert!(!h.app.pomo.completion_pending);
+}
+
+#[test]
 fn closed_modules_stop_their_reminders_and_timers(){
     use crate::app::{FOCUS_PAGE,TODO_PAGE,WATER_PAGE};
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
@@ -11783,6 +11985,61 @@ fn wide_resident_island_stays_inside_the_window_region_while_morphing() {
         assert!(h.region.width()>=island,"第 {f} 帧窗口区域 {} 窄于岛宽 {island}，两侧会被系统切掉",h.region.width());
     }
     assert!(widest>PW+20.0);
+}
+
+#[test]
+fn wide_resident_island_keeps_its_width_between_open_pages() {
+    use crate::app::{BLUETOOTH_PAGE, PERFORMANCE_PAGE};
+    use crate::performance::{BarStyle, Metric};
+
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.ctx.set_pixels_per_point(2.0);
+    h.app.set_page_visible(BLUETOOTH_PAGE, true);
+    h.app.set_page_visible(PERFORMANCE_PAGE, true);
+    h.app.settings.performance_bar = BarStyle::Custom;
+    h.app.settings.performance_temperature = true;
+    h.app.settings.performance_metrics = Metric::ALL.iter()
+        .filter(|metric| metric.bit() & Metric::POWER_MASK == 0)
+        .fold(0, |bits, metric| bits | metric.bit());
+    for _ in 0..30 { h.frame(vec![]); }
+    assert!(h.app.resident.target.width > PW + 20.0);
+    h.app.go(BLUETOOTH_PAGE, 1.0);
+    h.hover(H::local(210.0, 18.0), 1.2);
+    let height = h.app.expanded_height();
+    let width = h.app.current_width();
+    assert!((width - PW).abs() < 1.0);
+
+    for (page, direction) in [(PERFORMANCE_PAGE, 1.0), (BLUETOOTH_PAGE, -1.0)] {
+        h.app.go(page, direction);
+        assert_eq!(h.app.page(), page);
+        assert_eq!(h.app.expanded_height() > height, page == PERFORMANCE_PAGE);
+        for _ in 0..30 {
+            h.frame(vec![]);
+            let current = h.app.current_width();
+            assert!((current - width).abs() < 1.0, "展开状态切页：{width} → {current}");
+        }
+    }
+}
+
+#[test]
+fn mouse_passthrough_enabled_keeps_hover_expansion_and_automatic_avoidance() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let mut h = H::new();
+    let center = Pos2::new(WIN_W / 2.0, 12.0);
+    assert!(h.app.active_mouse_passthrough_key().is_none());
+    h.app.mouse_passthrough_enabled = true;
+    assert_eq!(h.app.active_mouse_passthrough_key().map(|key| key.name()), Some("Alt"));
+
+    h.hover(center, 1.0);
+    assert!(h.app.progress() > 0.95, "启用鼠标穿透时，普通悬停仍能展开");
+    h.app.settings.browser_minimal = true;
+    h.browser_at_top = Some(true);
+    h.cursor = None;
+    for _ in 0..90 { h.frame(vec![]); }
+    assert!(h.app.effective_minimal());
+    h.hover(Pos2::new(center.x, 2.0), 0.6);
+    assert!(h.app.progress() > 0.95, "自动避让后仍可用悬停展开");
 }
 
 #[test]

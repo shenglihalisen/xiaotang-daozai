@@ -25,6 +25,7 @@ use windows::{
 
 const GUID_DEVINTERFACE_USB_DEVICE: GUID = GUID::from_u128(0xa5dcbf10_6530_11d2_901f_00c04fb951ed);
 const GANSS_GS3104T_PRO_RECEIVER: &str = "GANSS GS3104T Pro 2.4G 接收器";
+const GANSS_ES101T_RECEIVER: &str = "GANSS ES101T 2.4G 接收器";
 const SONIX_024F_RECEIVER: &str = "Sonix 2.4G 键盘接收器";
 const NUT108_RECEIVER: &str = "维咖 NUT108 2.4G 接收器";
 
@@ -69,6 +70,8 @@ fn receiver_snapshot_with_product(
                 let product = product.trim();
                 if product.eq_ignore_ascii_case("GS3104T-PRO 2.4G") {
                     GANSS_GS3104T_PRO_RECEIVER
+                } else if product.eq_ignore_ascii_case("ES101T 2.4G") {
+                    GANSS_ES101T_RECEIVER
                 } else if product.eq_ignore_ascii_case("2.4G Dongle") {
                     SONIX_024F_RECEIVER
                 } else if product.eq_ignore_ascii_case("2.4G Wireless Receiver") {
@@ -426,7 +429,7 @@ fn enhancement_receiver(device: &Device) -> Option<halo_worker::Receiver> {
     ((target.vid, target.pid) != (0x05AC, 0x024F)
         || matches!(
             device.name.as_str(),
-            GANSS_GS3104T_PRO_RECEIVER | SONIX_024F_RECEIVER
+            GANSS_GS3104T_PRO_RECEIVER | GANSS_ES101T_RECEIVER | SONIX_024F_RECEIVER
         ))
     .then_some(target)
 }
@@ -934,6 +937,32 @@ mod tests {
         assert!(enhancement_receiver(&devices[1]).is_none());
         assert_eq!(devices[2].name, SONIX_024F_RECEIVER);
         assert!(enhancement_receiver(&devices[2]).is_some());
+    }
+
+    #[test]
+    fn release_feedback_recognizes_confirmed_new_receivers() {
+        let devices = receiver_snapshot_with_product(
+            None,
+            [
+                r"USB\VID_05AC&PID_024F\ES101T",
+                r"USB\VID_05AC&PID_024F\APPLE",
+                r"USB\VID_374A&PID_A329\VKM5",
+                r"USB\VID_248D&PID_5B5F\SC580SE",
+                r"USB\VID_3537&PID_1098\GAMESIR",
+                r"USB\VID_3537&PID_2106\ASLEEP",
+                r"USB\VID_045E&PID_028E\XINPUT",
+                r"USB\VID_3837&PID_6008\V9-DOCK",
+                r"USB\VID_3837&PID_600A\V9-AUDIO",
+                r"USB\VID_388D&PID_0001\FLOW2",
+            ],
+            |instance| instance.ends_with("ES101T").then(|| " ES101T 2.4g ".into()),
+        );
+        assert_eq!(devices.len(), 6);
+        let ganss = devices.iter().find(|device| device.id.ends_with("ES101T")).unwrap();
+        assert!(enhancement_receiver(ganss).is_some());
+        assert!(devices.iter().any(|device| device.name.contains("VK M5 PRO")));
+        assert!(devices.iter().any(|device| device.name.contains("Flow 2")));
+        assert!(devices.iter().all(|device| !device.id.ends_with("V9-DOCK")));
     }
 
     #[test]
