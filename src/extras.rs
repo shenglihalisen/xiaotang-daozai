@@ -1033,16 +1033,16 @@ impl App {
     /// 左右停靠时的竖版音量：喇叭在上、**竖向滑条**居中、数值在下。
     fn draw_volume_hud_vertical(&mut self, nc: &Card, w: f32) {
         let track_w: f32 = 6.0;
-        let track_top = 96.0;
-        let track_h = 196.0;
+        let track_top = 46.0;
+        let track_h = 262.0;
         let track_bottom = track_top + track_h;
         let cx = w / 2.0;
         let (v, muted) = self.volume_ui.unwrap_or((0, false));
         let v = v.min(100);
 
         // 顶部喇叭：点击静音 / 恢复
-        let icon = nc.hit(cx - 20.0, 8.0, 40.0, 32.0, "volume-mute");
-        let icon_c = nc.pos(cx, 24.0);
+        let icon = nc.hit(cx - 20.0, 6.0, 40.0, 32.0, "volume-mute");
+        let icon_c = nc.pos(cx, 22.0);
         nc.poly(&[(icon_c.x-9.0,icon_c.y-4.0),(icon_c.x-4.0,icon_c.y-4.0),(icon_c.x+2.0,icon_c.y-9.0),(icon_c.x+2.0,icon_c.y+9.0),(icon_c.x-4.0,icon_c.y+4.0),(icon_c.x-9.0,icon_c.y+4.0)],theme::WHITE);
         if muted {
             nc.seg((icon_c.x+6.0,icon_c.y-6.0),(icon_c.x+12.0,icon_c.y+2.0),1.4,theme::WHITE);
@@ -1094,9 +1094,8 @@ impl App {
             if pressed { nc.circle(cx, track_bottom - filled, bar_w * 1.05, col); }
         }
 
-        nc.centered_text(cx, 74.0, crate::tr!("音量", "Volume"), 9.5, W::Regular, theme::GRAY, H::Center);
         let label = if muted { crate::tr!("静音", "Muted").to_string() } else { format!("{v}%") };
-        nc.centered_text(cx, 322.0, &label, 12.0, if pressed { W::Bold } else { W::Semibold }, if muted { theme::GRAY } else { theme::WHITE }, H::Center);
+        nc.centered_text(cx, 332.0, &label, 11.5, if pressed { W::Bold } else { W::Semibold }, if muted { theme::GRAY } else { theme::WHITE }, H::Center);
     }
 
     pub(crate) fn draw_volume_hud(&mut self, nc: &Card) {
