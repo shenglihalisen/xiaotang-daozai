@@ -185,6 +185,13 @@ impl State {
         let cell = 5.0;
         let pitch = 6.7;
         let weeks = calendar.days.len().div_ceil(7).min(53);
+
+        // 波光粼粼：一道对角亮带随时间从左下扫到右上。
+        // 用 egui 的连续时间（不是帧数），窗口掉帧也不会忽快忽慢。
+        let now = c.ui.input(|i| i.time) as f32;
+        let span = weeks as f32 * 0.12 + 7.0 * 0.28;
+        let sweep = (now * 1.15) % (span + 2.2) - 1.1;
+
         for week in 0..weeks {
             for day in 0..7 {
                 let index = week * 7 + day;
@@ -192,11 +199,42 @@ impl State {
                 let x = x0 + week as f32 * pitch;
                 let y = y0 + day as f32 * pitch;
                 c.fill(x, y, cell, cell, 1.2, level_color(record.level, dark));
-                // 悬停显示当天次数与日期
-                let _ = c.hit(x - 0.6, y - 0.6, cell + 1.2, cell + 1.2, ("contrib-day", week, day))
-                    .on_hover_text(format!("{} · {} 次", record.date, record.count));
+                // 亮带经过时叠一层白光：平方衰减，边缘柔和。
+                let phase = week as f32 * 0.12 + day as f32 * 0.28;
+                let glow = (1.0 - (phase - sweep).abs() / 1.0).max(0.0);
+                if glow > 0.01 {
+                    let alpha = (glow * glow * 0.30 * 255.0) as u8;
+                    c.fill(x, y, cell, cell, 1.2, Color32::from_white_alpha(alpha));
+                }
             }
         }
+
+        // 整个网格只建**一个**交互区：按鼠标坐标反算是哪一格，只弹一个提示。
+        // 之前每帧给 365 个格子各建一个 hit + tooltip，鼠标一移上去就闪退。
+        let grid = c.hit(
+            x0 - 1.0,
+            y0 - 1.0,
+            weeks as f32 * pitch + 1.0,
+            7.0 * pitch + 1.0,
+            "contrib-grid",
+        );
+        if grid.hovered() {
+            if let Some(pointer) = c.ui.ctx().pointer_hover_pos() {
+                let local = c.to_local(pointer);
+                let week = ((local.x - x0) / pitch).floor();
+                let day = ((local.y - y0) / pitch).floor();
+                if week >= 0.0 && day >= 0.0 {
+                    let (week, day) = (week as usize, day as usize);
+                    if week < weeks && day < 7 {
+                        if let Some(record) = calendar.days.get(week * 7 + day) {
+                            grid.on_hover_text(format!("{} · {} 次", record.date, record.count));
+                        }
+                    }
+                }
+            }
+        }
+        // 波光要连续动，请求下一帧。
+        c.ui.ctx().request_repaint();
 
         // 图例 + 更新时间
         let legend_y = y0 + 7.0 * pitch + 8.0;
