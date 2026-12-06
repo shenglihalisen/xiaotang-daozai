@@ -1091,7 +1091,7 @@ impl App {
         }
         if icon.clicked() && nc.live {
             self.volume_ui = Some((v, !muted));
-            self.volume_quiet_until = self.t + 0.9;
+            self.volume_quiet_until = self.t + 0.35;
             self.pending.push(Cmd::ToggleMute);
         }
 
@@ -1107,20 +1107,22 @@ impl App {
         } else if nc.live && track.hovered() {
             let dy = nc.ui.ctx().input(|i| i.raw_scroll_delta.y);
             if dy.abs() > 0.5 {
-                want = Some(((v as f32 + (dy / 120.0) * 4.0).clamp(0.0, 100.0)).round() as u32);
+                want = Some(((v as f32 + (dy / 120.0) * 5.0).clamp(0.0, 100.0)).round() as u32);
             }
         }
         if let Some(nv) = want {
             if self.volume_ui.map(|(o, _)| o) != Some(nv) || muted {
                 self.volume_ui = Some((nv, false));
-                self.volume_quiet_until = self.t + 0.9;
+                self.volume_quiet_until = self.t + 0.35;
                 self.pending.push(Cmd::SetVolume(nv));
             }
         }
         let (v, muted) = self.volume_ui.unwrap_or((v, muted));
         let pressed = track.dragged() || track.is_pointer_button_down_on() || icon.is_pointer_button_down_on();
         let target = if muted { 0.0 } else { v as f32 / 100.0 };
-        self.volume_a = crate::anim::approach(self.volume_a, target, if pressed { 34.0 } else { 13.0 }, self.dt);
+        self.volume_a = crate::anim::approach(self.volume_a, target, if pressed { 40.0 } else { 26.0 }, self.dt);
+        // 平滑还没收敛：主动要下一帧，否则只能等下一次鼠标事件，看起来一顿一顿。
+        if (self.volume_a - target).abs() > 0.002 { nc.ui.ctx().request_repaint(); }
 
         let bar_w = if pressed { 8.0 } else { track_w };
         let x = cx - bar_w / 2.0;
@@ -1143,7 +1145,7 @@ impl App {
         let icon = nc.hit(12.0, 9.0, 28.0, 22.0, "volume-mute");
         if icon.clicked() && nc.live {
             self.volume_ui = Some((v, !muted));
-            self.volume_quiet_until = self.t + 0.9;
+            self.volume_quiet_until = self.t + 0.35;
             self.pending.push(Cmd::ToggleMute);
         }
         // 滑条：拖动 / 点击定位；滚轮微调
@@ -1157,20 +1159,21 @@ impl App {
         } else if nc.live && track.hovered() {
             let dy = nc.ui.ctx().input(|i| i.raw_scroll_delta.y);
             if dy.abs() > 0.5 {
-                want = Some(((v as f32 + (dy / 120.0) * 4.0).clamp(0.0, 100.0)).round() as u32);
+                want = Some(((v as f32 + (dy / 120.0) * 5.0).clamp(0.0, 100.0)).round() as u32);
             }
         }
         if let Some(nv) = want {
             if self.volume_ui.map(|(o, _)| o) != Some(nv) || muted {
                 self.volume_ui = Some((nv, false));
-                self.volume_quiet_until = self.t + 0.9;
+                self.volume_quiet_until = self.t + 0.35;
                 self.pending.push(Cmd::SetVolume(nv));
             }
         }
         let (v, muted) = self.volume_ui.unwrap_or((v, muted));
         let pressed = track.dragged() || track.is_pointer_button_down_on() || icon.is_pointer_button_down_on();
         let target = if muted { 0.0 } else { v as f32 / 100.0 };
-        self.volume_a = crate::anim::approach(self.volume_a, target, if pressed { 34.0 } else { 13.0 }, self.dt);
+        self.volume_a = crate::anim::approach(self.volume_a, target, if pressed { 40.0 } else { 26.0 }, self.dt);
+        if (self.volume_a - target).abs() > 0.002 { nc.ui.ctx().request_repaint(); }
         let h = if pressed { 7.0 } else { 5.0 };
         let y = 19.0 - h / 2.0;
         nc.fill(HUD_TRACK_X, y, HUD_TRACK_W, h, h / 2.0, Color32::from_white_alpha(if pressed { 46 } else { 34 }));

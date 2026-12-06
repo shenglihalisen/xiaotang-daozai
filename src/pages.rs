@@ -211,7 +211,7 @@ impl App {
             if volume_button.hovered(){
                     let delta=c.ui.ctx().input(|i|i.raw_scroll_delta.y);
                     if delta.abs()>0.5 {
-                        self.change_music_volume(Transport::SetVolume((volume as f32+delta/120.0*4.0).round().clamp(0.0,100.0) as u32),cmds);
+                        self.change_music_volume(Transport::SetVolume((volume as f32+delta/120.0*5.0).round().clamp(0.0,100.0) as u32),cmds);
                     }
             }
         }
@@ -260,14 +260,14 @@ impl App {
                 }
                 _=>{}
             }
-            self.music_volume_quiet_until=self.t+0.9;
+            self.music_volume_quiet_until=self.t+0.35;
             return;
         }
         let Some((volume,_))=self.music_volume_ui else{return;};
         let next=match command{Transport::SetVolume(v)=>(v,false),Transport::SetMute(muted)=>(volume,muted),_=>return};
         if self.music_volume_ui==Some(next){return;}
         self.music_volume_ui=Some(next);
-        self.music_volume_quiet_until=self.t+0.9;
+        self.music_volume_quiet_until=self.t+0.35;
         cmds.push(Cmd::MusicVolume(command,self.media.source.clone()));
     }
 
@@ -310,7 +310,7 @@ impl App {
             }
         }else if popup.live && panel.contains(ctx.pointer_hover_pos().unwrap_or(Pos2::ZERO)) {
             let delta=ctx.input(|i|i.raw_scroll_delta.y);
-            if delta.abs()>0.5{command=Some(Transport::SetVolume((volume as f32+delta/120.0*4.0).round().clamp(0.0,100.0) as u32));}
+            if delta.abs()>0.5{command=Some(Transport::SetVolume((volume as f32+delta/120.0*5.0).round().clamp(0.0,100.0) as u32));}
         }
         let mute=popup.hit(353.0,82.0,28.0,20.0,"m-volume-mute").on_hover_text(if muted{crate::tr!("恢复音乐音量", "Unmute music")}else{crate::tr!("静音音乐，保留当前音量", "Mute music and keep the volume level")});
         let (hover,press)=popup.hover_t(&mute);
