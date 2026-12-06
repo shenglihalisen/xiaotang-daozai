@@ -701,6 +701,11 @@ impl App {
             self.draw_plugin_notice_banner(&nc, a, source, id, _cmds);
             return;
         }
+        // 左右停靠：小框竖着排（音量 HUD 例外，走横条）。
+        if self.side() && !(a.is_hud() && a.title=="系统音量") {
+            self.draw_notice_vertical(&nc, a, _cmds);
+            return;
+        }
         if let AlertSource::MailCode(account,uid)=&a.source {
             if let Some(item)=self.mail.alert_code_item(account,*uid,self.t,self.settings.mail_code_hide_seconds) {
                 let code=item.code.as_deref().unwrap_or_default();
@@ -851,6 +856,171 @@ impl App {
             }
         }
     }
+    /// 左右停靠时的竖版小框：图标与标题在上、正文在中、按钮在下。
+    /// 尺寸与 `App::notice_size` 的竖版分支一一对应。
+    fn draw_notice_vertical(&mut self, nc:&Card, a:&Alert, cmds:&mut Vec<Cmd>) {
+        const W: f32 = 280.0;
+        let muted=Color32::from_gray(174);
+
+        // ── 邮件验证码 ───────────────────────────────────────────────
+        if let AlertSource::MailCode(account,uid)=&a.source {
+            if let Some(item)=self.mail.alert_code_item(account,*uid,self.t,self.settings.mail_code_hide_seconds) {
+                let code=item.code.as_deref().unwrap_or_default();
+                let size=24.0*(200.0/nc.text_w(code,24.0,W::Bold).max(1.0)).min(1.0);
+                crate::paint::bell(&nc,22.0,26.0,theme::GRAY,0.0);
+                nc.centered_text(46.0,20.0,&nc.fit(&item.from,11.0,W::Regular,200.0),11.0,W::Regular,theme::GRAY,H::Left);
+                nc.centered_text(W/2.0,64.0,code,size,W::Bold,theme::GREEN,H::Center);
+                let copy_id=format!("mail-code-copy:{account}:{uid}");
+                if notice_button(&nc,W-72.0,96.0,56.0,crate::tr!("复制", "Copy"),&copy_id) {
+                    let code=code.to_owned();
+                    self.notice=None;
+                    self.code_copied(&code);
+                    cmds.push(Cmd::Copy(code));
+                }
+            }
+            return;
+        }
+
+        // ── 会议 ─────────────────────────────────────────────────────
+        if let Some((meeting,_))=&a.meeting {
+            notice_icon(&nc.scaled(24.0,26.0,34.0/28.0),24.0,26.0,a);
+            let now=chrono::Local::now();
+            let start=chrono::DateTime::from_timestamp(meeting.start,0).unwrap().with_timezone(&chrono::Local);
+            let left=meeting.start-now.timestamp();
+            let countdown=if left>0 {crate::tr!("{} 分钟后", "In {} min";(left+59)/60)}else{crate::tr!("正在开始", "Starting").into()};
+            let cw=nc.text_w(&countdown,10.0,W::Semibold)+14.0;
+            nc.fill(W-14.0-cw,14.0,cw,20.0,10.0,Color32::from_gray(28));
+            nc.centered_text(W-14.0-cw/2.0,24.0,&countdown,10.0,W::Semibold,theme::WHITE,H::Center);
+            nc.centered_text(50.0,38.0,&start.format("%H:%M").to_string(),26.0,W::Semibold,theme::WHITE,H::Left);
+            for (index,line) in nc.wrap(&meeting.title,13.0,W::Semibold,W-32.0,2).iter().enumerate() {
+                nc.centered_text(16.0,76.0+index as f32*18.0,line,13.0,W::Semibold,theme::WHITE,H::Left);
+            }
+            let date=format!("{}{}",if start.date_naive()==now.date_naive(){crate::tr!("今天 · ", "Today · ")}else{""},start.format(crate::tr!("%-m月%-d日", "%b %-d")));
+            nc.centered_text(16.0,118.0,&date,10.5,W::Regular,muted,H::Left);
+            nc.seg((16.0,130.0),(W-16.0,130.0),0.6,Color32::from_gray(36));
+            let (dismiss,dc)=crate::paint::capsule(&nc,100.0,142.0,72.0,24.0,"meeting-dismiss",Color32::from_gray(32),Color32::from_gray(48));
+            dc.centered_text(136.0,154.0,crate::tr!("关闭", "Dismiss"),10.5,W::Semibold,theme::WHITE,H::Center);
+            if dismiss.on_hover_text(crate::tr!("关闭本次提醒，日程仍保留", "Dismiss this alert and keep the event")).clicked(){
+                self.notice=None;
+                return;
+            }
+            let (button,bc)=crate::paint::capsule(&nc,184.0,142.0,72.0,24.0,"meeting-action",Color32::from_gray(42),Color32::from_gray(56));
+            bc.centered_text(220.0,154.0,crate::tr!("查看", "View"),10.5,W::Semibold,theme::WHITE,H::Center);
+            if button.clicked() {
+                self.notice=None;
+                self.open_calendar(Some(meeting.clone()));
+            }
+            return;
+        }
+
+        // ── 蓝牙设备 HUD ─────────────────────────────────────────────
+        if a.is_hud() && a.title=="蓝牙设备" {
+            let (name,status,battery)=bluetooth_notice_content(&a.body);
+            let badge=if status=="已连接"{Color32::from_rgb(10,132,255)}else if let Some(level)=battery.filter(|_|status!="已断开"){crate::bluetooth_ui::level_color(level)}else{Color32::from_gray(95)};
+            nc.circle(26.0,28.0,14.0,badge);
+            let kind=a.bluetooth.map(|(kind,_)|kind).unwrap_or(crate::bt::DeviceKind::Other);
+            device_icon(&nc,kind,17.0,19.0,18.0);
+            let shown=if a.body=="已断开连接"{a.display_title()}else{name};
+            nc.centered_text(48.0,22.0,&nc.fit(shown,12.0,W::Semibold,W-64.0),12.0,W::Semibold,theme::WHITE,H::Left);
+            nc.centered_text(48.0,40.0,&nc.fit(bluetooth_hud_status(status),10.5,W::Regular,W-64.0),10.5,W::Regular,theme::GRAY,H::Left);
+            if let Some(level)=battery.filter(|_|status!="已断开") {
+                let x=16.0;
+                nc.stroke(x,70.0,W-32.0,6.0,3.0,1.0,Color32::from_gray(175));
+                let fill=(W-32.0)*level as f32/100.0;
+                if fill>0.0 {nc.fill(x+1.0,71.0,fill.max(2.0),4.0,2.0,crate::bluetooth_ui::level_color(level));}
+                nc.centered_text(W-16.0,88.0,&format!("{level}%"),10.5,W::Semibold,theme::WHITE,H::Right);
+            }
+            return;
+        }
+
+        // ── 其他 HUD（音量已排除，保持横条）─────────────────────────
+        if a.is_hud() {
+            notice_icon(&nc,20.0,26.0,a);
+            let body_display=a.display_body();
+            let (title,body)=if a.title=="键盘输入语言"{(crate::tr!("输入语言", "Input Language"),body_display.as_ref())}
+                else if a.title=="已切换电池供电"{(crate::tr!("电池供电", "On Battery"),body_display.as_ref())}
+                else if a.title=="网络连接"{
+                    let (kind,status)=a.body.split_once(" · ").unwrap_or(("网络",a.body.as_str()));
+                    (network_hud_text(kind),network_hud_text(status))
+                }
+                else{(a.display_title(),body_display.as_ref())};
+            nc.centered_text(44.0,20.0,&nc.fit(title,11.5,W::Semibold,180.0),11.5,W::Semibold,theme::WHITE,H::Left);
+            let color=if a.title=="大写锁定"&&a.body=="已开启"||a.title=="网络连接"&&a.body.contains("已连接"){theme::GREEN}else{theme::GRAY};
+            nc.centered_text(18.0,54.0,&nc.fit(body,12.0,W::Regular,204.0),12.0,W::Regular,color,H::Left);
+            return;
+        }
+
+        // ── 信使（微信 / QQ / 企业微信…）────────────────────────────
+        if let Some(source)=a.messenger() {
+            messenger_icon(&nc,22.0,28.0,source);
+            nc.circle(31.0,19.0,2.6,Color32::from_rgb(255,72,72));
+            nc.centered_text(46.0,20.0,&nc.fit(a.display_title(),11.5,W::Semibold,W-60.0),11.5,W::Semibold,theme::WHITE,H::Left);
+            for (index,line) in nc.wrap(&a.display_body(),10.5,W::Regular,W-32.0,2).iter().enumerate() {
+                nc.centered_text(18.0,50.0+index as f32*15.0,line,10.5,W::Regular,theme::GRAY,H::Left);
+            }
+            if notice_button(&nc,140.0,82.0,60.0,crate::tr!("查看", "View"),"messenger-view"){
+                cmds.push(Cmd::ViewMessenger(a.unread.unwrap_or_else(||self.latest_unread(source))));
+            }
+            if notice_button(&nc,206.0,82.0,60.0,crate::tr!("关闭", "Dismiss"),"messenger-dismiss"){
+                if source.adapter().dismiss_unread{if let Some(unread)=a.unread{self.discard_unread(unread);}}
+                self.notice=None;self.notification_bell_until=0.0;
+            }
+            return;
+        }
+
+        // ── 外部通知（其他应用）─────────────────────────────────────
+        if a.source!=AlertSource::Internal {
+            crate::paint::bell(&nc,22.0,28.0,theme::GRAY,crate::paint::bell_swing(self.t-a.at));
+            nc.circle(31.0,19.0,2.0,Color32::from_rgb(255,72,72));
+            nc.centered_text(46.0,20.0,&nc.fit(&a.title,11.5,W::Semibold,W-60.0),11.5,W::Semibold,theme::WHITE,H::Left);
+            for (index,line) in nc.wrap(&a.body,10.5,W::Regular,W-32.0,2).iter().enumerate() {
+                nc.centered_text(18.0,50.0+index as f32*15.0,line,10.5,W::Regular,theme::GRAY,H::Left);
+            }
+            if notice_button(&nc,W-76.0,82.0,60.0,crate::tr!("关闭", "Dismiss"),"external-dismiss"){
+                self.notice=None;
+                self.notification_bell_until=0.0;
+            }
+            return;
+        }
+
+        // ── 健康 / 专注 / 电量 ─────────────────────────────────────
+        let is_sit=a.health()==Some(HealthReminder::Sit);
+        let is_water=a.health()==Some(HealthReminder::Water);
+        let is_focus=a.page==1;
+        let is_power=a.title=="电量偏低";
+        notice_icon(&nc,22.0,28.0,a);
+        nc.centered_text(46.0,20.0,&nc.fit(a.display_title(),11.5,W::Semibold,W-60.0),11.5,W::Semibold,theme::WHITE,H::Left);
+        for (index,line) in nc.wrap(&a.display_body(),10.5,W::Regular,W-32.0,2).iter().enumerate() {
+            nc.centered_text(18.0,50.0+index as f32*15.0,line,10.5,W::Regular,theme::GRAY,H::Left);
+        }
+        if is_sit {
+            if notice_button(&nc,140.0,82.0,62.0,crate::tr!("知道了", "Got it"),"sit-confirm-read"){self.confirm_health_reminder(HealthReminder::Sit);}
+            if notice_button(&nc,206.0,82.0,60.0,crate::tr!("起身了", "Stood Up"),"sit-confirm"){self.notice=None;self.stood_up();}
+        } else if is_water {
+            if notice_button(&nc,140.0,82.0,62.0,crate::tr!("知道了", "Got it"),"water-confirm-read"){self.confirm_health_reminder(HealthReminder::Water);}
+            if notice_button(&nc,206.0,82.0,60.0,crate::tr!("喝一口", "Log Drink"),"water-confirm"){self.notice=None;self.drink_water();}
+        } else {
+            let label=if is_focus{crate::tr!("开始", "Start")}else if is_power{crate::tr!("知道了", "Got it")}else{crate::tr!("查看", "View")};
+            if notice_button(&nc,W-76.0,82.0,60.0,label,"notice-action"){
+                self.notice=None;
+                if is_power{return;}
+                if is_focus{self.pomo.running=true;}
+                else if a.page<6{
+                    self.show_page(a.page);
+                    if a.page==4 {
+                        let order=self.todos.display_order(&self.today);
+                        if let Some(index)=order.iter().position(|&i|self.todos.items[i].text==a.body && !self.todos.items[i].done_for(&self.today)){
+                            self.todo_first=index;
+                        }
+                    }
+                } else {self.settings_tab=6;self.open_settings();}
+            }
+        }
+        if let Some(kind)=a.health() {
+            if nc.hit(0.0,0.0,W-100.0,76.0,"health-notice-confirm").clicked(){self.confirm_health_reminder(kind);}
+        }
+    }
+
     /// v0.5.4：可交互音量条。样式参考 oyenza-studio（MIT）的 HUD 音量条：
     /// 圆角胶囊、填充缓动、拖动时加粗并出现手柄；拖动/滚轮改音量，点喇叭静音。
     pub(crate) fn draw_volume_hud(&mut self, nc: &Card) {
@@ -3170,6 +3340,38 @@ impl App {
                         let mut add_mail=false;
                         let on=self.settings_feature_header(ui,crate::app::MAIL_PAGE,crate::tr!("新邮件提醒与验证码；岛上歌词模式显示右侧图标", "Mail and verification code alerts, with an icon next to island lyrics"),|_,_|{});
                         ui.add_enabled_ui(on,|ui|{
+                        // Outlook / Microsoft：OAuth 登录（IMAP XOAUTH2），不需要应用专用密码。
+                        settings_label(ui,crate::tr!("Outlook / Microsoft", "Outlook / Microsoft"));
+                        settings_card(ui,|ui|{
+                            settings_control_row_right(ui,crate::tr!("应用 ID", "Application ID"),|ui|{
+                                ui.add(egui::TextEdit::singleline(&mut self.settings.outlook_client_id).desired_width(230.0).hint_text("在 Azure 注册应用后复制"));
+                            });
+                            settings_hint(ui,crate::tr!("在 portal.azure.com 注册应用：账户类型选「个人 Microsoft 账户 + 组织」，重定向 URI 填 http://localhost，权限加 offline_access、IMAP.AccessAsUser.All、SMTP.Send", "Register an app at portal.azure.com: allow personal and work accounts, set the redirect URI to http://localhost, and add offline_access, IMAP.AccessAsUser.All, and SMTP.Send."));
+                            let busy = self.mail.outlook_login.is_some();
+                            ui.horizontal(|ui|{
+                                let label = if busy { crate::tr!("等待浏览器授权…", "Waiting for the browser…") } else { crate::tr!("用 Microsoft 账号登录", "Sign in with Microsoft") };
+                                if ui.add_enabled(!busy, egui::Button::new(label)).clicked() {
+                                    let client_id = self.settings.outlook_client_id.trim().to_string();
+                                    let email = self.mail.form.email.trim().to_string();
+                                    if client_id.is_empty() || email.is_empty() {
+                                        self.say(crate::tr!("先填应用 ID，并在下面账号表单里填 Outlook 邮箱", "Fill in the application ID and your Outlook address first"));
+                                    } else {
+                                        let (tx, rx) = std::sync::mpsc::channel();
+                                        let proxy = crate::quota::system_proxy();
+                                        let cid = client_id.clone();
+                                        std::thread::spawn(move || {
+                                            let _ = tx.send(crate::mail_oauth::authorize(&cid, proxy.as_deref()));
+                                        });
+                                        self.mail.outlook_login = Some((rx, email));
+                                        self.say(crate::tr!("浏览器已打开，完成授权后会自动添加账号", "Browser opened. The account is added once you finish signing in."));
+                                    }
+                                }
+                                if busy && ui.button(crate::tr!("取消", "Cancel")).clicked() {
+                                    self.mail.outlook_login = None;
+                                }
+                            });
+                            settings_hint(ui,crate::tr!("授权成功后令牌只存 Windows 凭据管理器；过期会自动续期，续期失败再点一次登录", "The token stays in Windows Credential Manager. It renews automatically; sign in again if renewal fails."));
+                        });
                         settings_label(ui,crate::tr!("设置", "Settings"));
                         settings_card(ui,|ui|{
                             setting_row(ui,crate::tr!("仅提醒验证码邮件", "Only Alert for Verification Codes"),crate::tr!("所有邮箱共用。其他邮件静默收进列表，可随时查看。", "Applies to all accounts. Other mail still appears in the inbox."),&mut self.settings.mail_code_only_notifications);

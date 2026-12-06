@@ -645,6 +645,8 @@ pub(crate) struct MailState {
     pub privacy:crate::mail_privacy::Privacy,
     pub manage:crate::mail_manage_ui::State,
     pub accounts: Vec<mail::Account>,
+    /// 正在等 Outlook 授权：后台线程的结果 + 目标邮箱。
+    pub outlook_login: Option<(std::sync::mpsc::Receiver<Result<crate::mail_oauth::Tokens, String>>, String)>,
     /// 每个账号的连接状态，键是邮箱小写。
     pub status: HashMap<String, mail::Status>,
     /// 最近邮件，新的在前，最多 60 封。
@@ -2499,9 +2501,22 @@ impl App {
     fn lyric_focus_space(&self)->f32 {if self.pomo.running{crate::focus_bar::LYRIC_WIDTH+10.0}else{0.0}}
     fn lyric_bar_width(&self)->f32 {LYRIC_BAR_W+if self.pet_enabled(){48.0}else{0.0}+self.lyric_focus_space()}
     fn notice_size(&self,a:&Alert)->(f32,f32) {
-        if matches!(a.source, crate::extras::AlertSource::MailCode(..)) { return (270.0,60.0); }
-        let (width,height)=if a.meeting.is_some(){(360.0,136.0)}else if a.source==crate::extras::AlertSource::Internal && a.title=="蓝牙设备"{(HUD_W,48.0)}else if a.is_hud(){(HUD_W,38.0)}else{(334.0,44.0)};
-        (width,height)
+        // 左右停靠时小框竖着排：贴边滑出的竖卡片，而不是横着伸出一大截。
+        // 系统音量是例外——它的滑条需要横向空间，保持横条。
+        let vertical = self.side() && !(a.is_hud() && a.title == "系统音量");
+        if matches!(a.source, crate::extras::AlertSource::MailCode(..)) {
+            return if vertical { (280.0, 132.0) } else { (270.0, 60.0) };
+        }
+        if a.meeting.is_some() {
+            return if vertical { (280.0, 176.0) } else { (360.0, 136.0) };
+        }
+        if a.source==crate::extras::AlertSource::Internal && a.title=="蓝牙设备" {
+            return if vertical { (280.0, 104.0) } else { (HUD_W, 48.0) };
+        }
+        if a.is_hud() {
+            return if vertical { (240.0, 84.0) } else { (HUD_W, 38.0) };
+        }
+        if vertical { (280.0, 116.0) } else { (334.0, 44.0) }
     }
     pub fn set_pet(&mut self,enabled:bool) {
         self.settings.pet=enabled;if enabled {self.settings.minimal=false;}self.settings.save();
@@ -2655,6 +2670,43 @@ impl App {
             }
         }
         if self.contrib.poll() { /* 新结果会在下一帧画出来 */ }
+        // Outlook 授权：后台线程等回调，这里收结果并落账号。
+        if let Some((rx, email)) = &self.mail.outlook_login {
+            let outcome = match rx.try_recv() {
+                Ok(result) => Some(result),
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(Err("授权线程意外退出".to_string())),
+            };
+            if let Some(result) = outcome {
+                let email = email.clone();
+                self.mail.outlook_login = None;
+                match result {
+                    Ok(tokens) => match crate::mail_oauth::save_tokens(&email, &tokens) {
+                        Ok(()) => {
+                            let exists = self.mail.accounts.iter().any(|a| a.email.eq_ignore_ascii_case(&email));
+                            if !exists {
+                                self.mail.accounts.push(mail::Account {
+                                    email: email.clone(),
+                                    provider: mail::Provider::Microsoft,
+                                    custom: None,
+                                    use_windows_proxy: false,
+                                    enabled: true,
+                                });
+                                mail::save_accounts(&self.mail.accounts);
+                            }
+                            if !self.settings.outlook_oauth_accounts.iter().any(|e| e.eq_ignore_ascii_case(&email)) {
+                                self.settings.outlook_oauth_accounts.push(email.clone());
+                            }
+                            self.settings.save();
+                            self.pending.push(Cmd::MailSync);
+                            self.say(crate::tr!("Outlook 已登录，正在收信", "Outlook signed in. Fetching mail."));
+                        }
+                        Err(error) => self.say(error),
+                    },
+                    Err(error) => self.say(error),
+                }
+            }
+        }
         self.current_hour=env.hour();
         self.system_idle=env.idle_seconds;
         self.dt = dt;

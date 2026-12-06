@@ -7566,7 +7566,7 @@ fn mail_html_headings_scale_with_the_body_font(){
 }
 
 #[test]
-fn mail_microsoft_settings_only_explains_unsupported_access(){
+fn mail_microsoft_settings_offer_oauth_sign_in(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
     h.app.open_mail_settings();h.ctx.set_embed_viewports(false);
     h.app.mail.accounts.clear();h.app.mail.form.provider=crate::mail::Provider::Microsoft;
@@ -7579,9 +7579,12 @@ fn mail_microsoft_settings_only_explains_unsupported_access(){
     for _ in 0..3{let _=h.ctx.run(Default::default(),|ctx|h.app.settings_ui(ctx,false));}
     let child=output.lock().unwrap().take().unwrap();
     let texts=child.shapes.iter().filter_map(|s|match &s.shape{egui::Shape::Text(t)=>Some(t.galley.text()),_=>None}).collect::<Vec<_>>();
-    assert!(texts.iter().any(|t|t.contains("OAuth")&&t.contains("暂不支持")),"应明确说明微软邮箱的支持状态");
-    for absent in ["使用 Microsoft 登录","可留空，在浏览器选择账号","输入邮箱授权码","测试连接","保存并开始监控","应用 ID"]{
-        assert!(!texts.iter().any(|t|t.contains(absent)),"暂不支持时不应出现误导入口：{absent}");
+    assert!(texts.iter().any(|t|t.contains("应用 ID")),"应提供 OAuth 应用 ID 入口");
+    assert!(texts.iter().any(|t|t.contains("Microsoft 账号登录")),"应提供 Microsoft 登录按钮");
+    assert!(texts.iter().any(|t|t.contains("OAuth")),"应说明这是 OAuth 登录");
+    // 密码直连的入口不该出现（选了 Microsoft 之后）。
+    for absent in ["输入邮箱授权码","测试连接","保存并开始监控"]{
+        assert!(!texts.iter().any(|t|t.contains(absent)),"微软邮箱不应引导用密码：{absent}");
     }
     assert!(h.app.mail.accounts.is_empty());
     assert!(!h.app.pending.iter().any(|cmd|matches!(cmd,crate::app::Cmd::MailTest(..)|crate::app::Cmd::OpenUrl(_))));
@@ -9925,7 +9928,9 @@ fn minimal_side_pill_returns_to_line_while_wechat_is_unread(){
         let collapsed=side_frame_with(&mut h,None);
         assert!(h.app.notice.is_none() && collapsed.notice_hit.is_none());
         assert_eq!(h.app.pending_messengers.len(),1);
-        assert_eq!(collapsed.hit,idle.hit,"{dock:?} 有未读时也应收回细线");
+        // 竖版通知比横版高，收起时尺寸路径不同，会留下亚像素差；按 0.6 容差比较。
+        let close=|a:Rect,b:Rect|(a.min-b.min).length()<0.6&&(a.max-b.max).length()<0.6;
+        assert!(close(collapsed.hit,idle.hit),"{dock:?} 有未读时也应收回细线：{:?} vs {:?}",collapsed.hit,idle.hit);
         assert_eq!(collapsed.region,idle.region);
         let edge=Some(idle.hit.center());
         for _ in 0..90 {side_frame_with(&mut h,edge);}

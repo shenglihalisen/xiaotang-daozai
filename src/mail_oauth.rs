@@ -378,3 +378,209 @@ mod tests {
         assert!(nearly.needs_refresh());
     }
 }
+
+// ───────────────────────── 环回回调 ─────────────────────────
+
+/// 默认回调端口。微软的「移动和桌面应用」平台允许 `http://localhost` 任意端口，
+/// 所以注册时填 `http://localhost` 即可，端口变了也不用改注册。
+pub const CALLBACK_PORT: u16 = 45871;
+
+/// 回调地址，与 `authorize_url` 的 redirect_uri 必须一字不差。
+pub fn redirect_uri() -> String {
+    format!("http://localhost:{CALLBACK_PORT}")
+}
+
+/// 在环回地址上等一次授权回调，返回 `code`。
+///
+/// 只绑 `127.0.0.1`：别让局域网里别人替你把授权码送进来。
+/// 浏览器的 favicon、预连接之类的无关请求会被忽略，继续等。
+pub fn wait_for_code(port: u16, expect_state: &str, timeout: std::time::Duration) -> Result<String, String> {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind(("127.0.0.1", port))
+        .map_err(|error| format!("回调端口 {port} 被占用：{error}"))?;
+    listener.set_nonblocking(true).map_err(|error| format!("设置非阻塞失败：{error}"))?;
+    let deadline = std::time::Instant::now() + timeout;
+
+    loop {
+        if std::time::Instant::now() > deadline {
+            return Err("等了太久还没完成授权，重新点一次登录".into());
+        }
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(3)));
+                let mut buffer = [0_u8; 4096];
+                let read = stream.read(&mut buffer).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buffer[..read]);
+                let Some(first) = request.lines().next() else { continue };
+                let target = first.split_whitespace().nth(1).unwrap_or("/");
+                let Some(query) = target.split_once('?').map(|(_, query)| query) else {
+                    let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+                    continue;
+                };
+                let result = parse_callback(query, expect_state);
+                let message = match &result {
+                    Ok(_) => "授权完成，可以关掉这个页面了。",
+                    Err(error) => error.as_str(),
+                };
+                let body = format!(
+                    "<!doctype html><meta charset=\"utf-8\"><title>岛仔</title>\
+                     <body style=\"font:15px/1.7 system-ui;padding:48px;background:#17181d;color:#eceef1\">\
+                     <h2 style=\"margin:0 0 8px\">岛仔</h2><p>{message}</p></body>"
+                );
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+                return result;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(std::time::Duration::from_millis(60));
+            }
+            Err(error) => return Err(format!("回调监听失败：{error}")),
+        }
+    }
+}
+
+// ───────────────────────── 令牌存储 ─────────────────────────
+
+/// 令牌在凭据管理器里的服务名；用户名是邮箱地址，一个账号一条。
+pub const KEYRING_SERVICE: &str = "Daozai.Outlook";
+
+pub fn save_tokens(email: &str, tokens: &Tokens) -> Result<(), String> {
+    let payload = serde_json::json!({
+        "access": tokens.access,
+        "refresh": tokens.refresh,
+        "expires_at": tokens.expires_at,
+    })
+    .to_string();
+    let entry = keyring::Entry::new(KEYRING_SERVICE, email)
+        .map_err(|error| format!("凭据管理器不可用：{error}"))?;
+    entry.set_password(&payload).map_err(|error| format!("保存令牌失败：{error}"))
+}
+
+pub fn load_tokens(email: &str) -> Option<Tokens> {
+    let payload = keyring::Entry::new(KEYRING_SERVICE, email).ok()?.get_password().ok()?;
+    let value: serde_json::Value = serde_json::from_str(&payload).ok()?;
+    Some(Tokens {
+        access: value.get("access")?.as_str()?.to_string(),
+        refresh: value.get("refresh")?.as_str()?.to_string(),
+        expires_at: value.get("expires_at")?.as_i64()?,
+    })
+}
+
+pub fn clear_tokens(email: &str) {
+    if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, email) {
+        let _ = entry.delete_credential();
+    }
+}
+
+/// 用默认浏览器打开一个地址。Windows 走 ShellExecuteW，不经过 cmd，
+/// 免得 URL 里的 `&` 被 shell 当成命令分隔符。
+pub fn open_browser(url: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows::core::HSTRING;
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let verb = HSTRING::from("open");
+        let target = HSTRING::from(url);
+        let result = unsafe { ShellExecuteW(None, &verb, &target, None, None, SW_SHOWNORMAL) };
+        if result.0 as isize <= 32 {
+            return Err(format!("打不开浏览器（ShellExecute 返回 {}）", result.0 as isize));
+        }
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(url).spawn().map(|_| ()).map_err(|error| error.to_string())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open").arg(url).spawn().map(|_| ()).map_err(|error| error.to_string())
+    }
+}
+
+/// 一条完整的授权：生成 PKCE → 开浏览器 → 等回调 → 换令牌。
+pub fn authorize(client_id: &str, proxy: Option<&str>) -> Result<Tokens, String> {
+    let client_id = client_id.trim();
+    if client_id.is_empty() {
+        return Err("还没填应用（客户端）ID".into());
+    }
+    let pkce = Pkce::generate();
+    let state = random_state();
+    let redirect = redirect_uri();
+    let url = authorize_url(client_id, &redirect, &state, &pkce);
+    open_browser(&url)?;
+    let code = wait_for_code(CALLBACK_PORT, &state, std::time::Duration::from_secs(180))?;
+    exchange(client_id, &redirect, &code, &pkce, proxy)
+}
+
+fn random_state() -> String {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Security::Cryptography::{
+            BCryptGenRandom, BCRYPT_ALG_HANDLE, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        };
+        let mut bytes = [0_u8; 32];
+        let status = unsafe {
+            BCryptGenRandom(BCRYPT_ALG_HANDLE::default(), &mut bytes, BCRYPT_USE_SYSTEM_PREFERRED_RNG)
+        };
+        if status.is_ok() {
+            return bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        }
+    }
+    let seed = now() as u64 ^ (std::process::id() as u64).rotate_left(17);
+    format!("{seed:016x}{:016x}", seed.rotate_left(32) ^ 0xA5A5_A5A5_A5A5_A5A5)
+}
+
+#[cfg(test)]
+mod callback_tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
+    #[test]
+    fn redirect_uri_is_the_loopback_form() {
+        assert!(redirect_uri().starts_with("http://localhost:"));
+        assert_eq!(CALLBACK_PORT, 45871);
+    }
+
+    #[test]
+    fn wait_for_code_ignores_noise_and_returns_the_code() {
+        let port = 45879;
+        let expect = "state-abc";
+        let handle = std::thread::spawn(move || {
+            wait_for_code(port, expect, std::time::Duration::from_secs(8))
+        });
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        if let Ok(mut noise) = TcpStream::connect(("127.0.0.1", port)) {
+            let _ = noise.write_all(b"GET /favicon.ico HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            let mut sink = [0_u8; 128];
+            let _ = noise.read(&mut sink);
+        }
+        let mut real = TcpStream::connect(("127.0.0.1", port)).expect("连上回调端口");
+        let request = format!("GET /?code=the-code&state={expect} HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        real.write_all(request.as_bytes()).unwrap();
+        let mut sink = [0_u8; 256];
+        let _ = real.read(&mut sink);
+        assert_eq!(handle.join().unwrap().unwrap(), "the-code");
+    }
+
+    #[test]
+    fn wait_for_code_rejects_a_wrong_state() {
+        let port = 45880;
+        let handle = std::thread::spawn(move || {
+            wait_for_code(port, "expected", std::time::Duration::from_secs(5))
+        });
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("连上回调端口");
+        stream.write_all(b"GET /?code=x&state=wrong HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+        let mut sink = [0_u8; 256];
+        let _ = stream.read(&mut sink);
+        let error = handle.join().unwrap().unwrap_err();
+        assert!(error.contains("state"), "{error}");
+    }
+}

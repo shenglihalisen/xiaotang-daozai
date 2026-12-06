@@ -118,7 +118,7 @@ Windows 桌面信息岛，抬眼就能看消息、歌词、日程、天气、系
 
 连接多个邮箱，在岛上查看来信、识别验证码并点击复制。邮件支持正文阅读与独立全文窗口，网页链接交给默认浏览器打开；正式日历邀请可进入日程。支持已读／未读切换、全部已读、移到回收站及恢复；默认仅在本机整理，可在邮件设置中开启「同步邮件操作到邮箱」。
 
-支持 **QQ、163、126、腾讯企业邮、iCloud、Gmail 和自定义 IMAP**。验证码可设置在 30／60／300 秒后自动隐藏，覆盖列表、正文与通知；主动查看后会再次隐藏。
+支持 **QQ、163、126、腾讯企业邮、iCloud、Gmail、Outlook / Microsoft 和自定义 IMAP**。Outlook 走 OAuth（IMAP XOAUTH2），不需要应用专用密码；其余邮箱用授权码。验证码可设置在 30／60／300 秒后自动隐藏，覆盖列表、正文与通知；主动查看后会再次隐藏。
 
 - 在 **设置 → 邮箱** 开启「仅提醒验证码邮件」，普通来信照常收取，可在邮件列表里查看。
 - 开启「验证码高亮」后，可以再打开「避让时弹出验证码」。小岛自动避让时，新验证码也可短暂显示为横幅，点击即可复制。
@@ -208,6 +208,7 @@ Windows 桌面信息岛，抬眼就能看消息、歌词、日程、天气、系
 | 类型 | 支持入口 | 需要准备 |
 | --- | --- | --- |
 | 邮箱 | QQ、163、126、腾讯企业邮、iCloud、Gmail、自定义 IMAP | 启用 IMAP，填写授权码或 App 专用密码；自定义服务可填写服务器、端口与登录用户名 |
+| Outlook / Microsoft | Outlook、Hotmail、Live、Microsoft 365 云邮箱 | 在 Azure 注册一个应用（公共客户端 + PKCE，重定向 URI 填 `http://localhost`），把应用 ID 填进岛仔，点「用 Microsoft 账号登录」；不需要应用专用密码 |
 | 日历 | 飞书、钉钉、企业微信、iCloud、CalDAV、Exchange ActiveSync | 服务商提供的日历同步凭据与必要的服务器地址；安装桌面客户端不等于授权 |
 | AI 额度 | Codex、Claude、Kimi、Grok Bot、Gemini、GLM Coding Plan、WorkBuddy、DeepSeek、Kiro、豆包、OpenCode Go、MiniMax Coding Plan 和 Antigravity | 对应客户端登录、独立授权或 API Key；具体以设置中的连接入口为准 |
 | GitHub 贡献 | 公开与私有仓库的全年提交热力图 | 带 `read:user` 权限的 Personal Access Token（在 GitHub → Settings → Developer settings 生成） |
