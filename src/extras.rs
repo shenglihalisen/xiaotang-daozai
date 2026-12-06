@@ -1042,14 +1042,16 @@ impl App {
 
         // 顶部喇叭：点击静音 / 恢复
         let icon = nc.hit(cx - 20.0, 6.0, 40.0, 32.0, "volume-mute");
-        let icon_c = nc.pos(cx, 22.0);
-        nc.poly(&[(icon_c.x-9.0,icon_c.y-4.0),(icon_c.x-4.0,icon_c.y-4.0),(icon_c.x+2.0,icon_c.y-9.0),(icon_c.x+2.0,icon_c.y+9.0),(icon_c.x-4.0,icon_c.y+4.0),(icon_c.x-9.0,icon_c.y+4.0)],theme::WHITE);
+        // 注意：poly / seg / arc 收的是**局部坐标**，不能用 nc.pos()（那是屏幕坐标），
+        // 否则图标会整体偏移到轨道中间去。
+        let (ix, iy) = (cx, 22.0);
+        nc.poly(&[(ix-9.0,iy-4.0),(ix-4.0,iy-4.0),(ix+2.0,iy-9.0),(ix+2.0,iy+9.0),(ix-4.0,iy+4.0),(ix-9.0,iy+4.0)],theme::WHITE);
         if muted {
-            nc.seg((icon_c.x+6.0,icon_c.y-6.0),(icon_c.x+12.0,icon_c.y+2.0),1.4,theme::WHITE);
-            nc.seg((icon_c.x+12.0,icon_c.y-6.0),(icon_c.x+6.0,icon_c.y+2.0),1.4,theme::WHITE);
+            nc.seg((ix+6.0,iy-6.0),(ix+12.0,iy+2.0),1.4,theme::WHITE);
+            nc.seg((ix+12.0,iy-6.0),(ix+6.0,iy+2.0),1.4,theme::WHITE);
         } else {
-            nc.arc(icon_c.x+2.0,icon_c.y,5.0,-0.8,0.8,1.5,theme::WHITE);
-            nc.arc(icon_c.x+2.0,icon_c.y,8.0,-0.7,0.7,1.3,theme::WHITE);
+            nc.arc(ix+2.0,iy,5.0,-0.8,0.8,1.5,theme::WHITE);
+            nc.arc(ix+2.0,iy,8.0,-0.7,0.7,1.3,theme::WHITE);
         }
         if icon.clicked() && nc.live {
             self.volume_ui = Some((v, !muted));
