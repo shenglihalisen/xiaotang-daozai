@@ -703,7 +703,8 @@ impl App {
         }
         // 左右停靠：小框竖着排。
         if self.side() {
-            self.draw_notice_vertical(&nc, a, _cmds);
+            let width = self.notice_size(a).0;
+            self.draw_notice_vertical(&nc, a, _cmds, width);
             return;
         }
         if let AlertSource::MailCode(account,uid)=&a.source {
@@ -856,15 +857,16 @@ impl App {
             }
         }
     }
-    /// 左右停靠时的竖版小框：图标与标题在上、正文在中、按钮在下。
-    /// 尺寸与 `App::notice_size` 的竖版分支一一对应。
-    fn draw_notice_vertical(&mut self, nc:&Card, a:&Alert, cmds:&mut Vec<Cmd>) {
-        const W: f32 = 280.0;
+    /// 左右停靠时的竖版小框：图标与标题在上、正文居中、按钮在底部。
+    /// `w` 由 `App::notice_size` 传入，所有右对齐位置按它算，宽度只在一处调。
+    fn draw_notice_vertical(&mut self, nc:&Card, a:&Alert, cmds:&mut Vec<Cmd>, w:f32) {
         let muted=Color32::from_gray(174);
+        // 两个按钮并排时的左起点（各 58 宽、间距 8、右边距 16）。
+        let two_btn_left = w - 16.0 - 58.0 - 8.0 - 58.0;
 
-        // ── 系统音量（竖卡片 + 横向滑条）─────────────────────────────
+        // ── 系统音量 ────────────────────────────────────────────────
         if a.is_hud() && a.title=="系统音量" {
-            self.draw_volume_hud_vertical(&nc);
+            self.draw_volume_hud_vertical(&nc, w);
             return;
         }
 
@@ -872,12 +874,12 @@ impl App {
         if let AlertSource::MailCode(account,uid)=&a.source {
             if let Some(item)=self.mail.alert_code_item(account,*uid,self.t,self.settings.mail_code_hide_seconds) {
                 let code=item.code.as_deref().unwrap_or_default();
-                let size=24.0*(200.0/nc.text_w(code,24.0,W::Bold).max(1.0)).min(1.0);
-                crate::paint::bell(&nc,22.0,26.0,theme::GRAY,0.0);
-                nc.centered_text(46.0,20.0,&nc.fit(&item.from,11.0,W::Regular,200.0),11.0,W::Regular,theme::GRAY,H::Left);
-                nc.centered_text(W/2.0,64.0,code,size,W::Bold,theme::GREEN,H::Center);
+                let size=24.0*((w-40.0)/nc.text_w(code,24.0,W::Bold).max(1.0)).min(1.0);
+                crate::paint::bell(&nc,20.0,26.0,theme::GRAY,0.0);
+                nc.centered_text(44.0,20.0,&nc.fit(&item.from,11.0,W::Regular,w-64.0),11.0,W::Regular,theme::GRAY,H::Left);
+                nc.centered_text(w/2.0,62.0,code,size,W::Bold,theme::GREEN,H::Center);
                 let copy_id=format!("mail-code-copy:{account}:{uid}");
-                if notice_button(&nc,W-72.0,96.0,56.0,crate::tr!("复制", "Copy"),&copy_id) {
+                if notice_button(&nc,w-16.0-56.0,88.0,56.0,crate::tr!("复制", "Copy"),&copy_id) {
                     let code=code.to_owned();
                     self.notice=None;
                     self.code_copied(&code);
@@ -889,29 +891,30 @@ impl App {
 
         // ── 会议 ─────────────────────────────────────────────────────
         if let Some((meeting,_))=&a.meeting {
-            notice_icon(&nc.scaled(24.0,26.0,34.0/28.0),24.0,26.0,a);
+            notice_icon(&nc.scaled(22.0,24.0,32.0/28.0),22.0,24.0,a);
             let now=chrono::Local::now();
             let start=chrono::DateTime::from_timestamp(meeting.start,0).unwrap().with_timezone(&chrono::Local);
             let left=meeting.start-now.timestamp();
             let countdown=if left>0 {crate::tr!("{} 分钟后", "In {} min";(left+59)/60)}else{crate::tr!("正在开始", "Starting").into()};
             let cw=nc.text_w(&countdown,10.0,W::Semibold)+14.0;
-            nc.fill(W-14.0-cw,14.0,cw,20.0,10.0,Color32::from_gray(28));
-            nc.centered_text(W-14.0-cw/2.0,24.0,&countdown,10.0,W::Semibold,theme::WHITE,H::Center);
-            nc.centered_text(50.0,38.0,&start.format("%H:%M").to_string(),26.0,W::Semibold,theme::WHITE,H::Left);
-            for (index,line) in nc.wrap(&meeting.title,13.0,W::Semibold,W-32.0,2).iter().enumerate() {
-                nc.centered_text(16.0,76.0+index as f32*18.0,line,13.0,W::Semibold,theme::WHITE,H::Left);
+            nc.fill(w-14.0-cw,14.0,cw,20.0,10.0,Color32::from_gray(28));
+            nc.centered_text(w-14.0-cw/2.0,24.0,&countdown,10.0,W::Semibold,theme::WHITE,H::Center);
+            nc.centered_text(46.0,36.0,&start.format("%H:%M").to_string(),24.0,W::Semibold,theme::WHITE,H::Left);
+            for (index,line) in nc.wrap(&meeting.title,12.5,W::Semibold,w-32.0,2).iter().enumerate() {
+                nc.centered_text(16.0,72.0+index as f32*17.0,line,12.5,W::Semibold,theme::WHITE,H::Left);
             }
             let date=format!("{}{}",if start.date_naive()==now.date_naive(){crate::tr!("今天 · ", "Today · ")}else{""},start.format(crate::tr!("%-m月%-d日", "%b %-d")));
-            nc.centered_text(16.0,118.0,&date,10.5,W::Regular,muted,H::Left);
-            nc.seg((16.0,130.0),(W-16.0,130.0),0.6,Color32::from_gray(36));
-            let (dismiss,dc)=crate::paint::capsule(&nc,100.0,142.0,72.0,24.0,"meeting-dismiss",Color32::from_gray(32),Color32::from_gray(48));
-            dc.centered_text(136.0,154.0,crate::tr!("关闭", "Dismiss"),10.5,W::Semibold,theme::WHITE,H::Center);
+            nc.centered_text(16.0,110.0,&date,10.5,W::Regular,muted,H::Left);
+            nc.seg((16.0,122.0),(w-16.0,122.0),0.6,Color32::from_gray(36));
+            let bx1=w-16.0-68.0-8.0-68.0;
+            let (dismiss,dc)=crate::paint::capsule(&nc,bx1,136.0,68.0,24.0,"meeting-dismiss",Color32::from_gray(32),Color32::from_gray(48));
+            dc.centered_text(bx1+34.0,148.0,crate::tr!("关闭", "Dismiss"),10.5,W::Semibold,theme::WHITE,H::Center);
             if dismiss.on_hover_text(crate::tr!("关闭本次提醒，日程仍保留", "Dismiss this alert and keep the event")).clicked(){
                 self.notice=None;
                 return;
             }
-            let (button,bc)=crate::paint::capsule(&nc,184.0,142.0,72.0,24.0,"meeting-action",Color32::from_gray(42),Color32::from_gray(56));
-            bc.centered_text(220.0,154.0,crate::tr!("查看", "View"),10.5,W::Semibold,theme::WHITE,H::Center);
+            let (button,bc)=crate::paint::capsule(&nc,w-16.0-68.0,136.0,68.0,24.0,"meeting-action",Color32::from_gray(42),Color32::from_gray(56));
+            bc.centered_text(w-16.0-34.0,148.0,crate::tr!("查看", "View"),10.5,W::Semibold,theme::WHITE,H::Center);
             if button.clicked() {
                 self.notice=None;
                 self.open_calendar(Some(meeting.clone()));
@@ -919,32 +922,29 @@ impl App {
             return;
         }
 
-        // ── 蓝牙设备 HUD（竖向：图标在上、文字居中、电量条在下）────────
+        // ── 蓝牙设备 HUD（竖向）─────────────────────────────────────
         if a.is_hud() && a.title=="蓝牙设备" {
-            const BW: f32 = 200.0;
             let (name,status,battery)=bluetooth_notice_content(&a.body);
             let badge=if status=="已连接"{Color32::from_rgb(10,132,255)}else if let Some(level)=battery.filter(|_|status!="已断开"){crate::bluetooth_ui::level_color(level)}else{Color32::from_gray(95)};
-            nc.circle(BW/2.0,36.0,16.0,badge);
+            nc.circle(w/2.0,34.0,15.0,badge);
             let kind=a.bluetooth.map(|(kind,_)|kind).unwrap_or(crate::bt::DeviceKind::Other);
-            device_icon(&nc,kind,BW/2.0-9.0,27.0,18.0);
+            device_icon(&nc,kind,w/2.0-9.0,25.0,18.0);
             let shown=if a.body=="已断开连接"{a.display_title()}else{name};
-            nc.centered_text(BW/2.0,72.0,&nc.fit(shown,12.0,W::Semibold,BW-32.0),12.0,W::Semibold,theme::WHITE,H::Center);
-            nc.centered_text(BW/2.0,92.0,&nc.fit(bluetooth_hud_status(status),10.5,W::Regular,BW-32.0),10.5,W::Regular,theme::GRAY,H::Center);
+            nc.centered_text(w/2.0,66.0,&nc.fit(shown,11.5,W::Semibold,w-28.0),11.5,W::Semibold,theme::WHITE,H::Center);
+            nc.centered_text(w/2.0,86.0,&nc.fit(bluetooth_hud_status(status),10.5,W::Regular,w-28.0),10.5,W::Regular,theme::GRAY,H::Center);
             if let Some(level)=battery.filter(|_|status!="已断开") {
-                let x=16.0;
-                let track_w=BW-32.0;
-                nc.stroke(x,118.0,track_w,6.0,3.0,1.0,Color32::from_gray(175));
+                let track_w=w-32.0;
+                nc.stroke(16.0,112.0,track_w,6.0,3.0,1.0,Color32::from_gray(175));
                 let fill=track_w*level as f32/100.0;
-                if fill>0.0 {nc.fill(x+1.0,119.0,fill.max(2.0),4.0,2.0,crate::bluetooth_ui::level_color(level));}
-                nc.centered_text(BW/2.0,140.0,&format!("{level}%"),10.5,W::Semibold,theme::WHITE,H::Center);
+                if fill>0.0 {nc.fill(17.0,113.0,fill.max(2.0),4.0,2.0,crate::bluetooth_ui::level_color(level));}
+                nc.centered_text(w/2.0,134.0,&format!("{level}%"),10.0,W::Semibold,theme::WHITE,H::Center);
             }
             return;
         }
 
-        // ── 其他 HUD（音量已排除，保持横条）─────────────────────────
+        // ── 其他 HUD（音量已单独处理）───────────────────────────────
         if a.is_hud() {
-            const HW: f32 = 240.0;
-            notice_icon(&nc,20.0,26.0,a);
+            notice_icon(&nc,18.0,24.0,a);
             let body_display=a.display_body();
             let (title,body)=if a.title=="键盘输入语言"{(crate::tr!("输入语言", "Input Language"),body_display.as_ref())}
                 else if a.title=="已切换电池供电"{(crate::tr!("电池供电", "On Battery"),body_display.as_ref())}
@@ -953,24 +953,24 @@ impl App {
                     (network_hud_text(kind),network_hud_text(status))
                 }
                 else{(a.display_title(),body_display.as_ref())};
-            nc.centered_text(44.0,20.0,&nc.fit(title,11.5,W::Semibold,HW-60.0),11.5,W::Semibold,theme::WHITE,H::Left);
+            nc.centered_text(42.0,18.0,&nc.fit(title,11.0,W::Semibold,w-58.0),11.0,W::Semibold,theme::WHITE,H::Left);
             let color=if a.title=="大写锁定"&&a.body=="已开启"||a.title=="网络连接"&&a.body.contains("已连接"){theme::GREEN}else{theme::GRAY};
-            nc.centered_text(18.0,54.0,&nc.fit(body,12.0,W::Regular,HW-32.0),12.0,W::Regular,color,H::Left);
+            nc.centered_text(18.0,52.0,&nc.fit(body,11.5,W::Regular,w-32.0),11.5,W::Regular,color,H::Left);
             return;
         }
 
         // ── 信使（微信 / QQ / 企业微信…）────────────────────────────
         if let Some(source)=a.messenger() {
-            messenger_icon(&nc,22.0,28.0,source);
-            nc.circle(31.0,19.0,2.6,Color32::from_rgb(255,72,72));
-            nc.centered_text(46.0,20.0,&nc.fit(a.display_title(),11.5,W::Semibold,W-60.0),11.5,W::Semibold,theme::WHITE,H::Left);
-            for (index,line) in nc.wrap(&a.display_body(),10.5,W::Regular,W-32.0,2).iter().enumerate() {
-                nc.centered_text(18.0,50.0+index as f32*15.0,line,10.5,W::Regular,theme::GRAY,H::Left);
+            messenger_icon(&nc,20.0,26.0,source);
+            nc.circle(29.0,17.0,2.4,Color32::from_rgb(255,72,72));
+            nc.centered_text(44.0,20.0,&nc.fit(a.display_title(),11.0,W::Semibold,w-60.0),11.0,W::Semibold,theme::WHITE,H::Left);
+            for (index,line) in nc.wrap(&a.display_body(),10.0,W::Regular,w-32.0,2).iter().enumerate() {
+                nc.centered_text(18.0,48.0+index as f32*14.0,line,10.0,W::Regular,theme::GRAY,H::Left);
             }
-            if notice_button(&nc,140.0,82.0,60.0,crate::tr!("查看", "View"),"messenger-view"){
+            if notice_button(&nc,two_btn_left,78.0,58.0,crate::tr!("查看", "View"),"messenger-view"){
                 cmds.push(Cmd::ViewMessenger(a.unread.unwrap_or_else(||self.latest_unread(source))));
             }
-            if notice_button(&nc,206.0,82.0,60.0,crate::tr!("关闭", "Dismiss"),"messenger-dismiss"){
+            if notice_button(&nc,w-16.0-58.0,78.0,58.0,crate::tr!("关闭", "Dismiss"),"messenger-dismiss"){
                 if source.adapter().dismiss_unread{if let Some(unread)=a.unread{self.discard_unread(unread);}}
                 self.notice=None;self.notification_bell_until=0.0;
             }
@@ -979,13 +979,13 @@ impl App {
 
         // ── 外部通知（其他应用）─────────────────────────────────────
         if a.source!=AlertSource::Internal {
-            crate::paint::bell(&nc,22.0,28.0,theme::GRAY,crate::paint::bell_swing(self.t-a.at));
-            nc.circle(31.0,19.0,2.0,Color32::from_rgb(255,72,72));
-            nc.centered_text(46.0,20.0,&nc.fit(&a.title,11.5,W::Semibold,W-60.0),11.5,W::Semibold,theme::WHITE,H::Left);
-            for (index,line) in nc.wrap(&a.body,10.5,W::Regular,W-32.0,2).iter().enumerate() {
-                nc.centered_text(18.0,50.0+index as f32*15.0,line,10.5,W::Regular,theme::GRAY,H::Left);
+            crate::paint::bell(&nc,20.0,26.0,theme::GRAY,crate::paint::bell_swing(self.t-a.at));
+            nc.circle(29.0,17.0,2.0,Color32::from_rgb(255,72,72));
+            nc.centered_text(44.0,20.0,&nc.fit(&a.title,11.0,W::Semibold,w-60.0),11.0,W::Semibold,theme::WHITE,H::Left);
+            for (index,line) in nc.wrap(&a.body,10.0,W::Regular,w-32.0,2).iter().enumerate() {
+                nc.centered_text(18.0,48.0+index as f32*14.0,line,10.0,W::Regular,theme::GRAY,H::Left);
             }
-            if notice_button(&nc,W-76.0,82.0,60.0,crate::tr!("关闭", "Dismiss"),"external-dismiss"){
+            if notice_button(&nc,w-16.0-60.0,78.0,60.0,crate::tr!("关闭", "Dismiss"),"external-dismiss"){
                 self.notice=None;
                 self.notification_bell_until=0.0;
             }
@@ -997,20 +997,20 @@ impl App {
         let is_water=a.health()==Some(HealthReminder::Water);
         let is_focus=a.page==1;
         let is_power=a.title=="电量偏低";
-        notice_icon(&nc,22.0,28.0,a);
-        nc.centered_text(46.0,20.0,&nc.fit(a.display_title(),11.5,W::Semibold,W-60.0),11.5,W::Semibold,theme::WHITE,H::Left);
-        for (index,line) in nc.wrap(&a.display_body(),10.5,W::Regular,W-32.0,2).iter().enumerate() {
-            nc.centered_text(18.0,50.0+index as f32*15.0,line,10.5,W::Regular,theme::GRAY,H::Left);
+        notice_icon(&nc,20.0,26.0,a);
+        nc.centered_text(44.0,20.0,&nc.fit(a.display_title(),11.0,W::Semibold,w-60.0),11.0,W::Semibold,theme::WHITE,H::Left);
+        for (index,line) in nc.wrap(&a.display_body(),10.0,W::Regular,w-32.0,2).iter().enumerate() {
+            nc.centered_text(18.0,48.0+index as f32*14.0,line,10.0,W::Regular,theme::GRAY,H::Left);
         }
         if is_sit {
-            if notice_button(&nc,140.0,82.0,62.0,crate::tr!("知道了", "Got it"),"sit-confirm-read"){self.confirm_health_reminder(HealthReminder::Sit);}
-            if notice_button(&nc,206.0,82.0,60.0,crate::tr!("起身了", "Stood Up"),"sit-confirm"){self.notice=None;self.stood_up();}
+            if notice_button(&nc,two_btn_left,82.0,58.0,crate::tr!("知道了", "Got it"),"sit-confirm-read"){self.confirm_health_reminder(HealthReminder::Sit);}
+            if notice_button(&nc,w-16.0-58.0,82.0,58.0,crate::tr!("起身了", "Stood Up"),"sit-confirm"){self.notice=None;self.stood_up();}
         } else if is_water {
-            if notice_button(&nc,140.0,82.0,62.0,crate::tr!("知道了", "Got it"),"water-confirm-read"){self.confirm_health_reminder(HealthReminder::Water);}
-            if notice_button(&nc,206.0,82.0,60.0,crate::tr!("喝一口", "Log Drink"),"water-confirm"){self.notice=None;self.drink_water();}
+            if notice_button(&nc,two_btn_left,82.0,58.0,crate::tr!("知道了", "Got it"),"water-confirm-read"){self.confirm_health_reminder(HealthReminder::Water);}
+            if notice_button(&nc,w-16.0-58.0,82.0,58.0,crate::tr!("喝一口", "Log Drink"),"water-confirm"){self.notice=None;self.drink_water();}
         } else {
             let label=if is_focus{crate::tr!("开始", "Start")}else if is_power{crate::tr!("知道了", "Got it")}else{crate::tr!("查看", "View")};
-            if notice_button(&nc,W-76.0,82.0,60.0,label,"notice-action"){
+            if notice_button(&nc,w-16.0-60.0,82.0,60.0,label,"notice-action"){
                 self.notice=None;
                 if is_power{return;}
                 if is_focus{self.pomo.running=true;}
@@ -1026,30 +1026,25 @@ impl App {
             }
         }
         if let Some(kind)=a.health() {
-            if nc.hit(0.0,0.0,W-100.0,76.0,"health-notice-confirm").clicked(){self.confirm_health_reminder(kind);}
+            if nc.hit(0.0,0.0,w-100.0,74.0,"health-notice-confirm").clicked(){self.confirm_health_reminder(kind);}
         }
     }
 
-    /// v0.5.4：可交互音量条。样式参考 oyenza-studio（MIT）的 HUD 音量条：
-    /// 圆角胶囊、填充缓动、拖动时加粗并出现手柄；拖动/滚轮改音量，点喇叭静音。
-    /// 左右停靠时的竖版音量：上面喇叭、中间**竖向滑条**（从下往上填充）、下面数值与提示。
-    fn draw_volume_hud_vertical(&mut self, nc: &Card) {
-        const VW: f32 = 132.0;
-        const TRACK_X: f32 = 63.0;
-        const TRACK_W: f32 = 6.0;
-        const TRACK_TOP: f32 = 88.0;
-        const TRACK_H: f32 = 92.0;
-        let track_bottom = TRACK_TOP + TRACK_H;
+    /// 左右停靠时的竖版音量：喇叭在上、**竖向滑条**居中、数值在下。
+    fn draw_volume_hud_vertical(&mut self, nc: &Card, w: f32) {
+        let track_w: f32 = 6.0;
+        let track_top = 88.0;
+        let track_h = 92.0;
+        let track_bottom = track_top + track_h;
+        let cx = w / 2.0;
         let (v, muted) = self.volume_ui.unwrap_or((0, false));
         let v = v.min(100);
 
         // 顶部喇叭：点击静音 / 恢复
-        let icon = nc.hit(46.0, 10.0, 40.0, 32.0, "volume-mute");
-        let icon_rect = egui::Rect::from_min_size(nc.pos(46.0, 10.0), egui::vec2(40.0, 32.0));
-        let icon_c = icon_rect.center();
-        let struck = muted;
+        let icon = nc.hit(cx - 20.0, 8.0, 40.0, 32.0, "volume-mute");
+        let icon_c = nc.pos(cx, 24.0);
         nc.poly(&[(icon_c.x-9.0,icon_c.y-4.0),(icon_c.x-4.0,icon_c.y-4.0),(icon_c.x+2.0,icon_c.y-9.0),(icon_c.x+2.0,icon_c.y+9.0),(icon_c.x-4.0,icon_c.y+4.0),(icon_c.x-9.0,icon_c.y+4.0)],theme::WHITE);
-        if struck {
+        if muted {
             nc.seg((icon_c.x+6.0,icon_c.y-6.0),(icon_c.x+12.0,icon_c.y+2.0),1.4,theme::WHITE);
             nc.seg((icon_c.x+12.0,icon_c.y-6.0),(icon_c.x+6.0,icon_c.y+2.0),1.4,theme::WHITE);
         } else {
@@ -1063,13 +1058,12 @@ impl App {
         }
 
         // 竖向滑条：拖动 / 点击定位；滚轮微调
-        let track = nc.hit_drag(TRACK_X - 8.0, TRACK_TOP, TRACK_W + 16.0, TRACK_H, "volume-track");
+        let track = nc.hit_drag(cx - track_w / 2.0 - 8.0, track_top, track_w + 16.0, track_h, "volume-track");
         let mut want: Option<u32> = None;
         if track.dragged() || track.clicked() {
             if let Some(p) = track.interact_pointer_pos() {
                 let y = nc.to_local(p).y;
-                // 越靠上音量越大。
-                let ratio = ((track_bottom - y) / TRACK_H).clamp(0.0, 1.0);
+                let ratio = ((track_bottom - y) / track_h).clamp(0.0, 1.0);
                 want = Some((ratio * 100.0).round() as u32);
             }
         } else if nc.live && track.hovered() {
@@ -1090,24 +1084,19 @@ impl App {
         let target = if muted { 0.0 } else { v as f32 / 100.0 };
         self.volume_a = crate::anim::approach(self.volume_a, target, if pressed { 34.0 } else { 13.0 }, self.dt);
 
-        // 轨道
-        let w = if pressed { 8.0 } else { TRACK_W };
-        let x = TRACK_X + (TRACK_W - w) / 2.0;
-        nc.fill(x, TRACK_TOP, w, TRACK_H, w / 2.0, Color32::from_white_alpha(if pressed { 46 } else { 34 }));
-        // 从下往上填充
+        let bar_w = if pressed { 8.0 } else { track_w };
+        let x = cx - bar_w / 2.0;
+        nc.fill(x, track_top, bar_w, track_h, bar_w / 2.0, Color32::from_white_alpha(if pressed { 46 } else { 34 }));
         if self.volume_a > 0.0 {
-            let filled = (TRACK_H * self.volume_a).max(w);
+            let filled = (track_h * self.volume_a).max(bar_w);
             let col = if muted { Color32::from_gray(150) } else { theme::WHITE };
-            nc.fill(x, track_bottom - filled, w, filled, w / 2.0, col);
-            if pressed {
-                nc.circle(x + w / 2.0, track_bottom - filled, w * 1.05, col);
-            }
+            nc.fill(x, track_bottom - filled, bar_w, filled, bar_w / 2.0, col);
+            if pressed { nc.circle(cx, track_bottom - filled, bar_w * 1.05, col); }
         }
 
-        // 数值与提示
+        nc.centered_text(cx, 74.0, crate::tr!("音量", "Volume"), 9.5, W::Regular, theme::GRAY, H::Center);
         let label = if muted { crate::tr!("静音", "Muted").to_string() } else { format!("{v}%") };
-        nc.centered_text(VW / 2.0, 200.0, &label, 12.0, if pressed { W::Bold } else { W::Semibold }, if muted { theme::GRAY } else { theme::WHITE }, H::Center);
-        nc.centered_text(VW / 2.0, 76.0, crate::tr!("音量", "Volume"), 10.0, W::Regular, theme::GRAY, H::Center);
+        nc.centered_text(cx, 190.0, &label, 11.5, if pressed { W::Bold } else { W::Semibold }, if muted { theme::GRAY } else { theme::WHITE }, H::Center);
     }
 
     pub(crate) fn draw_volume_hud(&mut self, nc: &Card) {

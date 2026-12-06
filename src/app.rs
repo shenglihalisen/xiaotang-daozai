@@ -2500,27 +2500,27 @@ impl App {
     pub(crate) fn pet_space(&self)->f32 {if self.pet_enabled(){44.0}else{0.0}}
     fn lyric_focus_space(&self)->f32 {if self.pomo.running{crate::focus_bar::LYRIC_WIDTH+10.0}else{0.0}}
     fn lyric_bar_width(&self)->f32 {LYRIC_BAR_W+if self.pet_enabled(){48.0}else{0.0}+self.lyric_focus_space()}
-    fn notice_size(&self,a:&Alert)->(f32,f32) {
+    pub(crate) fn notice_size(&self,a:&Alert)->(f32,f32) {
         // 左右停靠时小框竖着排：贴边滑出的竖卡片，而不是横着伸出一大截。
         let vertical = self.side();
         if matches!(a.source, crate::extras::AlertSource::MailCode(..)) {
-            return if vertical { (280.0, 132.0) } else { (270.0, 60.0) };
+            return if vertical { (216.0, 124.0) } else { (270.0, 60.0) };
         }
         if a.meeting.is_some() {
-            return if vertical { (280.0, 176.0) } else { (360.0, 136.0) };
+            return if vertical { (216.0, 168.0) } else { (360.0, 136.0) };
         }
         if a.source==crate::extras::AlertSource::Internal && a.title=="蓝牙设备" {
             // 竖版：图标居中在上、名称与状态、电量条在下。
-            return if vertical { (200.0, 150.0) } else { (HUD_W, 48.0) };
+            return if vertical { (176.0, 146.0) } else { (HUD_W, 48.0) };
         }
         if a.is_hud() && a.title == "系统音量" {
             // 竖版音量：窄而高，滑条竖着走。
-            return if vertical { (132.0, 208.0) } else { (HUD_W, 38.0) };
+            return if vertical { (96.0, 196.0) } else { (HUD_W, 38.0) };
         }
         if a.is_hud() {
-            return if vertical { (240.0, 84.0) } else { (HUD_W, 38.0) };
+            return if vertical { (196.0, 82.0) } else { (HUD_W, 38.0) };
         }
-        if vertical { (280.0, 116.0) } else { (334.0, 44.0) }
+        if vertical { (216.0, 112.0) } else { (334.0, 44.0) }
     }
     pub fn set_pet(&mut self,enabled:bool) {
         self.settings.pet=enabled;if enabled {self.settings.minimal=false;}self.settings.save();
