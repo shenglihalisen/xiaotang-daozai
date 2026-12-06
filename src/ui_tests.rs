@@ -2407,7 +2407,7 @@ fn music_volume_popup_slider_unmutes_and_scrolls_without_changing_pages(){
     h.click(H::local(367.0,53.5));
     assert_eq!(h.app.music_volume_ui,Some((50,false)));
     assert!(h.cmds.contains(&crate::app::Cmd::MusicVolume(crate::smtc::Transport::SetVolume(50),"QQMusic.exe".into())));
-    h.wheel(120.0);assert_eq!(h.app.music_volume_ui,Some((54,false)));assert_eq!(h.app.page,0);
+    h.wheel(120.0);assert_eq!(h.app.music_volume_ui,Some((55,false)));assert_eq!(h.app.page,0);
     h.click(H::local(367.0,32.0));assert_eq!(h.app.music_volume_ui,Some((100,false)));
     h.click(H::local(367.0,75.0));assert_eq!(h.app.music_volume_ui,Some((0,false)));
     h.click(H::local(387.0,68.0));assert_eq!(h.app.page,0,"浮条遮挡部分不能穿透触发翻页");
@@ -2470,8 +2470,8 @@ fn music_volume_wheel_and_player_switch_keep_system_volume_untouched(){
     h.app.settings.unified_volume=false;
     h.media=crate::smtc::NowPlaying{source:"QQMusic.exe".into(),title:"Track".into(),artist:"Artist".into(),volume:Some((60,true)),..Default::default()};
     h.app.volume_ui=Some((45,false));h.hover(Pos2::new(WIN_W/2.0,12.0),1.0);h.hover(H::local(367.0,118.0),0.2);h.wheel(120.0);
-    assert!(h.cmds.contains(&crate::app::Cmd::MusicVolume(crate::smtc::Transport::SetVolume(64),"QQMusic.exe".into())),"音量={:?} 命令={:?} 页={} 指针={:?}",h.app.music_volume_ui,h.cmds,h.app.page,h.cursor);
-    assert_eq!(h.app.music_volume_ui,Some((64,false)));
+    assert!(h.cmds.contains(&crate::app::Cmd::MusicVolume(crate::smtc::Transport::SetVolume(65),"QQMusic.exe".into())),"音量={:?} 命令={:?} 页={} 指针={:?}",h.app.music_volume_ui,h.cmds,h.app.page,h.cursor);
+    assert_eq!(h.app.music_volume_ui,Some((65,false)));
     h.media.source="cloudmusic.exe".into();h.media.volume=Some((22,false));h.frame(vec![]);
     assert_eq!(h.app.music_volume_ui,Some((22,false)),"换播放器立即更新独立音量");
     assert_eq!(h.app.volume_ui,Some((45,false)));

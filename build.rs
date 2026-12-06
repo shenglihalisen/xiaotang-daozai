@@ -1,5 +1,6 @@
 //! 把岛仔图标作为 RT_GROUP_ICON #1 编进 exe，供 LoadImageW(hInst, 1, ...) 取用。
-//! 不引入额外依赖：直接调用 Windows SDK 的 rc.exe，把 .res 交给链接器。
+//! 不引入额外依赖：优先用 Windows SDK 的 rc.exe，找不到就退回 llvm-mingw 自带的 llvm-rc，
+//! 把 .res 交给链接器。
 
 use std::env;
 use std::fs;
@@ -29,6 +30,30 @@ fn find_rc() -> Option<PathBuf> {
     found.pop()
 }
 
+/// 没有 Windows SDK 时退回 llvm-rc：本机 gnu 工具链就自带，不必装 VS。
+/// 优先用与链接器同一个 llvm-mingw 目录下的，保证版本一致。
+fn find_llvm_rc() -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(linker) = env::var("CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER") {
+        let linker = PathBuf::from(linker);
+        if let Some(dir) = linker.parent() {
+            candidates.push(dir.join("llvm-rc.exe"));
+        }
+    }
+    if let Ok(cc) = env::var("CC_x86_64_pc_windows_gnu") {
+        let cc = PathBuf::from(cc);
+        if let Some(dir) = cc.parent() {
+            candidates.push(dir.join("llvm-rc.exe"));
+        }
+    }
+    if let Ok(path) = env::var("PATH") {
+        for dir in env::split_paths(&path) {
+            candidates.push(dir.join("llvm-rc.exe"));
+        }
+    }
+    candidates.into_iter().find(|c| c.exists())
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=app.rc");
     println!("cargo:rerun-if-changed=assets/daozai.ico");
@@ -46,18 +71,30 @@ fn main() {
         println!("cargo:rustc-cfg=daozai_bundled_halo");
     }
     let out = out_dir.join("daozai.res");
-    let Some(rc) = find_rc() else {
-        println!("cargo:warning=rc.exe 未找到，跳过图标资源");
-        return;
+    let mut cmd = match find_rc() {
+        Some(rc) => Command::new(rc),
+        None => match find_llvm_rc() {
+            Some(rc) => {
+                let mut cmd = Command::new(rc);
+                // app.rc 里是 UTF-8 中文，llvm-rc 默认按系统 ANSI 代码页读会报
+                // 「Non-ASCII 8-bit codepoint can't be interpreted」。
+                cmd.arg("/C").arg("65001");
+                cmd
+            }
+            None => {
+                println!("cargo:warning=rc.exe / llvm-rc 均未找到，跳过图标资源");
+                return;
+            }
+        },
     };
-    let status = Command::new(&rc)
+    let status = cmd
         .arg("/nologo")
         .arg("/fo")
         .arg(&out)
         .arg("app.rc")
         .status();
     if !status.map(|s| s.success()).unwrap_or(false) {
-        println!("cargo:warning=rc.exe 编译 app.rc 失败");
+        println!("cargo:warning=资源编译器编译 app.rc 失败");
         return;
     }
     println!("cargo:rustc-link-arg={}", out.display());
