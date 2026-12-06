@@ -1033,8 +1033,8 @@ impl App {
     /// 左右停靠时的竖版音量：喇叭在上、**竖向滑条**居中、数值在下。
     fn draw_volume_hud_vertical(&mut self, nc: &Card, w: f32) {
         let track_w: f32 = 6.0;
-        let track_top = 88.0;
-        let track_h = 92.0;
+        let track_top = 96.0;
+        let track_h = 196.0;
         let track_bottom = track_top + track_h;
         let cx = w / 2.0;
         let (v, muted) = self.volume_ui.unwrap_or((0, false));
@@ -1096,7 +1096,7 @@ impl App {
 
         nc.centered_text(cx, 74.0, crate::tr!("音量", "Volume"), 9.5, W::Regular, theme::GRAY, H::Center);
         let label = if muted { crate::tr!("静音", "Muted").to_string() } else { format!("{v}%") };
-        nc.centered_text(cx, 190.0, &label, 11.5, if pressed { W::Bold } else { W::Semibold }, if muted { theme::GRAY } else { theme::WHITE }, H::Center);
+        nc.centered_text(cx, 322.0, &label, 12.0, if pressed { W::Bold } else { W::Semibold }, if muted { theme::GRAY } else { theme::WHITE }, H::Center);
     }
 
     pub(crate) fn draw_volume_hud(&mut self, nc: &Card) {

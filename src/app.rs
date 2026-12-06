@@ -2515,7 +2515,7 @@ impl App {
         }
         if a.is_hud() && a.title == "系统音量" {
             // 竖版音量：窄而高，滑条竖着走。
-            return if vertical { (48.0, 200.0) } else { (HUD_W, 38.0) };
+            return if vertical { (48.0, 340.0) } else { (HUD_W, 38.0) };
         }
         if a.is_hud() {
             return if vertical { (196.0, 82.0) } else { (HUD_W, 38.0) };
