@@ -2502,8 +2502,7 @@ impl App {
     fn lyric_bar_width(&self)->f32 {LYRIC_BAR_W+if self.pet_enabled(){48.0}else{0.0}+self.lyric_focus_space()}
     fn notice_size(&self,a:&Alert)->(f32,f32) {
         // 左右停靠时小框竖着排：贴边滑出的竖卡片，而不是横着伸出一大截。
-        // 系统音量是例外——它的滑条需要横向空间，保持横条。
-        let vertical = self.side() && !(a.is_hud() && a.title == "系统音量");
+        let vertical = self.side();
         if matches!(a.source, crate::extras::AlertSource::MailCode(..)) {
             return if vertical { (280.0, 132.0) } else { (270.0, 60.0) };
         }
@@ -2512,6 +2511,9 @@ impl App {
         }
         if a.source==crate::extras::AlertSource::Internal && a.title=="蓝牙设备" {
             return if vertical { (280.0, 104.0) } else { (HUD_W, 48.0) };
+        }
+        if a.is_hud() && a.title == "系统音量" {
+            return if vertical { (240.0, 116.0) } else { (HUD_W, 38.0) };
         }
         if a.is_hud() {
             return if vertical { (240.0, 84.0) } else { (HUD_W, 38.0) };
@@ -2535,7 +2537,14 @@ impl App {
             if let Some(a)=&self.notice {let (width,height)=self.notice_size(a);return (width+self.pet_space(),height);}
         }
         if self.side() {
-            // 左右停靠：竖向胶囊（通知仍是贴边滑出的横向卡片，见上）。
+            // 左右停靠：竖向胶囊；HUD 小框（音量除外）按竖版尺寸撑开窗口，
+            // 否则 panel 只有胶囊那么宽，HUD 内容会被裁成一条。
+            if !self.compact_notices() && !self.open {
+                if let Some(a) = self.hud_notice.as_ref() {
+                    let (width, height) = self.notice_size(a);
+                    return (width + self.pet_space(), height);
+                }
+            }
             return self.side_base_size(self.effective_minimal()&&self.notification_bell().is_none());
         }
         if self.island_lyrics_active() {
@@ -3181,7 +3190,8 @@ impl App {
         let restoring_lyrics=!self.open&&self.notice.is_none()&&self.island_lyrics_active()&&self.hud_notice.as_ref().is_some_and(|a|a.meeting.is_some()||a.source!=crate::extras::AlertSource::Internal);
         let fading_hud=!self.compact_notices()&&!self.open&&self.hud_notice.as_ref().is_some_and(|a|a.is_hud())&&(banner||self.hud_alpha>0.003);
         if fading_hud {
-            let from=self.resident.target.width;let to=HUD_W+self.pet_space();
+            let from=self.resident.target.width;
+            let to=self.hud_notice.as_ref().map_or(HUD_W,|a|self.notice_size(a).0)+self.pet_space();
             let width_progress=if (to-from).abs()<1.0 {if banner{1.0}else{0.0}}else{((self.w.pos-from)/(to-from)).clamp(0.0,1.0)};
             let (opacity,header_opacity)=if banner {(self.hud_alpha*smoothstep(0.45,0.85,width_progress),1.0-smoothstep(0.05,0.40,width_progress))}
                 else {(self.hud_alpha*smoothstep(0.20,0.60,width_progress),1.0-smoothstep(0.05,0.25,width_progress))};

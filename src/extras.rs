@@ -701,8 +701,8 @@ impl App {
             self.draw_plugin_notice_banner(&nc, a, source, id, _cmds);
             return;
         }
-        // 左右停靠：小框竖着排（音量 HUD 例外，走横条）。
-        if self.side() && !(a.is_hud() && a.title=="系统音量") {
+        // 左右停靠：小框竖着排。
+        if self.side() {
             self.draw_notice_vertical(&nc, a, _cmds);
             return;
         }
@@ -862,6 +862,12 @@ impl App {
         const W: f32 = 280.0;
         let muted=Color32::from_gray(174);
 
+        // ── 系统音量（竖卡片 + 横向滑条）─────────────────────────────
+        if a.is_hud() && a.title=="系统音量" {
+            self.draw_volume_hud_vertical(&nc);
+            return;
+        }
+
         // ── 邮件验证码 ───────────────────────────────────────────────
         if let AlertSource::MailCode(account,uid)=&a.source {
             if let Some(item)=self.mail.alert_code_item(account,*uid,self.t,self.settings.mail_code_hide_seconds) {
@@ -935,6 +941,7 @@ impl App {
 
         // ── 其他 HUD（音量已排除，保持横条）─────────────────────────
         if a.is_hud() {
+            const HW: f32 = 240.0;
             notice_icon(&nc,20.0,26.0,a);
             let body_display=a.display_body();
             let (title,body)=if a.title=="键盘输入语言"{(crate::tr!("输入语言", "Input Language"),body_display.as_ref())}
@@ -944,9 +951,9 @@ impl App {
                     (network_hud_text(kind),network_hud_text(status))
                 }
                 else{(a.display_title(),body_display.as_ref())};
-            nc.centered_text(44.0,20.0,&nc.fit(title,11.5,W::Semibold,180.0),11.5,W::Semibold,theme::WHITE,H::Left);
+            nc.centered_text(44.0,20.0,&nc.fit(title,11.5,W::Semibold,HW-60.0),11.5,W::Semibold,theme::WHITE,H::Left);
             let color=if a.title=="大写锁定"&&a.body=="已开启"||a.title=="网络连接"&&a.body.contains("已连接"){theme::GREEN}else{theme::GRAY};
-            nc.centered_text(18.0,54.0,&nc.fit(body,12.0,W::Regular,204.0),12.0,W::Regular,color,H::Left);
+            nc.centered_text(18.0,54.0,&nc.fit(body,12.0,W::Regular,HW-32.0),12.0,W::Regular,color,H::Left);
             return;
         }
 
@@ -1023,6 +1030,64 @@ impl App {
 
     /// v0.5.4：可交互音量条。样式参考 oyenza-studio（MIT）的 HUD 音量条：
     /// 圆角胶囊、填充缓动、拖动时加粗并出现手柄；拖动/滚轮改音量，点喇叭静音。
+    /// 左右停靠时的竖版音量：标题与数值在上、滑条在中（仍是横向）、提示在下。
+    fn draw_volume_hud_vertical(&mut self, nc: &Card) {
+        const VW: f32 = 240.0;
+        let track_x = 16.0;
+        let track_w = VW - 32.0;
+        let bar_y = 54.0;
+        let (v, muted) = self.volume_ui.unwrap_or((0, false));
+        let v = v.min(100);
+        // 喇叭：点击静音 / 恢复
+        let icon = nc.hit(12.0, 8.0, 30.0, 26.0, "volume-mute");
+        if icon.clicked() && nc.live {
+            self.volume_ui = Some((v, !muted));
+            self.volume_quiet_until = self.t + 0.9;
+            self.pending.push(Cmd::ToggleMute);
+        }
+        // 滑条：拖动 / 点击定位；滚轮微调
+        let track = nc.hit_drag(track_x, 36.0, track_w, 32.0, "volume-track");
+        let mut want: Option<u32> = None;
+        if track.dragged() || track.clicked() {
+            if let Some(p) = track.interact_pointer_pos() {
+                let x = nc.to_local(p).x;
+                want = Some((((x - track_x) / track_w) * 100.0).clamp(0.0, 100.0).round() as u32);
+            }
+        } else if nc.live && track.hovered() {
+            let dy = nc.ui.ctx().input(|i| i.raw_scroll_delta.y);
+            if dy.abs() > 0.5 {
+                want = Some(((v as f32 + (dy / 120.0) * 4.0).clamp(0.0, 100.0)).round() as u32);
+            }
+        }
+        if let Some(nv) = want {
+            if self.volume_ui.map(|(o, _)| o) != Some(nv) || muted {
+                self.volume_ui = Some((nv, false));
+                self.volume_quiet_until = self.t + 0.9;
+                self.pending.push(Cmd::SetVolume(nv));
+            }
+        }
+        let (v, muted) = self.volume_ui.unwrap_or((v, muted));
+        let pressed = track.dragged() || track.is_pointer_button_down_on() || icon.is_pointer_button_down_on();
+        let target = if muted { 0.0 } else { v as f32 / 100.0 };
+        self.volume_a = crate::anim::approach(self.volume_a, target, if pressed { 34.0 } else { 13.0 }, self.dt);
+
+        nc.centered_text(46.0, 20.0, crate::tr!("音量", "Volume"), 11.5, W::Semibold, theme::WHITE, H::Left);
+        let label = if muted { crate::tr!("静音", "Muted").to_string() } else { format!("{v}%") };
+        nc.centered_text(VW - 16.0, 20.0, &label, 11.5, if pressed { W::Semibold } else { W::Regular }, if muted { theme::GRAY } else { theme::WHITE }, H::Right);
+
+        let h = if pressed { 7.0 } else { 5.0 };
+        let y = bar_y - h / 2.0;
+        nc.fill(track_x, y, track_w, h, h / 2.0, Color32::from_white_alpha(if pressed { 46 } else { 34 }));
+        if self.volume_a > 0.0 {
+            let w = (track_w * self.volume_a).max(h);
+            let col = if muted { Color32::from_gray(150) } else { theme::WHITE };
+            nc.fill(track_x, y, w, h, h / 2.0, col);
+            nc.fill(track_x, y + 0.8, (w - 1.2).max(0.0), h * 0.4, h * 0.2, Color32::from_white_alpha(64));
+            if pressed { nc.circle(track_x + w - h / 2.0, y + h / 2.0, h * 0.95, col); }
+        }
+        nc.centered_text(track_x, 86.0, crate::tr!("拖动调整 · 点喇叭静音", "Drag to adjust · tap the icon to mute"), 9.5, W::Regular, theme::GRAY, H::Left);
+    }
+
     pub(crate) fn draw_volume_hud(&mut self, nc: &Card) {
         let (v, muted) = self.volume_ui.unwrap_or((0, false));
         let v = v.min(100);

@@ -265,8 +265,12 @@ fn request(agent: &ureq::Agent, url: &url::Url, service: &str, route: &str) -> R
 }
 
 fn network_proxy() -> Option<String> {
-    ["HTTPS_PROXY","https_proxy","ALL_PROXY","all_proxy","HTTP_PROXY","http_proxy"].iter()
-        .find_map(|key|std::env::var(key).ok().filter(|value|!value.is_empty())).or_else(crate::quota::system_proxy)
+    // 系统代理优先：桌面应用里它才是用户真实意图；环境变量常被别的工具留下失效端口，
+    // 优先用会让请求直接 Proxy failed to connect（实测遇到过）。
+    crate::quota::system_proxy().or_else(|| {
+        ["HTTPS_PROXY","https_proxy","ALL_PROXY","all_proxy","HTTP_PROXY","http_proxy"].iter()
+            .find_map(|key|std::env::var(key).ok().filter(|value|!value.is_empty()))
+    })
 }
 
 fn http_agent_for(proxy: Option<&str>) -> ureq::Agent {

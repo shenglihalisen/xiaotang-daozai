@@ -103,12 +103,17 @@ impl State {
     }
 }
 
-/// 代理：与天气页同一套（环境变量 → 系统代理）。
+/// 代理：**系统代理优先**，环境变量兜底。
+///
+/// 桌面应用里系统代理才是用户真实意图（Clash 之类会把生效端口写进注册表）；
+/// 环境变量常被别的工具留下一个已失效的端口（实测遇到过 58095 这种），
+/// 优先用它会让请求直接 `Proxy failed to connect`。
 fn proxy() -> Option<String> {
-    ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"]
-        .iter()
-        .find_map(|key| std::env::var(key).ok().filter(|value| !value.is_empty()))
-        .or_else(crate::quota::system_proxy)
+    crate::quota::system_proxy().or_else(|| {
+        ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"]
+            .iter()
+            .find_map(|key| std::env::var(key).ok().filter(|value| !value.is_empty()))
+    })
 }
 
 /// 与 GitHub 网页一致的五档绿；浅色主题换成 GitHub 的浅色档。
