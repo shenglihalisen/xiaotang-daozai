@@ -166,6 +166,16 @@ Windows 桌面信息岛，抬眼就能看消息、歌词、日程、天气、系
 - **系统性能**可查看 CPU、显卡、内存、磁盘和网络。展开后点对应指标看详情，也能把常看的指标和实时网速留在收起的小岛上。在 **设置 → 页面管理** 开启系统性能页，再到「系统性能」选择常驻内容。
 - **无线设备**可查看蓝牙设备的电量和连接状态，以及已识别的 2.4G USB 接收器的连接状态。最多可选两台蓝牙设备常驻岛上，设备未上报电量时只显示连接状态。支持上报电量的设备可设置低电量提醒。遇到未识别的型号，可从集市安装无线设备兼容包，或在 **设置 → 无线设备 → 设备兼容** 反馈。
 
+## GitHub 贡献，一年干了多少一眼看全
+
+- 新增「贡献」页：**53 周 × 7 天**的提交热力图，五档绿与 GitHub 网页一致；下面一行给出今年总次数、当前连续天数、单日最高。
+- 数据走 **GraphQL**，带 `read:user` 的 PAT 能算上**私有仓库**的贡献——匿名抓主页 HTML 是拿不到的。
+- 用户名存设置，**令牌只进 Windows 凭据管理器**（服务名 `Daozai.GitHub`），不写配置文件、不进日志。
+- 每小时自动刷新一次（贡献一天才变一次），也可以在页面右上角手动刷新；失败保留上次数据并写明原因（令牌失效 / 缺权限 / 用户名不存在 / 网络不通）。
+- 在 **设置 → GitHub 贡献** 填用户名与令牌，点「保存账号与令牌」；换令牌或删令牌都在同一处。
+
+**English**: A new Contributions page renders a 53×7 heatmap of the past year. It queries GitHub GraphQL with a `read:user` PAT, so private-repository contributions are included. The username lives in settings; the token is stored only in Windows Credential Manager. It refreshes hourly, keeps the last good data on failure, and explains why (expired token, missing scope, unknown user, network error).
+
 ## 还有这些顺手的小功能
 
 电源状态、电脑电量、网络变化、音量、大写锁定和输入语言，都能在小岛上提示。通知、蓝牙监听与不常用的功能页可以按需关闭。
@@ -200,6 +210,7 @@ Windows 桌面信息岛，抬眼就能看消息、歌词、日程、天气、系
 | 邮箱 | QQ、163、126、腾讯企业邮、iCloud、Gmail、自定义 IMAP | 启用 IMAP，填写授权码或 App 专用密码；自定义服务可填写服务器、端口与登录用户名 |
 | 日历 | 飞书、钉钉、企业微信、iCloud、CalDAV、Exchange ActiveSync | 服务商提供的日历同步凭据与必要的服务器地址；安装桌面客户端不等于授权 |
 | AI 额度 | Codex、Claude、Kimi、Grok Bot、Gemini、GLM Coding Plan、WorkBuddy、DeepSeek、Kiro、豆包、OpenCode Go、MiniMax Coding Plan 和 Antigravity | 对应客户端登录、独立授权或 API Key；具体以设置中的连接入口为准 |
+| GitHub 贡献 | 公开与私有仓库的全年提交热力图 | 带 `read:user` 权限的 Personal Access Token（在 GitHub → Settings → Developer settings 生成） |
 
 QQ 收信、邮件日程和飞书个人日历已进行真实账号测试。其他日历入口的可用性与服务端配置、权限和兼容性有关；钉钉、企业微信尚未完成本轮真实账号同步验收。
 
@@ -209,7 +220,7 @@ QQ 收信、邮件日程和飞书个人日历已进行真实账号测试。其�
 <summary><b>数据与隐私</b></summary>
 
 - 设置、待办、本机日程、饮水记录、剪贴板历史、置物路径与连接元数据保存在 `%APPDATA%\Daozai`。
-- 邮箱和日历密码、DeepSeek API Key 保存在 Windows 凭据管理器；独立 Gemini、WorkBuddy 会话使用 Windows DPAPI 加密。
+- 邮箱和日历密码、DeepSeek API Key、GitHub 令牌保存在 Windows 凭据管理器；独立 Gemini、WorkBuddy 会话使用 Windows DPAPI 加密。
 - 微信新消息提醒根据任务栏闪动工作，不读取联系人或聊天正文；QQ 与应用通知需要相应的系统通知权限。
 - 读取已有 AI 客户端登录时不回写原客户端配置。不要把授权码、Cookie、API Key 或登录 JSON 上传到 Issue。
 - 邮箱读取收件箱，不读取垃圾邮件文件夹；邮件正文在当前进程中用于展示和识别。

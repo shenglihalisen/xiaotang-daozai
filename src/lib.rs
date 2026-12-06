@@ -13,6 +13,7 @@ pub mod mail_oauth;
 pub mod mail_send;
 pub mod mail_compose;
 pub mod github_contrib;
+pub mod contrib_ui;
 pub mod display_layout;
 pub mod diagnostics_tool;
 pub mod rtl_text;

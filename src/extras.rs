@@ -1586,6 +1586,7 @@ fn settings_page_icon(page:usize)->egui::ImageSource<'static>{
         CALENDAR_PAGE=>("calendar",include_bytes!("../assets/settings-icons/system/calendar.svg")),
         PERFORMANCE_PAGE=>("performance",include_bytes!("../assets/settings-icons/system/performance.svg")),
         BLUETOOTH_PAGE=>("wireless",include_bytes!("../assets/device-icons/bluetooth-linear.svg")),
+        CONTRIB_PAGE=>("contrib",include_bytes!("../assets/settings-icons/system/about.svg")),
         _=>("weather",include_bytes!("../assets/settings-icons/system/weather.svg")),
     };
     egui::ImageSource::Bytes{uri:format!("bytes://settings-header-{name}.svg").into(),bytes:bytes.into()}
@@ -1599,7 +1600,7 @@ fn paint_wireless_settings_icon(ui:&egui::Ui,rect:egui::Rect,icon:egui::ImageSou
 /// 设置分页对应的功能模块（页面序号）；通用、外观、位置、消息提醒、关于、页面管理不属于任何模块。
 pub(crate) fn settings_tab_module(tab:usize)->Option<usize>{
     use crate::app::*;
-    match tab {1=>Some(MUSIC_PAGE),2=>Some(FOCUS_PAGE),3=>Some(WATER_PAGE),4=>Some(TODO_PAGE),5=>Some(SHELF_PAGE),7=>Some(MAIL_PAGE),8=>Some(CALENDAR_PAGE),11=>Some(QUOTA_PAGE),12=>Some(WEATHER_PAGE),15=>Some(PERFORMANCE_PAGE),SETTINGS_TAB_WIRELESS=>Some(BLUETOOTH_PAGE),_=>None}
+    match tab {1=>Some(MUSIC_PAGE),2=>Some(FOCUS_PAGE),3=>Some(WATER_PAGE),4=>Some(TODO_PAGE),5=>Some(SHELF_PAGE),7=>Some(MAIL_PAGE),8=>Some(CALENDAR_PAGE),11=>Some(QUOTA_PAGE),12=>Some(WEATHER_PAGE),15=>Some(PERFORMANCE_PAGE),SETTINGS_TAB_WIRELESS=>Some(BLUETOOTH_PAGE),SETTINGS_TAB_CONTRIB=>Some(CONTRIB_PAGE),_=>None}
 }
 
 pub(crate) fn settings_label(ui:&mut egui::Ui,text:&str){
@@ -1917,6 +1918,8 @@ fn setting_choices(ui:&mut egui::Ui,title:&str,value:&mut u32,values:[u32;3],uni
 pub(crate) const SETTINGS_TAB_APPEARANCE: usize = 13;
 pub(crate) const SETTINGS_TAB_POSITION: usize = 14;
 pub(crate) const SETTINGS_TAB_PAGES: usize = 10;
+/// GitHub 贡献绿格设置页。
+pub(crate) const SETTINGS_TAB_CONTRIB: usize = 19;
 pub(crate) const SETTINGS_TAB_WIRELESS: usize = 16;
 #[cfg_attr(not(feature="sdk-js"),allow(dead_code))]
 pub(crate) const SETTINGS_TAB_PLUGINS: usize = 17;
@@ -1925,7 +1928,7 @@ pub(crate) const SETTINGS_TAB_PLUGIN_DETAIL: usize = 18;
 /// 侧栏：一项就是一页，不再有页内子标签。专注与健康（2、3）、待办与置物（4、5）各合成一页；
 /// 插件和关于固定在左下角，上方一条细线和功能页分开。
 /// 第四列是这一项之前的分组标题。
-fn settings_groups()->[(&'static str,usize,usize,&'static str);15 + cfg!(feature="sdk-js") as usize] {
+fn settings_groups()->[(&'static str,usize,usize,&'static str);16 + cfg!(feature="sdk-js") as usize] {
     [
         (crate::tr!("通用", "General"),0,0,crate::tr!("岛仔", "Daozai")),
         (crate::tr!("外观", "Appearance"),SETTINGS_TAB_APPEARANCE,SETTINGS_TAB_APPEARANCE,""),
@@ -1938,6 +1941,7 @@ fn settings_groups()->[(&'static str,usize,usize,&'static str);15 + cfg!(feature
         (crate::tr!("邮箱", "Mail"),7,7,""),
         (crate::tr!("日程", "Calendar"),8,8,""),
         (crate::tr!("AI 额度", "AI Usage"),11,11,""),
+        (crate::tr!("GitHub 贡献", "GitHub Contributions"),SETTINGS_TAB_CONTRIB,SETTINGS_TAB_CONTRIB,""),
         (crate::tr!("天气", "Weather"),12,12,""),
         (crate::tr!("系统性能", "Performance"),15,15,""),
         (crate::tr!("无线设备", "Wireless Devices"),SETTINGS_TAB_WIRELESS,SETTINGS_TAB_WIRELESS,""),
@@ -2072,6 +2076,7 @@ impl App {
             12=>egui::include_image!("../assets/settings-icons/system/weather.svg"),
             7=>egui::include_image!("../assets/settings-icons/system/mail.svg"),
             8=>egui::include_image!("../assets/settings-icons/system/calendar.svg"),
+            SETTINGS_TAB_CONTRIB=>egui::include_image!("../assets/settings-icons/system/about.svg"),
             SETTINGS_TAB_APPEARANCE=>egui::include_image!("../assets/settings-icons/system/appearance.svg"),
             SETTINGS_TAB_POSITION=>egui::include_image!("../assets/settings-icons/system/position.svg"),
             #[cfg(feature="sdk-js")]
@@ -2356,6 +2361,47 @@ impl App {
                     #[cfg(any(feature="sdk-js",feature="sdk-wasm"))]
                     if tab==4 {crate::sdk_spike::live_settings(ui);}
                     match tab {
+                    SETTINGS_TAB_CONTRIB=>{
+                        let on=self.settings_feature_header(ui,crate::app::CONTRIB_PAGE,crate::tr!("用 PAT 拉取全年贡献热力图（含私有仓库）", "Fetch a year of contributions with a PAT, including private repositories"),|_,_|{});
+                        ui.add_enabled_ui(on,|ui|{
+                            settings_label(ui,crate::tr!("GitHub 账号", "GitHub Account"));
+                            settings_card(ui,|ui|{
+                                settings_control_row_right(ui,crate::tr!("用户名", "Username"),|ui|{
+                                    ui.add(egui::TextEdit::singleline(&mut self.contrib.login_input).desired_width(180.0).hint_text("shenglihalisen"));
+                                });
+                                let token=crate::github_contrib::load_token().unwrap_or_default();
+                                let mut draft=std::mem::take(&mut self.contrib.token_input);
+                                settings_control_row_right(ui,crate::tr!("访问令牌", "Access token"),|ui|{
+                                    ui.add(egui::TextEdit::singleline(&mut draft).password(true).desired_width(180.0).hint_text("github_pat_…"));
+                                });
+                                self.contrib.token_input=draft;
+                                settings_hint(ui,crate::tr!("需要 read:user 权限；令牌只存在 Windows 凭据管理器，不写进配置文件", "Needs read:user scope. Stored in Windows Credential Manager, never in the config file."));
+                                ui.horizontal(|ui|{
+                                    if ui.button(crate::tr!("保存账号与令牌", "Save account and token")).clicked() {
+                                        let login=self.contrib.login_input.trim().to_string();
+                                        let token=self.contrib.token_input.trim().to_string();
+                                        if !login.is_empty() && !token.is_empty() {
+                                            self.settings.github_login=login;
+                                            match crate::github_contrib::save_token(&token) {
+                                                Ok(()) => { self.contrib.reload_token_state(); self.say(crate::tr!("已保存，去贡献页看一眼", "Saved. Open the Contributions page.")); self.contrib.token_input.clear(); }
+                                                Err(error) => { self.say(format!("{}: {}",crate::tr!("保存失败", "Save failed"),error)); }
+                                            }
+                                        }
+                                    }
+                                    if !token.is_empty() && ui.button(crate::tr!("删除令牌", "Remove token")).clicked() {
+                                        crate::github_contrib::clear_token();
+                                        self.contrib.reload_token_state(); self.say(crate::tr!("令牌已删除", "Token removed"));
+                                    }
+                                    if ui.button(crate::tr!("立即刷新", "Refresh now")).clicked() {
+                                        if let Some(tok)=crate::github_contrib::load_token() {
+                                            self.contrib.refresh(&self.settings.github_login,&tok,chrono::Utc::now().timestamp() as f64,true);
+                                        }
+                                    }
+                                });
+                                if let Some(error)=&self.contrib.error { settings_hint(ui,&format!("{}: {}",crate::tr!("读取失败","Load failed"),error)); }
+                            });
+                        });
+                    }
                     15=>{
                         let on=self.settings_feature_header(ui,crate::app::PERFORMANCE_PAGE,crate::tr!("查看硬件负载和实时吞吐量", "Hardware load and throughput in real time"),|_,_|{});
                         ui.add_enabled_ui(on,|ui|self.performance_settings(ui));
@@ -2440,7 +2486,7 @@ impl App {
                             if self.plugins.page_shortcut_settings(ui,&mut self.settings.show_page_shortcuts,&mut self.settings.hide_page_arrows) {
                                 ui.separator();
                             }
-                            let descriptions=[crate::tr!("播放控制与同步歌词", "Playback controls and synced lyrics"),crate::tr!("番茄钟与休息计时", "Pomodoro and break timers"),crate::tr!("喝水与久坐提醒", "Hydration and stand-up alerts"),crate::tr!("临时收纳文件位置", "Temporarily hold files"),crate::tr!("任务清单与到期提醒", "Task lists and due alerts"),crate::tr!("邮件摘要与验证码", "Mail summaries and verification codes"),crate::tr!("Agent 剩余额度和账号切换", "Remaining AI usage and account switching"),crate::tr!("月历、邮件邀请与工作日程", "Calendar, email invitations, and work events"),crate::tr!("当地天气与七日预报", "Local weather and a seven-day forecast"),crate::tr!("处理器、显卡、内存、网络与磁盘", "CPU, GPU, memory, network, and disk"),crate::tr!("蓝牙设备连接状态与多来源电量", "Bluetooth connection status and battery levels")];
+                            let descriptions=[crate::tr!("播放控制与同步歌词", "Playback controls and synced lyrics"),crate::tr!("番茄钟与休息计时", "Pomodoro and break timers"),crate::tr!("喝水与久坐提醒", "Hydration and stand-up alerts"),crate::tr!("临时收纳文件位置", "Temporarily hold files"),crate::tr!("任务清单与到期提醒", "Task lists and due alerts"),crate::tr!("邮件摘要与验证码", "Mail summaries and verification codes"),crate::tr!("Agent 剩余额度和账号切换", "Remaining AI usage and account switching"),crate::tr!("月历、邮件邀请与工作日程", "Calendar, email invitations, and work events"),crate::tr!("当地天气与七日预报", "Local weather and a seven-day forecast"),crate::tr!("处理器、显卡、内存、网络与磁盘", "CPU, GPU, memory, network, and disk"),crate::tr!("蓝牙设备连接状态与多来源电量", "Bluetooth connection status and battery levels"),crate::tr!("全年提交热力图与连续天数", "Year-long contribution heatmap and streaks")];
                             settings_hint(ui,crate::tr!("拖动左侧手柄调整岛上顺序。关闭后暂停后台运行，保留已有数据。选择「关闭并隐藏」可从设置左栏收起入口，合并入口需隐藏组内所有功能。", "Drag the handles to reorder pages. Turning a feature off pauses it and keeps its data. To hide a group from the sidebar, hide all its features."));
                             use crate::model::OrderedPage;
                             #[derive(Clone)]
