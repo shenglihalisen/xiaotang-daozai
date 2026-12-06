@@ -925,19 +925,33 @@ impl App {
         // ── 蓝牙设备 HUD（竖向）─────────────────────────────────────
         if a.is_hud() && a.title=="蓝牙设备" {
             let (name,status,battery)=bluetooth_notice_content(&a.body);
+            // 左侧竖排「蓝牙」二字（逐字堆叠＝竖写；egui 不支持旋转文字）。
+            // 右侧内容整体右移 20px 让位，避免和名称重叠。
+            let tag = crate::tr!("蓝牙", "BT");
+            let tag_x = 18.0;
+            let tag_top = 26.0;
+            for (index, ch) in tag.chars().enumerate() {
+                nc.centered_text(tag_x, tag_top + index as f32 * 15.0, &ch.to_string(), 10.0, W::Semibold, muted, H::Center);
+            }
+            // 竖线分隔
+            nc.seg((34.0, 20.0), (34.0, tag_top + tag.chars().count() as f32 * 15.0 - 4.0), 0.6, Color32::from_gray(52));
+
+            let content_cx = (w + 26.0) / 2.0;
+            let content_w = w - 46.0;
             let badge=if status=="已连接"{Color32::from_rgb(10,132,255)}else if let Some(level)=battery.filter(|_|status!="已断开"){crate::bluetooth_ui::level_color(level)}else{Color32::from_gray(95)};
-            nc.circle(w/2.0,34.0,15.0,badge);
+            nc.circle(content_cx,34.0,15.0,badge);
             let kind=a.bluetooth.map(|(kind,_)|kind).unwrap_or(crate::bt::DeviceKind::Other);
-            device_icon(&nc,kind,w/2.0-9.0,25.0,18.0);
+            device_icon(&nc,kind,content_cx-9.0,25.0,18.0);
             let shown=if a.body=="已断开连接"{a.display_title()}else{name};
-            nc.centered_text(w/2.0,66.0,&nc.fit(shown,11.5,W::Semibold,w-28.0),11.5,W::Semibold,theme::WHITE,H::Center);
-            nc.centered_text(w/2.0,86.0,&nc.fit(bluetooth_hud_status(status),10.5,W::Regular,w-28.0),10.5,W::Regular,theme::GRAY,H::Center);
+            nc.centered_text(content_cx,66.0,&nc.fit(shown,11.5,W::Semibold,content_w),11.5,W::Semibold,theme::WHITE,H::Center);
+            nc.centered_text(content_cx,86.0,&nc.fit(bluetooth_hud_status(status),10.5,W::Regular,content_w),10.5,W::Regular,theme::GRAY,H::Center);
             if let Some(level)=battery.filter(|_|status!="已断开") {
-                let track_w=w-32.0;
-                nc.stroke(16.0,112.0,track_w,6.0,3.0,1.0,Color32::from_gray(175));
+                let x=40.0;
+                let track_w=w-56.0;
+                nc.stroke(x,112.0,track_w,6.0,3.0,1.0,Color32::from_gray(175));
                 let fill=track_w*level as f32/100.0;
-                if fill>0.0 {nc.fill(17.0,113.0,fill.max(2.0),4.0,2.0,crate::bluetooth_ui::level_color(level));}
-                nc.centered_text(w/2.0,134.0,&format!("{level}%"),10.0,W::Semibold,theme::WHITE,H::Center);
+                if fill>0.0 {nc.fill(x+1.0,113.0,fill.max(2.0),4.0,2.0,crate::bluetooth_ui::level_color(level));}
+                nc.centered_text(content_cx,134.0,&format!("{level}%"),10.0,W::Semibold,theme::WHITE,H::Center);
             }
             return;
         }
