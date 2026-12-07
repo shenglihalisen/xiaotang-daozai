@@ -167,6 +167,16 @@ impl Account {
         self.provider == Provider::Gmail && self.use_windows_proxy
     }
 
+    /// 这个账号是不是走 OAuth：Microsoft + 在设置里的 OAuth 名单里。
+    /// 放在 `Account` 上而不是 `net` 里，因为 `endpoint()` 也要用它判断。
+    pub fn oauth_account(&self) -> bool {
+        self.provider == Provider::Microsoft
+            && crate::model::Settings::load()
+                .outlook_oauth_accounts
+                .iter()
+                .any(|email| email.eq_ignore_ascii_case(&self.email))
+    }
+
     pub(crate) fn requires_microsoft_oauth(&self)->bool {
         let email=self.email.trim().to_ascii_lowercase();
         let domain=email.rsplit_once('@').map(|(_,domain)|domain).unwrap_or("");
@@ -179,7 +189,13 @@ impl Account {
     }
 
     pub fn endpoint(&self)->Result<(String,u16,String),String>{
+        // 微软账号只支持 OAuth：**已授权**的照常连 outlook.office365.com，
+        // 没授权的才报错提示去登录。这里以前一律报错，导致授权成功后
+        // 收信线程仍一启动就退出（worker 第一行就是 endpoint()）。
         if self.requires_microsoft_oauth(){
+            if self.oauth_account() {
+                return Ok((Provider::Microsoft.host().into(), Provider::Microsoft.port(), self.email.clone()));
+            }
             return Err(Provider::Microsoft.hint().into());
         }
         if self.provider!=Provider::Custom {return Ok((self.provider.host().into(),self.provider.port(),self.email.clone()));}
@@ -796,7 +812,7 @@ pub(crate) mod net {
         // 3) 把问候交回 imap，再正常登录
         let mut client = imap::Client::new(Prefixed::new(greeting, stream));
         client.read_greeting().map_err(|e| crate::tr!("服务器问候异常：{e}", "Unexpected greeting from the server: {e}";))?;
-        login_session(client, &username, password, oauth_account(account))
+        login_session(client, &username, password, account.oauth_account())
     }
 
     /// XOAUTH2 的 SASL 应答。imap crate 会把它 base64 后发给服务器。
@@ -835,19 +851,10 @@ pub(crate) mod net {
     }
 
     /// 测试连接：连上、登录、选 INBOX，然后退出。
-    /// 这个账号是不是走 OAuth：Microsoft + 在设置里的 OAuth 名单里。
-    pub fn oauth_account(account: &Account) -> bool {
-        account.provider == super::Provider::Microsoft
-            && crate::model::Settings::load()
-                .outlook_oauth_accounts
-                .iter()
-                .any(|email| email.eq_ignore_ascii_case(&account.email))
-    }
-
     /// 取这个账号当前可用的凭据：普通账号是授权码，OAuth 账号是 access token
     /// （快过期就先刷新，刷新失败让上层提示重新登录）。
     pub fn credential(account: &Account) -> Result<String, String> {
-        if !oauth_account(account) {
+        if !account.oauth_account() {
             return super::secrets::load(&account.credential_key());
         }
         let tokens = crate::mail_oauth::load_tokens(&account.email)
@@ -855,10 +862,13 @@ pub(crate) mod net {
         if !tokens.needs_refresh() {
             return Ok(tokens.access);
         }
-        let client_id = crate::model::Settings::load().outlook_client_id;
-        if client_id.trim().is_empty() {
-            return Err(crate::tr!("令牌过期且没填应用 ID，无法自动续期", "The token expired and no app ID is set for renewal").into());
-        }
+        let configured = crate::model::Settings::load().outlook_client_id;
+        // 留空就用内置公共客户端（见 mail_oauth::DEFAULT_CLIENT_ID）。
+        let client_id = if configured.trim().is_empty() {
+            crate::mail_oauth::DEFAULT_CLIENT_ID.to_string()
+        } else {
+            configured
+        };
         let proxy = crate::quota::system_proxy();
         let refreshed = crate::mail_oauth::refresh(&client_id, &tokens.refresh, proxy.as_deref())?;
         crate::mail_oauth::save_tokens(&account.email, &refreshed)?;

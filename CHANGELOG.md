@@ -7,6 +7,7 @@
 - 第 12 页「GitHub 贡献」：53×7 提交热力图，GraphQL + `read:user` PAT（含私有仓库），五档绿、波光扫过、每小时自动刷新。
 - 统一音量：音乐应用音量固定 100%，岛上的音量条直接驱动系统主音量，蓝牙耳机/音箱自带的音量与系统共用同一个数字。设置 → 音乐 → 统一音量（默认开启）。
 - Outlook / Microsoft 邮箱走 OAuth（IMAP XOAUTH2 + PKCE + 环回回调），不需要应用专用密码。令牌只存 Windows 凭据管理器。
+- 内置公共客户端 ID：个人 Microsoft 账号现在注册不了 Azure 应用（无租户），设置里的「应用 ID」可以留空，直接用内置的公共客户端登录。填了自己的 ID 就优先用用户的。新增 `examples/outlook_login.rs`，一条命令完成授权并落账号。
 
 ### 改进
 
@@ -20,6 +21,9 @@
 - 网络请求改为**系统代理优先**：环境变量里遗留的失效端口会让请求直接 `Proxy failed to connect`。
 - 竖版音量的喇叭画到轨道上（把屏幕坐标当成局部坐标用了）。
 - 托盘图标资源在只有 gnu 工具链的机器上编不进去：`build.rs` 只找 Windows SDK 的 `rc.exe`，没装 VS 就静默跳过，exe 里没有 `RT_GROUP_ICON`。现在找不到 `rc.exe` 时退回 llvm-mingw 自带的 `llvm-rc`（并显式指定 `/C 65001`，否则 UTF-8 中文的 VERSIONINFO 会报 `Non-ASCII 8-bit codepoint`）。
+- Outlook 授权成功后仍然收不到信：`Account::endpoint()` 对微软账号一律报错（本意是拦住密码直连），而收信线程第一行就调它，所以已授权的账号也一启动就退出。现在已授权的照常连 `outlook.office365.com`，只有没授权的才提示去登录。
+- 授权令牌写不进 Windows 凭据管理器：报 `Attribute 'password encoded as UTF-16' is longer than platform limit of 2560 chars`。微软的 access token 本身就有 1400+ 字符，加上 refresh token 后整条 JSON 必然超过单条 1280 字符上限。改成按 1000 字符切片存储（用户名后缀 `#0`、`#1`…），第一片记片数，读取时拼回；`clear_tokens` 同步按片清理并兼容旧的单条存储。
+- 授权等待从 180 秒放宽到 300 秒：首次登录要选账号、输密码、过双重验证，180 秒经常不够，超时后 PKCE verifier 随进程丢失只能整条重来。回调地址同时从 `localhost` 改成 `127.0.0.1`（内置客户端注册的是后者，两者在微软那边不等价）。
 
 ## v0.6.75
 

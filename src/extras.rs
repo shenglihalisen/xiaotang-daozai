@@ -3494,17 +3494,17 @@ impl App {
                         settings_label(ui,crate::tr!("Outlook / Microsoft", "Outlook / Microsoft"));
                         settings_card(ui,|ui|{
                             settings_control_row_right(ui,crate::tr!("应用 ID", "Application ID"),|ui|{
-                                ui.add(egui::TextEdit::singleline(&mut self.settings.outlook_client_id).desired_width(230.0).hint_text("在 Azure 注册应用后复制"));
+                                ui.add(egui::TextEdit::singleline(&mut self.settings.outlook_client_id).desired_width(230.0).hint_text("留空用内置，可填自己的"));
                             });
-                            settings_hint(ui,crate::tr!("在 portal.azure.com 注册应用：账户类型选「个人 Microsoft 账户 + 组织」，重定向 URI 填 http://localhost，权限加 offline_access、IMAP.AccessAsUser.All、SMTP.Send", "Register an app at portal.azure.com: allow personal and work accounts, set the redirect URI to http://localhost, and add offline_access, IMAP.AccessAsUser.All, and SMTP.Send."));
+                            settings_hint(ui,crate::tr!("留空直接用内置公共客户端登录（无需注册 Azure）。要换成自己的应用：在 portal.azure.com 注册，账户类型选「个人 Microsoft 账户 + 组织」，重定向 URI 填 http://127.0.0.1，权限加 offline_access、IMAP.AccessAsUser.All、SMTP.Send", "Leave it empty to use the built-in public client (no Azure registration needed). To use your own app: register at portal.azure.com with personal + work accounts, redirect URI http://127.0.0.1, and the offline_access, IMAP.AccessAsUser.All, SMTP.Send scopes."));
                             let busy = self.mail.outlook_login.is_some();
                             ui.horizontal(|ui|{
                                 let label = if busy { crate::tr!("等待浏览器授权…", "Waiting for the browser…") } else { crate::tr!("用 Microsoft 账号登录", "Sign in with Microsoft") };
                                 if ui.add_enabled(!busy, egui::Button::new(label)).clicked() {
                                     let client_id = self.settings.outlook_client_id.trim().to_string();
                                     let email = self.mail.form.email.trim().to_string();
-                                    if client_id.is_empty() || email.is_empty() {
-                                        self.say(crate::tr!("先填应用 ID，并在下面账号表单里填 Outlook 邮箱", "Fill in the application ID and your Outlook address first"));
+                                    if email.is_empty() {
+                                        self.say(crate::tr!("先在下面账号表单里填 Outlook 邮箱地址", "Enter your Outlook address in the account form below first"));
                                     } else {
                                         let (tx, rx) = std::sync::mpsc::channel();
                                         let proxy = crate::quota::system_proxy();

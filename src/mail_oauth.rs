@@ -2,7 +2,7 @@
 //!
 //! 关键约束（决定了下面所有实现）：
 //! - 桌面程序**不能**有 client_secret，所以用 PKCE（S256）代替，靠 `code_verifier` 防授权码被截。
-//! - 回调走 `http://localhost:<随机端口>/callback`，微软只对公共客户端放行这种环回地址。
+//! - 回调走 `http://127.0.0.1:<端口>`，微软对环回地址忽略端口。
 //! - 令牌进 Windows 凭据管理器；`refresh_token` 每次刷新都会轮换，必须原子写回。
 //! - 任何一步失败都要能区分「网络问题」「用户拒绝」「管理员没同意」「需要重新授权」。
 //!
@@ -13,6 +13,23 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// 微软允许的授权端点（`common` 同时覆盖个人账号与组织账号）。
 const AUTH_HOST: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize";
 const TOKEN_HOST: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/token";
+
+/// 内置的公共客户端 ID。
+///
+/// 桌面程序要收 Outlook 邮件就必须走 OAuth，而 OAuth 需要一个已注册的
+/// `client_id`。微软从 2023 年起不再允许个人 Microsoft 账号直接注册应用，
+/// 普通用户（没有 Azure 租户）拿不到自己的 ID。
+///
+/// 这里用 Thunderbird 公开注册的公共客户端 ID（Apache-2.0 源码里的公开常量，
+/// 公共客户端没有 client_secret，靠 PKCE 防冒用）。设置里填了自己的 ID 时优先用
+/// 用户自己的，留空就用这个 —— 这样开箱即可登录，不必先去 Azure 注册应用。
+pub const DEFAULT_CLIENT_ID: &str = "9e5f94bc-e8a4-4e73-b8be-63364c29d753";
+
+/// 等用户完成浏览器授权的最长秒数。
+///
+/// 微软登录页经常要选账号、输密码、过双重验证，180 秒对第一次登录偏紧
+/// （踩过一次：超时后 PKCE verifier 随进程丢掉，只能整条重来）。
+pub const AUTHORIZE_WAIT_SECS: u64 = 300;
 
 /// 读信 + 发信需要的 scope；`offline_access` 才会给 refresh_token。
 pub const SCOPES: &str = "offline_access https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send";
@@ -381,13 +398,16 @@ mod tests {
 
 // ───────────────────────── 环回回调 ─────────────────────────
 
-/// 默认回调端口。微软的「移动和桌面应用」平台允许 `http://localhost` 任意端口，
-/// 所以注册时填 `http://localhost` 即可，端口变了也不用改注册。
+/// 默认回调端口。微软对 `localhost` / `127.0.0.1` 这类环回地址**忽略端口**，
+/// 所以注册时填 `http://127.0.0.1` 即可，端口变了也不用改注册。
 pub const CALLBACK_PORT: u16 = 45871;
 
 /// 回调地址，与 `authorize_url` 的 redirect_uri 必须一字不差。
+///
+/// 用 `127.0.0.1` 而不是 `localhost`：内置客户端（Thunderbird）注册的就是
+/// `http://127.0.0.1`，两者在微软那边不等价。监听本来也只绑 127.0.0.1。
 pub fn redirect_uri() -> String {
-    format!("http://localhost:{CALLBACK_PORT}")
+    format!("http://127.0.0.1:{CALLBACK_PORT}")
 }
 
 /// 在环回地址上等一次授权回调，返回 `code`。
@@ -449,6 +469,19 @@ pub fn wait_for_code(port: u16, expect_state: &str, timeout: std::time::Duration
 /// 令牌在凭据管理器里的服务名；用户名是邮箱地址，一个账号一条。
 pub const KEYRING_SERVICE: &str = "Daozai.Outlook";
 
+/// Windows 凭据管理器单条密码上限约 1280 字符（UTF-16 后 2560 字节）。
+///
+/// 微软的 access token 本身就有 1400+ 字符，加上 refresh token 后整条 JSON
+/// 必然超限，直接 `set_password` 会报
+/// "Attribute 'password encoded as UTF-16' is longer than platform limit of 2560 chars"。
+/// 所以按固定宽度切成若干片，每片单独一条凭据（用户名后缀 `#0`、`#1`…），
+/// 第一条额外记下片数，读的时候拼回去。
+const CHUNK_CHARS: usize = 1000;
+
+fn chunk_username(email: &str, index: usize) -> String {
+    format!("{email}#{index}")
+}
+
 pub fn save_tokens(email: &str, tokens: &Tokens) -> Result<(), String> {
     let payload = serde_json::json!({
         "access": tokens.access,
@@ -456,13 +489,44 @@ pub fn save_tokens(email: &str, tokens: &Tokens) -> Result<(), String> {
         "expires_at": tokens.expires_at,
     })
     .to_string();
-    let entry = keyring::Entry::new(KEYRING_SERVICE, email)
-        .map_err(|error| format!("凭据管理器不可用：{error}"))?;
-    entry.set_password(&payload).map_err(|error| format!("保存令牌失败：{error}"))
+    let chars: Vec<char> = payload.chars().collect();
+    let total = chars.len().div_ceil(CHUNK_CHARS).max(1);
+    // 先清掉旧的分片，避免这次比上次短时留下尾巴。
+    clear_tokens(email);
+    for index in 0..total {
+        let start = index * CHUNK_CHARS;
+        let end = (start + CHUNK_CHARS).min(chars.len());
+        let body: String = chars[start..end].iter().collect();
+        let text = if index == 0 {
+            // 第一片带头部：片数 + 真正的 JSON。
+            format!("{total}\n{body}")
+        } else {
+            body
+        };
+        let entry = keyring::Entry::new(KEYRING_SERVICE, &chunk_username(email, index))
+            .map_err(|error| format!("凭据管理器不可用：{error}"))?;
+        entry
+            .set_password(&text)
+            .map_err(|error| format!("保存令牌失败（第 {} 片）：{error}", index + 1))?;
+    }
+    Ok(())
 }
 
 pub fn load_tokens(email: &str) -> Option<Tokens> {
-    let payload = keyring::Entry::new(KEYRING_SERVICE, email).ok()?.get_password().ok()?;
+    let first = keyring::Entry::new(KEYRING_SERVICE, &chunk_username(email, 0))
+        .ok()?
+        .get_password()
+        .ok()?;
+    let (header, head_body) = first.split_once('\n')?;
+    let total: usize = header.trim().parse().ok()?;
+    let mut payload = String::from(head_body);
+    for index in 1..total {
+        let part = keyring::Entry::new(KEYRING_SERVICE, &chunk_username(email, index))
+            .ok()?
+            .get_password()
+            .ok()?;
+        payload.push_str(&part);
+    }
     let value: serde_json::Value = serde_json::from_str(&payload).ok()?;
     Some(Tokens {
         access: value.get("access")?.as_str()?.to_string(),
@@ -472,6 +536,19 @@ pub fn load_tokens(email: &str) -> Option<Tokens> {
 }
 
 pub fn clear_tokens(email: &str) {
+    // 不知道上次存了几片，从 0 往后清到第一个不存在的为止（多清几个保险）。
+    for index in 0..16 {
+        match keyring::Entry::new(KEYRING_SERVICE, &chunk_username(email, index)) {
+            Ok(entry) => {
+                let existed = entry.delete_credential().is_ok();
+                if !existed && index > 0 {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    // 兼容旧版单条存储。
     if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, email) {
         let _ = entry.delete_credential();
     }
@@ -504,17 +581,17 @@ pub fn open_browser(url: &str) -> Result<(), String> {
 }
 
 /// 一条完整的授权：生成 PKCE → 开浏览器 → 等回调 → 换令牌。
+///
+/// `client_id` 留空就用内置的公共客户端（见 [`DEFAULT_CLIENT_ID`]）。
 pub fn authorize(client_id: &str, proxy: Option<&str>) -> Result<Tokens, String> {
-    let client_id = client_id.trim();
-    if client_id.is_empty() {
-        return Err("还没填应用（客户端）ID".into());
-    }
+    let trimmed = client_id.trim();
+    let client_id = if trimmed.is_empty() { DEFAULT_CLIENT_ID } else { trimmed };
     let pkce = Pkce::generate();
     let state = random_state();
     let redirect = redirect_uri();
     let url = authorize_url(client_id, &redirect, &state, &pkce);
     open_browser(&url)?;
-    let code = wait_for_code(CALLBACK_PORT, &state, std::time::Duration::from_secs(180))?;
+    let code = wait_for_code(CALLBACK_PORT, &state, std::time::Duration::from_secs(AUTHORIZE_WAIT_SECS))?;
     exchange(client_id, &redirect, &code, &pkce, proxy)
 }
 
@@ -544,7 +621,8 @@ mod callback_tests {
 
     #[test]
     fn redirect_uri_is_the_loopback_form() {
-        assert!(redirect_uri().starts_with("http://localhost:"));
+        // 内置客户端注册的是 127.0.0.1 而不是 localhost，两者在微软那边不等价。
+        assert!(redirect_uri().starts_with("http://127.0.0.1:"));
         assert_eq!(CALLBACK_PORT, 45871);
     }
 

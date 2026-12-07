@@ -4,8 +4,7 @@
     <!-- ============ 未配对：数字键盘输 6 位码 ============ -->
     <div class="pair" if="{{!paired}}">
       <text class="pair-title">岛仔 · 配对</text>
-      <text class="pair-host">{{host}}</text>
-      <text class="pair-hint">在电脑上打开 设置 → 通用 → 手表通道，抄下 6 位配对码</text>
+      <text class="pair-hint" if="{{message}}">{{message}}</text>
 
       <div class="code-row">
         <text class="code-cell">{{code0}}</text>
@@ -15,7 +14,6 @@
         <text class="code-cell">{{code4}}</text>
         <text class="code-cell">{{code5}}</text>
       </div>
-      <text class="pair-error">{{message}}</text>
 
       <div class="keys">
         <input class="key" type="button" value="1" onclick="tapDigit(1)"></input>
@@ -130,75 +128,76 @@
 }
 
 /* ── 配对屏 ───────────────────────────────── */
+/* 参照图：圆形键尽量占满屏宽、数字尽量大，方便按。 */
 .pair {
   width: 432px;
   height: 514px;
   flex-direction: column;
   align-items: center;
-  /* 圆角屏的安全区：左右 26、上下 22，别让内容压到圆角 */
-  padding: 22px 26px 20px 26px;
+  /* 圆角屏安全区 */
+  padding: 10px 22px 8px 22px;
 }
 .pair-title {
   color: #e9a63c;
-  font-size: 30px;
+  font-size: 24px;
   font-weight: bold;
-}
-.pair-host {
-  color: #6f747b;
-  font-size: 16px;
-  margin-top: 2px;
+  height: 32px;
 }
 .pair-hint {
-  color: #8b9098;
+  color: #7d838b;
   font-size: 16px;
-  width: 340px;
-  lines: 2;
+  width: 388px;
+  height: 0px;
+  lines: 1;
   text-align: center;
-  margin-top: 8px;
 }
 .code-row {
   flex-direction: row;
-  margin-top: 8px;
+  margin-top: 4px;
 }
 .code-cell {
-  width: 48px;
-  height: 56px;
-  margin: 0 3px 0 3px;
-  background-color: #1b1d22;
-  border-radius: 10px;
+  width: 54px;
+  height: 44px;
+  margin: 0 4px 0 4px;
+  background-color: #191b20;
+  border-radius: 14px;
   color: #f2f3f5;
-  font-size: 32px;
+  font-size: 26px;
   text-align: center;
 }
 .pair-error {
   color: #e2603c;
   font-size: 15px;
-  margin-top: 4px;
+  margin-top: 0px;
   height: 18px;
+  width: 388px;
+  text-align: center;
 }
+/* 圆形键：3 列 × 4 行，直径 86，数字 46 —— 尽量占满又好按。 */
 .keys {
   flex-direction: row;
   flex-wrap: wrap;
-  width: 332px;
-  margin-top: 4px;
+  width: 282px;
+  margin-top: 6px;
 }
 .key {
-  width: 104px;
-  height: 58px;
-  margin: 4px 5px 4px 5px;
-  background-color: #24262c;
-  color: #eceef1;
-  font-size: 26px;
-  border-radius: 14px;
+  width: 86px;
+  height: 86px;
+  margin: 3px 4px 3px 4px;
+  background-color: #1f2127;
+  color: #f2f3f5;
+  font-size: 46px;
+  border-radius: 43px;
 }
 .key-rect {
-  background-color: #303239;
-  font-size: 21px;
+  background-color: #14151a;
+  color: #8f959d;
+  font-size: 26px;
 }
 .key-go {
   background-color: #e9a63c;
   color: #16171b;
-  font-size: 21px;
+  font-size: 28px;
   font-weight: bold;
 }
 
