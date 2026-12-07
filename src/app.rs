@@ -2753,6 +2753,28 @@ impl App {
             }
         }
         if self.contrib.poll() { /* 新结果会在下一帧画出来 */ }
+        // 手表要显示的东西：最近两分钟的验证码 + 手表请求的复制。
+        if self.settings.watch_bridge {
+            let fresh_code = self.mail.code_item().and_then(|item| {
+                let received = item.received_unix?;
+                let age = chrono::Utc::now().timestamp() - received;
+                if age > 120 || self.mail_code_hidden(item) {
+                    return None;
+                }
+                Some(serde_json::json!({
+                    "id": format!("{}:{}", item.account, item.uid),
+                    "value": item.code.clone().unwrap_or_default(),
+                    "from": item.from,
+                    "subject": item.subject,
+                    "at": received,
+                }))
+            });
+            crate::watch::set_code_item(fresh_code);
+            if let Some(text) = crate::watch::take_pending_copy() {
+                ctx.copy_text(text);
+                self.say(crate::tr!("验证码已复制", "Code copied"));
+            }
+        }
         // Outlook 授权：后台线程等回调，这里收结果并落账号。
         if let Some((rx, email)) = &self.mail.outlook_login {
             let outcome = match rx.try_recv() {

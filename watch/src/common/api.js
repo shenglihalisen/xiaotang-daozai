@@ -216,6 +216,16 @@ export function volume(body) {
   return post('/w/volume', body, true)
 }
 
+/** 翻页：只发白名单里的导航键（left/right/up/down/space）。 */
+export function key(name) {
+  return post('/w/key', { key: name }, true)
+}
+
+/** 把当前这条验证码复制到电脑剪贴板；只传 id，不传内容。 */
+export function copyCode(id) {
+  return post('/w/copy', { id }, true)
+}
+
 // 页面里用默认导入（`import api from ...`），这里给一个聚合出口。
 export default {
   currentHost,
@@ -232,5 +242,7 @@ export default {
   answer,
   media,
   volume,
+  key,
+  copyCode,
   report,
 }

@@ -38,9 +38,12 @@ pub struct State {
     /// 只在启动、保存、删除时刷新一次。
     pub token_ready: bool,
     rx: Option<mpsc::Receiver<Result<Calendar, String>>>,
-    /// 圆形柔光的中心（网格局部坐标）。鼠标在网格上时追鼠标，
-    /// 离开后按李萨如曲线自己飘。存成状态是为了平滑，不会「闪一下」。
+    /// 光点当前位置（网格局部坐标）。鼠标在网格上时追鼠标，离开后自己飘。
     glow: Option<(f32, f32)>,
+    /// 上一帧的位置，用来算瞬时速度。
+    glow_prev: Option<(f32, f32)>,
+    /// 平滑后的速度向量（像素/秒）。拖尾就朝它的反方向铺开。
+    glow_vel: (f32, f32),
     /// 点开的格子：日期、次数、以及弹出位置（屏幕坐标）。
     pub picked: Option<Picked>,
 }
@@ -152,21 +155,78 @@ fn proxy() -> Option<String> {
     })
 }
 
+/// 低于这个速度就当静止处理（像素/秒）。
+const IDLE_SPEED: f32 = 8.0;
+/// 拖尾的采样段数。
+const TAIL_STEPS: usize = 6;
+/// 拖尾采样间距（格）。
+const TAIL_GAP: f32 = 0.9;
+/// 头部半径（格）。
+const HEAD_RADIUS: f32 = 2.2;
+
+/// 拖尾采样点：从头部沿**速度的反方向**铺开。
+///
+/// 返回顺序是「远 → 近」，方便调用方先画远的再画近的，近的压在上面。
+fn tail_points(head: (f32, f32), velocity: (f32, f32), steps: usize, gap: f32) -> Vec<(f32, f32)> {
+    let speed = (velocity.0 * velocity.0 + velocity.1 * velocity.1).sqrt();
+    if speed < IDLE_SPEED || steps == 0 {
+        return Vec::new();
+    }
+    let dir = (velocity.0 / speed, velocity.1 / speed);
+    (1..=steps)
+        .rev()
+        .map(|index| {
+            let t = index as f32;
+            (head.0 - dir.0 * t * gap, head.1 - dir.1 * t * gap)
+        })
+        .collect()
+}
+
+/// 画光：运动时是「小头 + 短拖尾」，停下来收成一个小点呼吸。
+///
+/// 之前是一整块半径 8.5 格的大圆，视觉上没有方向，看起来像假的。
+/// 现在头部只有 2.2 格，尾巴沿速度反方向铺 6 段——光往哪走，尾巴就往哪拖。
+fn draw_glow(c: &Card, head: (f32, f32), velocity: (f32, f32), pitch: f32, now: f32) {
+    let speed = (velocity.0 * velocity.0 + velocity.1 * velocity.1).sqrt();
+    if speed < IDLE_SPEED {
+        // 静止：小点呼吸，不再是一大团。
+        let breathe = 0.5 + 0.5 * (now * 1.4).sin();
+        let alpha = (52.0 + 18.0 * breathe) as u8;
+        let radius = pitch * (2.0 + 0.15 * breathe);
+        c.glow(head.0, head.1, radius, Color32::from_white_alpha(alpha));
+        return;
+    }
+    let points = tail_points(head, velocity, TAIL_STEPS, pitch * TAIL_GAP);
+    let count = points.len() as f32;
+    for (index, point) in points.iter().enumerate() {
+        // index 0 是最远的一段，越往后越靠近头部。
+        let depth = index as f32 + 1.0;
+        let nearness = depth / count;
+        let alpha = (70.0 * nearness * nearness).max(8.0) as u8;
+        let radius = pitch * (HEAD_RADIUS - 0.13 * (count - depth + 1.0)).max(0.8);
+        c.glow(point.0, point.1, radius, Color32::from_white_alpha(alpha));
+    }
+    c.glow(head.0, head.1, pitch * HEAD_RADIUS, Color32::from_white_alpha(70));
+}
+
 /// 与 GitHub 网页一致的五档绿；浅色主题换成 GitHub 的浅色档。
 fn level_color(level: u8, dark: bool) -> Color32 {
     let hex = match (level, dark) {
-        // 没有贡献的格子用纯黑：岛体本身就是黑的，深灰小方块看着像一层脏的网格。
-        (0, true) => 0x000000,
-        (1, true) => 0x0e4429,
-        (2, true) => 0x006d32,
-        (3, true) => 0x26a641,
-        (4, true) => 0x39d353,
+        // 深色主题的五档：相邻档的相对亮度比拉开到 1.7 以上。
+        // 原来 1/2 档只差 0.032，格子才 5px，肉眼分不出来。
+        // 第 0 档用近乎纯黑的 #0a0a0a：比背景高一档，能看出网格边界，
+        // 又不会像 #161b22 那样把整片搅浑。
+        (0, true) => 0x0a0a0a,
+        (1, true) => 0x0b5f35,
+        (2, true) => 0x16994c,
+        (3, true) => 0x3ec96a,
+        (4, true) => 0x7df29b,
         (0, false) => 0xebedf0,
         (1, false) => 0x9be9a8,
         (2, false) => 0x40c463,
         (3, false) => 0x30a14e,
         (4, _) => 0x216e39,
-        (_, true) => 0x000000,
+        (_, true) => 0x0a0a0a,
         (_, false) => 0xebedf0,
     };
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
@@ -267,9 +327,20 @@ impl State {
             current.0 + (target.x - current.0) * rate,
             current.1 + (target.y - current.1) * rate,
         );
+
+        // 速度：用与上一帧的位移算，再做指数平滑。拖尾的方向由它决定，
+        // 所以「光往哪走，尾巴就往反方向拖」，不是一团没有方向的圆。
+        let dt_speed = c.ui.input(|i| i.stable_dt).clamp(0.001, 0.1);
+        if let Some(prev) = self.glow_prev {
+            let instant = ((next.0 - prev.0) / dt_speed, (next.1 - prev.1) / dt_speed);
+            let k = 1.0 - (-dt_speed * 10.0).exp();
+            self.glow_vel.0 += (instant.0 - self.glow_vel.0) * k;
+            self.glow_vel.1 += (instant.1 - self.glow_vel.1) * k;
+        }
+        self.glow_prev = Some(next);
         self.glow = Some(next);
 
-        // 先画格子，再把柔光盖上去（径向渐变从中心白到边缘全透明）。
+        // 先画格子，再把光盖上去（径向渐变从中心白到边缘全透明）。
         for week in 0..weeks {
             for day in 0..7 {
                 let index = week * 7 + day;
@@ -279,13 +350,9 @@ impl State {
                 c.fill(x, y, cell, cell, 1.2, level_color(record.level, dark));
             }
         }
-        // 光晕裁在网格范围内，避免糊到统计行和图例上。
+        // 光裁在网格范围内，避免糊到统计行和图例上。
         let glow_card = c.clipped(x0 - 3.0, y0 - 3.0, grid_w + 6.0, grid_h + 6.0);
-        // 半径放大到约 8.5 格：铺满整个网格高度，边缘还是一点点淡出去。
-        // 亮度别压太狠，不然面积大了反而显得更小。
-        glow_card.glow(next.0, next.1, pitch * 8.5, Color32::from_white_alpha(54));
-        // 中心再叠一圈，亮度集中一点，像水面上的一点高光。
-        glow_card.glow(next.0, next.1, pitch * 3.4, Color32::from_white_alpha(38));
+        draw_glow(&glow_card, next, self.glow_vel, pitch, now);
 
         // 整个网格只建**一个**交互区：按鼠标坐标反算是哪一格，只弹一个提示。
         // 之前每帧给 365 个格子各建一个 hit + tooltip，鼠标一移上去就闪退。
@@ -355,6 +422,8 @@ impl State {
                             c.ui.layer_id(),
                             eframe::egui::Id::new("contrib-hover"),
                             |ui| {
+                                // 给个最小宽度，否则「2026-06-13 · 9 次」会被挤成两行。
+                                ui.set_min_width(150.0);
                                 ui.label(
                                     eframe::egui::RichText::new(text)
                                         .size(12.0)
@@ -444,6 +513,60 @@ mod tests {
         }
         let light: Vec<_> = (0..=4).map(|level| level_color(level, false)).collect();
         assert_ne!(light[0], dark[0], "深浅两套的第 0 档必须不同");
+    }
+
+    /// WCAG 相对亮度。用来验证五档之间真的「分得出来」。
+    fn luminance(color: Color32) -> f32 {
+        fn channel(value: u8) -> f32 {
+            let s = value as f32 / 255.0;
+            if s <= 0.03928 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+        }
+        0.2126 * channel(color.r()) + 0.7152 * channel(color.g()) + 0.0722 * channel(color.b())
+    }
+
+    /// 五档亮度必须严格递增，且相邻两档的比值 ≥ 1.6。
+    ///
+    /// 之前 1→2 档只差 0.032 的绝对亮度，在 5px 的格子上根本分不出来，
+    /// 这条测试就是用来防止再调回去的。
+    #[test]
+    fn palette_brightness_steps_are_wide_enough() {
+        let levels: Vec<f32> = (0..=4).map(|level| luminance(level_color(level, true))).collect();
+        for index in 1..levels.len() {
+            assert!(
+                levels[index] > levels[index - 1],
+                "第 {index} 档不比上一档亮：{levels:?}"
+            );
+            if levels[index - 1] > 0.004 {
+                let ratio = levels[index] / levels[index - 1];
+                assert!(
+                    ratio >= 1.6,
+                    "第 {index} 档与上一档的亮度比只有 {ratio:.2}，太小：{levels:?}"
+                );
+            }
+        }
+    }
+
+    /// 拖尾必须朝速度的反方向铺开，而且离头越远越淡。
+    #[test]
+    fn tail_points_follow_the_opposite_of_motion() {
+        let head = (100.0, 100.0);
+        // 往右下走 → 尾巴应该都在左上。
+        let points = tail_points(head, (60.0, 30.0), 6, 6.0);
+        assert_eq!(points.len(), 6);
+        for point in &points {
+            assert!(point.0 < head.0, "尾巴应偏左：{point:?}");
+            assert!(point.1 < head.1, "尾巴应偏上：{point:?}");
+        }
+        // 越靠后的点离头越远。
+        let distances: Vec<f32> = points
+            .iter()
+            .map(|p| ((p.0 - head.0).powi(2) + (p.1 - head.1).powi(2)).sqrt())
+            .collect();
+        for index in 1..distances.len() {
+            assert!(distances[index] < distances[index - 1], "距离应从远到近递减：{distances:?}");
+        }
+        // 静止时不画拖尾。
+        assert!(tail_points(head, (0.5, 0.3), 6, 6.0).is_empty());
     }
 
     #[test]

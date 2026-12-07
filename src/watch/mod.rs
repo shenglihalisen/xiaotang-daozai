@@ -36,6 +36,8 @@ const IO_TIMEOUT: Duration = Duration::from_secs(6);
 const STATE_PER_MINUTE: usize = 120;
 /// 动作类请求（审批/媒体/音量）的频率上限（每分钟每 IP）。
 const ACTION_PER_MINUTE: usize = 20;
+/// 翻页键的上限：连翻 PDF 时一秒能按好几次，给得宽松一点（每分钟 240 = 4 次/秒）。
+const KEY_PER_MINUTE: usize = 240;
 
 struct Service {
     /// 配对成功后手表用它做后续请求的凭据。
@@ -54,6 +56,10 @@ struct Service {
     media: crate::smtc::Shared,
     /// 手表最近一次上报的电量。超过 10 分钟没更新就当离线。
     battery: Mutex<Option<Report>>,
+    /// 最近一条验证码（由 App 每秒同步一次）。手表轮询时读它。
+    code_item: Mutex<Option<Value>>,
+    /// 手表请求「把这条验证码复制到电脑剪贴板」，等 App 下一帧取走。
+    pending_copy: Mutex<Option<String>>,
 }
 
 /// 同时处理的连接上限。一个连接一个线程，不设上限的话局域网里随便
@@ -102,6 +108,8 @@ pub fn start(media: crate::smtc::Shared) -> Result<u16, String> {
         nonces: Mutex::new(HashMap::new()),
         media,
         battery: Mutex::new(None),
+        code_item: Mutex::new(None),
+        pending_copy: Mutex::new(None),
     });
     let listener = TcpListener::bind(("0.0.0.0", PORT)).map_err(|error| format!("端口 {PORT} 绑不上：{error}"))?;
     let accept = service.clone();
@@ -178,6 +186,20 @@ pub fn pairing_seconds_left() -> u64 {
         Some(at) => at.saturating_duration_since(Instant::now()).as_secs(),
         None => 0,
     }
+}
+
+/// App 发现新的验证码就同步过来；过期或者被隐藏就传 `None`。
+/// 只保留最近两分钟的，手表那边看到的就是「现在还有效的码」。
+pub fn set_code_item(value: Option<Value>) {
+    if let Some(service) = service() {
+        *lock(&service.code_item) = value;
+    }
+}
+
+/// 手表请求把验证码复制到电脑剪贴板；App 每帧取一次。
+pub fn take_pending_copy() -> Option<String> {
+    let service = service()?;
+    lock(&service.pending_copy).take()
 }
 
 /// 令牌只露后 8 位，界面和日志都不外泄完整值。
@@ -397,8 +419,11 @@ fn handle(request: &Request, service: &Service) -> (u16, Value) {
     if !authorized(request, service) {
         return (401, json!({"ok": false, "error": "令牌不对，先去设置里重新配对"}));
     }
-    let action = matches!(request.path.as_str(), "/w/decide" | "/w/answer" | "/w/media" | "/w/volume");
-    let limit = if action { ACTION_PER_MINUTE } else { STATE_PER_MINUTE };
+    let limit = match request.path.as_str() {
+        "/w/key" => KEY_PER_MINUTE,
+        "/w/decide" | "/w/answer" | "/w/media" | "/w/volume" | "/w/copy" => ACTION_PER_MINUTE,
+        _ => STATE_PER_MINUTE,
+    };
     if !within_rate(service, &request.peer.ip().to_string(), limit) {
         return (429, json!({"ok": false, "error": "请求太频繁"}));
     }
@@ -410,6 +435,8 @@ fn handle(request: &Request, service: &Service) -> (u16, Value) {
         "/w/answer" => answer(&body),
         "/w/media" => media(&body),
         "/w/volume" => volume(&body),
+        "/w/key" => key(&body),
+        "/w/copy" => copy(&body, service),
         "/w/report" => report(&body, service),
         _ => (404, json!({"ok": false, "error": "没有这条路由"})),
     }
@@ -618,7 +645,75 @@ fn state(service: &Service) -> Value {
         })
     };
     let volume = crate::system::volume().map(|(level, muted)| json!({"level": level, "muted": muted})).unwrap_or(Value::Null);
-    json!({"ok": true, "serverTime": now_ms(), "pending": pending, "media": media_view, "volume": volume})
+    json!({
+        "ok": true,
+        "serverTime": now_ms(),
+        "pending": pending,
+        "media": media_view,
+        "volume": volume,
+        // 手表翻页前先显示「按键会发到哪」，避免切走窗口后误按。
+        "foreground": foreground_title(),
+        // 最近两分钟内的验证码；没有就是 null。
+        "code": lock(&service.code_item).clone(),
+    })
+}
+
+/// 前台窗口标题。非 Windows 上恒为空（手表通道本身也只在 Windows 上有意义）。
+fn foreground_title() -> String {
+    #[cfg(windows)]
+    {
+        crate::keys::foreground_title()
+    }
+    #[cfg(not(windows))]
+    {
+        String::new()
+    }
+}
+
+/// 手表当翻页器：只接受白名单里的导航键。
+fn key(body: &Value) -> (u16, Value) {
+    let Some(name) = body.get("key").and_then(Value::as_str) else {
+        return (400, json!({"ok": false, "error": "缺少 key"}));
+    };
+    #[cfg(windows)]
+    {
+        let Some(vk) = crate::keys::vk_for(name) else {
+            audit("手表翻页被拒", name);
+            return (400, json!({"ok": false, "error": "这个键不在白名单里"}));
+        };
+        if !crate::keys::tap(vk) {
+            return (500, json!({"ok": false, "error": "按键注入失败"}));
+        }
+        audit("手表翻页", name);
+        (200, json!({"ok": true, "key": name}))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = name;
+        (501, json!({"ok": false, "error": "这个平台不支持按键注入"}))
+    }
+}
+
+/// 手表点验证码卡片：把这条码复制到电脑剪贴板。
+///
+/// 只接受 `id`，不接受任意文本——否则这个接口就成了「往剪贴板写任意内容」。
+fn copy(body: &Value, service: &Service) -> (u16, Value) {
+    let Some(id) = body.get("id").and_then(Value::as_str) else {
+        return (400, json!({"ok": false, "error": "缺少 id"}));
+    };
+    let current = lock(&service.code_item).clone();
+    let Some(item) = current else {
+        return (404, json!({"ok": false, "error": "现在没有验证码"}));
+    };
+    if item.get("id").and_then(Value::as_str) != Some(id) {
+        return (404, json!({"ok": false, "error": "验证码已经变了"}));
+    }
+    let Some(value) = item.get("value").and_then(Value::as_str) else {
+        return (404, json!({"ok": false, "error": "这条没有验证码"}));
+    };
+    *lock(&service.pending_copy) = Some(value.to_string());
+    audit("手表复制验证码", id);
+    (200, json!({"ok": true}))
 }
 
 fn decide(body: &Value) -> (u16, Value) {
@@ -764,6 +859,8 @@ mod tests {
             nonces: Mutex::new(HashMap::new()),
             media: crate::smtc::shared(),
             battery: Mutex::new(None),
+            code_item: Mutex::new(None),
+            pending_copy: Mutex::new(None),
         })
     }
 
@@ -916,5 +1013,45 @@ mod tests {
         }
         // 至少换出过两次：只靠时钟低位也应该够（16 次全同说明生成器坏了）
         assert!(seen.len() > 1, "配对码没有变化：{seen:?}");
+    }
+
+    /// 翻页只认白名单；白名单外的名字一律 400。
+    #[test]
+    fn key_endpoint_only_accepts_the_whitelist() {
+        let mut body = json!({"key": "enter"});
+        assert_eq!(key(&body).0, 400, "enter 不在白名单");
+        body = json!({"key": "ctrl"});
+        assert_eq!(key(&body).0, 400, "ctrl 不在白名单");
+        body = json!({});
+        assert_eq!(key(&body).0, 400, "缺 key 应该 400");
+    }
+
+    /// 验证码复制：只认当前那条的 id，别的 id 一律 404。
+    #[test]
+    fn copy_only_accepts_the_current_code_id() {
+        let service = test_service("t", true);
+        *lock(&service.code_item) = Some(json!({"id": "a@b:7", "value": "482913"}));
+
+        assert_eq!(copy(&json!({"id": "a@b:8"}), &service).0, 404, "旧 id 应拒");
+        assert_eq!(copy(&json!({}), &service).0, 400, "缺 id 应 400");
+
+        assert_eq!(copy(&json!({"id": "a@b:7"}), &service).0, 200);
+        assert_eq!(take_pending_copy_from(&service).as_deref(), Some("482913"), "应把码排进剪贴板队列");
+        // 取过一次就空了。
+        assert_eq!(take_pending_copy_from(&service), None);
+    }
+
+    /// 测试里没有全局 SERVICE，用服务实例直接取。
+    fn take_pending_copy_from(service: &Service) -> Option<String> {
+        lock(&service.pending_copy).take()
+    }
+
+    /// 没有验证码时 state 里应该是 null，不是报错。
+    #[test]
+    fn state_reports_no_code_as_null() {
+        let service = test_service("t", true);
+        let value = state(&service);
+        assert!(value["code"].is_null(), "没有码时应该是 null");
+        assert!(value["foreground"].is_string(), "前台标题字段应存在");
     }
 }

@@ -12791,7 +12791,19 @@ fn contrib_page_gallery(){
         h.app.contrib.last_success=Some(chrono::Utc::now().timestamp() as f64);
         // 先跑几帧让页面稳定、柔光靠过去。
         h.hover(Pos2::new(WIN_W/2.0,12.0),1.0);
-        if let Some((x,y))=pointer { h.hover(H::local(x,y),0.6); }
+        if let Some((x,y))=pointer {
+            if name=="contrib-glow" {
+                // 从左边横向扫过来：只有真的在动，速度向量才立得起来，
+                // 拖尾才会朝运动的反方向铺开——这正是要验收的东西。
+                for step in 0..12 {
+                    let t = step as f32 / 11.0;
+                    h.hover(H::local(x - 140.0 + 140.0 * t, y), 0.05);
+                }
+                h.hover(H::local(x,y), 0.02);
+            } else {
+                h.hover(H::local(x,y),0.6);
+            }
+        }
         if name=="contrib-pick" {
             if let Some((x,y))=pointer { h.click(H::local(x,y)); }
         }

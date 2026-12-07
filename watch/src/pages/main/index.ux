@@ -55,6 +55,13 @@
         <text class="topbar-online {{online ? 'online' : 'offline'}}">{{online ? '在线' : '离线'}}</text>
       </div>
 
+      <!-- 验证码：最近两分钟内有效，点一下让电脑复制 -->
+      <div class="otp" if="{{code}}" onclick="tapCopyCode">
+        <text class="otp-code">{{code.value}}</text>
+        <text class="otp-from">{{code.from}}</text>
+        <text class="otp-hint">点一下复制</text>
+      </div>
+
       <swiper class="slides" index="{{page}}" indicator="{{true}}" loop="{{false}}" onchange="onPageChange">
 
         <!-- 第一页：审批 / 提问 -->
@@ -128,6 +135,18 @@
             <input class="vol-key" type="button" value="＋" onclick="tapVolUp"></input>
           </div>
           <input class="vol-mute" type="button" value="{{volume.muted ? '取消静音' : '静音'}}" onclick="tapMute"></input>
+        </div>
+
+        <!-- 第四页：翻页器（按键会发到电脑当前前台窗口） -->
+        <div class="slide">
+          <text class="pad-target">{{foreground ? '发到：' + foreground : '电脑没有前台窗口'}}</text>
+          <div class="pad">
+            <input class="pad-key" type="button" value="↑ 上翻" onclick="tapKeyUp"></input>
+            <input class="pad-key" type="button" value="↓ 下翻" onclick="tapKeyDown"></input>
+            <input class="pad-key" type="button" value="← 上一页" onclick="tapKeyLeft"></input>
+            <input class="pad-key" type="button" value="→ 下一页" onclick="tapKeyRight"></input>
+            <input class="pad-key pad-key-wide" type="button" value="播放 / 暂停" onclick="tapKeySpace"></input>
+          </div>
         </div>
 
       </swiper>
@@ -507,6 +526,69 @@
   font-size: 19px;
   border-radius: 16px;
 }
+
+/* 验证码卡片：最近两分钟有效，点一下让电脑复制 */
+.otp {
+  width: 380px;
+  height: 76px;
+  margin: 0 0 6px 0;
+  padding: 0 12px 0 12px;
+  background-color: #1c2a20;
+  border-radius: 14px;
+  flex-direction: row;
+  align-items: center;
+}
+.otp-code {
+  color: #7df29b;
+  font-size: 34px;
+  font-weight: bold;
+  width: 190px;
+}
+.otp-from {
+  color: #c9cfd6;
+  font-size: 14px;
+  width: 120px;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.otp-hint {
+  color: #6b727a;
+  font-size: 12px;
+  width: 50px;
+  text-align: right;
+}
+
+/* 翻页器 */
+.pad-target {
+  color: #6b727a;
+  font-size: 13px;
+  width: 380px;
+  height: 22px;
+  lines: 1;
+  text-overflow: ellipsis;
+  text-align: center;
+  margin-top: 4px;
+}
+.pad {
+  width: 340px;
+  flex-direction: row;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.pad-key {
+  width: 162px;
+  height: 92px;
+  margin: 5px 4px 5px 4px;
+  background-color: #1f2127;
+  color: #f2f3f5;
+  font-size: 22px;
+  border-radius: 18px;
+}
+.pad-key-wide {
+  width: 332px;
+  height: 76px;
+  font-size: 20px;
+}
 </style>
 
 <script>
@@ -541,6 +623,10 @@ export default {
     mediaPercent: 0,
     posText: '',
     volume: { level: 0, muted: false },
+    // 翻页页顶部显示「按键会发到哪」；验证码卡片显示最近两分钟的码。
+    foreground: '',
+    code: null,
+    lastCodeId: '',
     // 定时器与「已选中的选项」在 ViewModel 里显式声明，别指望动态挂属性。
     timer: null,
     pickedId: null,
@@ -715,6 +801,15 @@ export default {
       this.mediaPercent = duration > 0 ? Math.round((this.media.position / duration) * 100) : 0
       this.posText = this.mmss(this.media.position) + ' / ' + this.mmss(duration)
     }
+    this.foreground = data.foreground || ''
+    // 验证码：新 id 才震，同一个码不重复提醒。
+    const code = data.code || null
+    this.code = code
+    if (code && code.id && code.id !== this.lastCodeId) {
+      this.lastCodeId = code.id
+      vibrator.vibrate({ mode: 'short' })
+    }
+    if (!code) this.lastCodeId = ''
     if (pending === null) {
       this.pendingTitle = ''
       this.options = []
@@ -885,6 +980,29 @@ export default {
     const self = this
     api.volume({ mute: true }).then((result) => {
       if (result.ok) self.volume = { level: result.data.level, muted: result.data.muted }
+    })
+  },
+
+  // ── 翻页器 ─────────────────────────────
+  // 只发导航键；电脑那边还有一层白名单，两边都不给 Enter/Ctrl 留口子。
+  sendKey(name) {
+    api.key(name).then((result) => {
+      if (!result.ok) vibrator.vibrate({ mode: 'long' })
+    })
+  },
+  tapKeyLeft() { this.sendKey('left') },
+  tapKeyRight() { this.sendKey('right') },
+  tapKeyUp() { this.sendKey('up') },
+  tapKeyDown() { this.sendKey('down') },
+  tapKeySpace() { this.sendKey('space') },
+
+  // ── 验证码 ─────────────────────────────
+  tapCopyCode() {
+    if (!this.code || !this.code.id) return
+    const self = this
+    api.copyCode(this.code.id).then((result) => {
+      vibrator.vibrate({ mode: result.ok ? 'short' : 'long' })
+      if (result.ok) self.message = ''
     })
   }
 }

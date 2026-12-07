@@ -9,6 +9,9 @@
 #[path="../spike/mod.rs"]
 pub mod sdk_spike;
 pub mod watch;
+/// 手表当翻页器：白名单导航键注入前台窗口。
+#[cfg(windows)]
+pub mod keys;
 pub mod mail_oauth;
 pub mod mail_send;
 pub mod mail_compose;
