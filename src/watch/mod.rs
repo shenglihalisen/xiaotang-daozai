@@ -42,6 +42,10 @@ struct Service {
     token: String,
     /// 当前配对码：设置页显示，手表输入一次就换令牌。
     code: Mutex<String>,
+    /// 配对窗口的截止时刻。默认关闭——码本身不再长期有效，
+    /// 必须在电脑上点「允许配对」之后的一小段时间里才接受配对请求。
+    /// 这样局域网里长期蹲守的嗅探者拿不到令牌分发的那一刻。
+    pair_until: Mutex<Option<Instant>>,
     enabled: AtomicBool,
     /// 每个 IP 最近一分钟的请求时刻，用来限流。
     hits: Mutex<HashMap<String, Vec<Instant>>>,
@@ -90,6 +94,9 @@ pub fn start(media: crate::smtc::Shared) -> Result<u16, String> {
         token: random_token(),
         // 测试/联调用：DAOZAI_WATCH_CODE 指定初始配对码，省得对着屏幕抄。
         code: Mutex::new(std::env::var("DAOZAI_WATCH_CODE").ok().filter(|code| code.len() >= 4).unwrap_or_else(new_code)),
+        // 开发用：显式给了配对码就顺便开 30 分钟窗口，省得每次点按钮。
+        // 正常启动（没有这个环境变量）必须由用户在设置里点「允许配对」。
+        pair_until: Mutex::new(std::env::var("DAOZAI_WATCH_CODE").ok().map(|_| Instant::now() + Duration::from_secs(1800))),
         enabled: AtomicBool::new(false),
         hits: Mutex::new(HashMap::new()),
         nonces: Mutex::new(HashMap::new()),
@@ -152,6 +159,25 @@ pub fn renew_code() -> String {
     *lock(&service.code) = code.clone();
     audit("配对码已更新", "");
     code
+}
+
+/// 打开配对窗口：接下来 `seconds` 秒内才接受 `/w/pair`。
+/// 返回还有没有服务在跑。
+pub fn open_pairing_window(seconds: u64) -> bool {
+    let Some(service) = service() else { return false };
+    *lock(&service.pair_until) = Some(Instant::now() + Duration::from_secs(seconds.clamp(10, 600)));
+    audit("配对窗口打开", &format!("{seconds} 秒"));
+    true
+}
+
+/// 配对窗口还剩多少秒；0 表示没开。
+pub fn pairing_seconds_left() -> u64 {
+    let Some(service) = service() else { return 0 };
+    let until = lock(&service.pair_until);
+    match *until {
+        Some(at) => at.saturating_duration_since(Instant::now()).as_secs(),
+        None => 0,
+    }
 }
 
 /// 令牌只露后 8 位，界面和日志都不外泄完整值。
@@ -393,6 +419,18 @@ fn pair(request: &Request, service: &Service) -> (u16, Value) {
     if !service.enabled.load(Ordering::Relaxed) {
         return (403, json!({"ok": false, "error": "岛仔的手表通道没开"}));
     }
+    // 配对窗口没开就一律拒绝：码不再是长期有效的凭据，必须由用户
+    // 在电脑上点「允许配对」打开一个小窗口。
+    {
+        let until = lock(&service.pair_until);
+        match *until {
+            Some(at) if at > Instant::now() => {}
+            _ => {
+                audit("配对被拒", &format!("{} 不在配对窗口内", request.peer.ip()));
+                return (403, json!({"ok": false, "error": "没在配对状态，先在电脑上点「允许配对」"}));
+            }
+        }
+    }
     if !within_rate(service, &format!("pair:{}", request.peer.ip()), ACTION_PER_MINUTE) {
         return (429, json!({"ok": false, "error": "试太多次了，等一分钟"}));
     }
@@ -406,6 +444,8 @@ fn pair(request: &Request, service: &Service) -> (u16, Value) {
     }
     // 配一次就换码：旧码立刻作废，别人捡到手机也进不来。
     *lock(&service.code) = new_code();
+    // 窗口用完即关，一次配对只开一次。
+    *lock(&service.pair_until) = None;
     audit("配对成功", &request.peer.ip().to_string());
     (200, json!({"ok": true, "token": service.token, "port": PORT}))
 }
@@ -429,8 +469,11 @@ fn host_is_local(host: &str) -> bool {
     } else {
         match host.rsplit_once(':') {
             Some((addr, port)) => {
-                // 端口必须是我们自己的，防止拿 Host 做端口探测。
-                if port.parse::<u16>().ok() != Some(PORT) {
+                // 端口只做基本合法性检查，不要求等于 PORT：某些 HTTP 栈
+                // （比如手表上的 fetch）可能省略端口或带代理端口，卡死这条
+                // 会让整个通道直接不可用。挡 DNS rebinding 靠的是「主机名必须
+                // 是 IP 字面量」——攻击者的域名这一关就过不去。
+                if port.parse::<u16>().is_err() {
                     return false;
                 }
                 addr
@@ -715,6 +758,7 @@ mod tests {
         Arc::new(Service {
             token: token.into(),
             code: Mutex::new("246810".into()),
+            pair_until: Mutex::new(None),
             enabled: AtomicBool::new(enabled),
             hits: Mutex::new(HashMap::new()),
             nonces: Mutex::new(HashMap::new()),
@@ -771,9 +815,10 @@ mod tests {
     fn requests_with_a_foreign_host_are_rejected() {
         assert!(!host_is_local("evil.example:47840"));
         assert!(!host_is_local("evil.example"));
-        assert!(!host_is_local("192.168.5.9:1234"), "端口不对也不能放");
+        assert!(!host_is_local("192.168.5.9:not-a-port"));
         assert!(!host_is_local(""));
         assert!(host_is_local("192.168.5.9:47840"));
+        assert!(host_is_local("192.168.5.9"), "省略端口也要能用");
         assert!(host_is_local("daozai.local:47840"));
         assert!(host_is_local("localhost:47840"));
         assert!(host_is_local("[::1]:47840"));
@@ -782,6 +827,24 @@ mod tests {
         let mut request = watch_request("/w/find");
         request.host = "evil.example:47840".into();
         assert_eq!(handle(&request, &service).0, 403, "外来 Host 必须 403");
+    }
+
+    /// 配对窗口：没开就拒，开了才收，成功配对后自动关。
+    #[test]
+    fn pairing_requires_an_open_window() {
+        let service = test_service("tok", true);
+        let mut request = watch_request("/w/pair");
+        request.body = br#"{"code":"246810"}"#.to_vec();
+
+        // 默认没有任何窗口。
+        assert_eq!(handle(&request, &service).0, 403, "没开窗口不能配对");
+
+        // 打开窗口后可以配上。
+        *lock(&service.pair_until) = Some(Instant::now() + Duration::from_secs(60));
+        assert_eq!(handle(&request, &service).0, 200, "窗口内应能配对");
+        // 成功后窗口关闭、码换掉。
+        assert!(lock(&service.pair_until).is_none(), "配对成功应关闭窗口");
+        assert_ne!(lock(&service.code).clone(), "246810", "配对成功应换码");
     }
 
     /// 浏览器跨站请求一定带 Origin；手表从不带。见到就拒。

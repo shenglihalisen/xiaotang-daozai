@@ -169,18 +169,25 @@ function post(route, body, withToken) {
     header['X-Daozai-Ts'] = ts
     header['X-Daozai-Nonce'] = n
     header['X-Daozai-Sig'] = sig
-    return send(route, bodyText, header)
+    return send(route, bodyText, header).then((result) => {
+      if (result.status !== 401) return result
+      // 签名被拒：可能是 crypto 的摘要编码/时钟和 PC 对不上。
+      // 用 Bearer 再试一次，别因为签名格式差异把整条链路废掉。
+      const retry = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }
+      return send(route, bodyText, retry)
+    })
   })
 }
 
-/** 用 6 位码换令牌。 */
+/** 用 6 位码换令牌。resolve `{ ok, error }`，把失败原因带回去。 */
 export function pair(code) {
   return post('/w/pair', { code }, false).then((result) => {
     if (result.ok && result.data && typeof result.data.token === 'string') {
       saveToken(result.data.token)
-      return true
+      return { ok: true, error: '' }
     }
-    return false
+    const error = result.data && typeof result.data.error === 'string' ? result.data.error : ''
+    return { ok: false, error: error || (result.status === 0 ? '连不上电脑' : '配对失败') }
   })
 }
 

@@ -639,9 +639,11 @@ export default {
     }
     const self = this
     this.message = '配对中…'
-    api.pair(this.code).then((ok) => {
-      if (!ok) {
-        self.message = '配对码不对，或通道没开'
+    api.pair(this.code).then((result) => {
+      if (!result.ok) {
+        // 把电脑给的原因原样显示：最常见的是「没在配对状态，
+        // 先在电脑上点『允许配对』」，比笼统的「配对码不对」有用得多。
+        self.message = result.error || '配对码不对，或通道没开'
         self.code = ''
         self.syncCodeCells()
         vibrator.vibrate({ mode: 'long' })

@@ -2,8 +2,8 @@
   "package": "cn.daozai.watch",
   "name": "岛仔",
   "icon": "/common/icon.png",
-  "versionName": "0.1.6",
-  "versionCode": 7,
+  "versionName": "0.1.7",
+  "versionCode": 8,
   "minPlatformVersion": 1000,
   "deviceTypeList": [
     "watch"

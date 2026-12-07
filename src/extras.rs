@@ -3049,16 +3049,28 @@ impl App {
                                 ui.ctx().request_repaint();
                             }
                             if self.settings.watch_bridge {
-                                let code = crate::watch::current_code();
+                                // 配对窗口：默认关着，点一下才开 60 秒。
+                                // 码不再长期挂在界面上，局域网里蹲守也等不到。
+                                let left = crate::watch::pairing_seconds_left();
                                 ui.horizontal(|ui|{
-                                    ui.label(egui::RichText::new(format!("配对码 {code}")).size(15.0).strong());
-                                    if ui.button("换一个").clicked() {
-                                        crate::watch::renew_code();
-                                        ui.ctx().request_repaint();
+                                    if left == 0 {
+                                        if ui.button("允许配对 60 秒").clicked() {
+                                            crate::watch::open_pairing_window(60);
+                                            ui.ctx().request_repaint();
+                                        }
+                                        ui.label(egui::RichText::new("平时关闭，配对时才打开").size(12.0));
+                                    } else {
+                                        let code = crate::watch::current_code();
+                                        ui.label(egui::RichText::new(format!("配对码 {code}")).size(15.0).strong());
+                                        ui.label(egui::RichText::new(format!("剩 {left} 秒")).size(12.0));
+                                        if ui.button("换一个").clicked() {
+                                            crate::watch::renew_code();
+                                            ui.ctx().request_repaint();
+                                        }
                                     }
                                 });
                                 settings_hint(ui,&format!("端口 {} · 令牌尾号 {}",crate::watch::PORT,crate::watch::token_tail()));
-                                settings_hint(ui,"手表输入这 6 位就完成配对；码用过即失效，可随时换");
+                                settings_hint(ui,"点「允许配对」后 60 秒内手表才能配；配对成功窗口立刻关闭，码也换掉");
                             } else {
                                 settings_hint(ui,"打开后手表才能连；关掉即完全停止接受外部请求");
                             }
