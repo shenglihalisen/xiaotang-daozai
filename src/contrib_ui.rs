@@ -209,6 +209,49 @@ fn draw_glow(c: &Card, head: (f32, f32), velocity: (f32, f32), pitch: f32, now: 
     c.glow(head.0, head.1, pitch * HEAD_RADIUS, Color32::from_white_alpha(70));
 }
 
+/// 漂浮光点允许活动的矩形范围（左、右、上、下）。
+///
+/// 关键：**保证 low <= high**。`f32::clamp` 在 min > max 时会 panic，
+/// 而 `weeks` 很小（1 周甚至 0 周）时很容易算出反过来的区间。
+fn drift_bounds(x0: f32, y0: f32, grid_w: f32, grid_h: f32, pitch: f32) -> (f32, f32, f32, f32) {
+    let slack_x = (grid_w * 0.5).min(pitch);
+    let low_x = x0 + slack_x;
+    let high_x = (x0 + grid_w - slack_x).max(low_x);
+    let slack_y = (grid_h * 0.5).min(pitch);
+    let low_y = y0 + slack_y;
+    let high_y = (y0 + grid_h - slack_y).max(low_y);
+    (low_x, high_x, low_y, high_y)
+}
+
+/// 在指针旁边画一张小卡片，夹在网格范围内，保证不会画到岛体外面。
+///
+/// 用 `Card` 直接画而不是 egui tooltip：tooltip 每帧都要新建 Area/图层，
+/// 这页历史上就是因为它闪退的。
+fn draw_info_card(c: &Card, anchor: (f32, f32), lines: &[(String, f32, Color32)], x0: f32, y0: f32, grid_w: f32, grid_h: f32) {
+    let width = 138.0_f32;
+    let line_h = 14.0_f32;
+    let height = 10.0 + lines.len() as f32 * line_h;
+    let mut x = anchor.0 + 12.0;
+    let mut y = anchor.1 + 10.0;
+    // 右边/下边放不下就翻到另一边，再夹进网格。
+    if x + width > x0 + grid_w {
+        x = anchor.0 - width - 12.0;
+    }
+    if y + height > y0 + grid_h {
+        y = anchor.1 - height - 10.0;
+    }
+    let high_x = (x0 + grid_w - width).max(x0);
+    let high_y = (y0 + grid_h - height).max(y0);
+    let x = x.clamp(x0, high_x);
+    let y = y.clamp(y0, high_y);
+    // 用不透明色：岛体是透明分层窗口，半透明卡会把下面的格子透出来，读不清。
+    c.fill(x, y, width, height, 6.0, Color32::from_rgb(18, 20, 24));
+    c.stroke(x, y, width, height, 6.0, 0.6, Color32::from_gray(64));
+    for (index, (text, size, color)) in lines.iter().enumerate() {
+        c.text(x + 8.0, y + 14.0 + index as f32 * line_h, text, *size, W::Regular, *color, H::Left);
+    }
+}
+
 /// 与 GitHub 网页一致的五档绿；浅色主题换成 GitHub 的浅色档。
 fn level_color(level: u8, dark: bool) -> Color32 {
     let hex = match (level, dark) {
@@ -282,6 +325,12 @@ impl State {
         let cell = 5.0;
         let pitch = 6.7;
         let weeks = calendar.days.len().div_ceil(7).min(53);
+        // 空日历（新账号 / 令牌没权限 / 接口返回空）直接给一句提示。
+        // 不拦的话后面所有按「周数」算的坐标都是 0，很容易算出非法区间。
+        if weeks == 0 {
+            c.text(43.0, 70.0, crate::tr!("这一年还没有贡献", "No contributions yet this year"), 12.0, W::Regular, theme::GRAY, H::Left);
+            return;
+        }
 
         // 圆形柔光：一束软光，鼠标在哪就跟到哪；鼠标离开后自己缓慢飘动。
         // 原来是一道对角亮带（按 week*0.12 + day*0.28 算相位），那是斜的；
@@ -308,10 +357,10 @@ impl State {
                 + 0.08 * (now * 0.61 + 0.7).cos()),
         );
         // 别让光心飘到网格外面去——光源出去了，格子这边就只剩一片死黑。
-        let drift = (
-            drift.0.clamp(x0 + pitch, x0 + grid_w - pitch),
-            drift.1.clamp(y0 + pitch, y0 + grid_h - pitch),
-        );
+        // 这里要小心：`weeks` 很小时 `grid_w - pitch` 会小于 `x0 + pitch`，
+        // `f32::clamp(min, max)` 在 min > max 时会 **panic**（这也是闪退来源之一）。
+        let (low_x, high_x, low_y, high_y) = drift_bounds(x0, y0, grid_w, grid_h, pitch);
+        let drift = (drift.0.clamp(low_x, high_x), drift.1.clamp(low_y, high_y));
         let target = over_grid.unwrap_or_else(|| eframe::egui::pos2(drift.0, drift.1));
 
         // 平滑追随改成按时间算的指数衰减，帧率高低手感一致。
@@ -409,70 +458,44 @@ impl State {
             self.picked = None;
         }
 
-        // 悬停：在指针旁边显示一行「日期 · N 次」。
-        // 以前用 `on_hover_text`，那个是锚在**整个网格控件**上的，宽网格的角落
-        // 会跑到左下角去，离鼠标很远。改成显式按指针位置弹。
-        if grid_hovered && self.picked.is_none() {
+        // 悬停 / 点击的提示都画在岛体里，**不用 egui 的 tooltip**。
+        //
+        // 这个页面以前就栽在这上面：tooltip 每帧都要新建一个 Area/图层，
+        // 鼠标一移上来就闪退。上一版改成「整网格一个热区」把 365 个 tooltip
+        // 压成一个，但工具提示本身还是每帧重建的——这版彻底不用它，
+        // 直接用 Card 在指针旁边画一个小卡片，零额外图层。
+        let mut card_lines: Vec<(String, f32, Color32)> = Vec::new();
+        let mut card_anchor = (0.0_f32, 0.0_f32);
+        let mut show_card = false;
+        if let Some(picked) = &self.picked {
+            let local = c.to_local(picked.at);
+            card_anchor = (local.x, local.y);
+            card_lines.push((picked.date.clone(), 12.0, theme::WHITE));
+            let word: String = if picked.count == 1 {
+                crate::tr!("1 次贡献", "1 contribution").to_string()
+            } else {
+                crate::tr!("{count} 次贡献", "{count} contributions"; count = picked.count)
+            };
+            card_lines.push((word, 11.0, theme::GREEN));
+            card_lines.push((crate::tr!("活跃度 {level}/4", "Level {level}/4"; level = picked.level), 10.0, theme::SOFT_GREEN));
+            show_card = true;
+        } else if grid_hovered {
             if let Some(pointer) = c.ui.ctx().pointer_hover_pos() {
                 if let Some((week, day)) = cell_at(c.to_local(pointer)) {
                     if let Some(record) = calendar.days.get(week * 7 + day) {
-                        let text = format!("{} · {} 次", record.date, record.count);
-                        eframe::egui::show_tooltip_at_pointer(
-                            c.ui.ctx(),
-                            c.ui.layer_id(),
-                            eframe::egui::Id::new("contrib-hover"),
-                            |ui| {
-                                // 给个最小宽度，否则「2026-06-13 · 9 次」会被挤成两行。
-                                ui.set_min_width(150.0);
-                                ui.label(
-                                    eframe::egui::RichText::new(text)
-                                        .size(12.0)
-                                        .color(theme::WHITE),
-                                );
-                            },
-                        );
+                        let local = c.to_local(pointer);
+                        card_anchor = (local.x, local.y);
+                        card_lines.push((format!("{} · {} 次", record.date, record.count), 11.5, theme::WHITE));
+                        show_card = true;
                     }
                 }
             }
         }
-
-        // 点击后的小卡：贴在鼠标旁边，比悬停那行多给活跃度。
-        if let Some(picked) = self.picked.clone() {
-            let layer = c.ui.layer_id();
-            eframe::egui::show_tooltip_at(
-                c.ui.ctx(),
-                layer,
-                eframe::egui::Id::new(("contrib-pick", &picked.date)),
-                picked.at,
-                |ui| {
-                    ui.spacing_mut().item_spacing.y = 3.0;
-                    ui.label(
-                        eframe::egui::RichText::new(&picked.date)
-                            .size(13.0)
-                            .strong()
-                            .color(theme::WHITE),
-                    );
-                    let word: String = if picked.count == 1 {
-                        crate::tr!("1 次贡献", "1 contribution").to_string()
-                    } else {
-                        crate::tr!("{count} 次贡献", "{count} contributions"; count = picked.count)
-                    };
-                    ui.label(
-                        eframe::egui::RichText::new(word)
-                            .size(12.0)
-                            .color(theme::GREEN),
-                    );
-                    let level = crate::tr!("活跃度 {level}/4", "Level {level}/4"; level = picked.level);
-                    ui.label(
-                        eframe::egui::RichText::new(level)
-                            .size(11.0)
-                            .color(theme::SOFT_GREEN),
-                    );
-                },
-            );
+        if show_card && !card_lines.is_empty() {
+            draw_info_card(c, card_anchor, &card_lines, x0, y0, grid_w, grid_h);
         }
-        // 波光要连续动，请求下一帧。
-        c.ui.ctx().request_repaint();
+        // 波光要连续动，但没必要跑满帧率：30fps 足够顺，也能让出 GPU。
+        c.ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
 
         // 图例 + 更新时间
         let legend_y = y0 + 7.0 * pitch + 8.0;
@@ -548,8 +571,7 @@ mod tests {
 
     /// 拖尾必须朝速度的反方向铺开，而且离头越远越淡。
     #[test]
-    fn tail_points_follow_the_opposite_of_motion() {
-        let head = (100.0, 100.0);
+    fn tail_points_follow_the_opposite_of_motion() {        let head = (100.0, 100.0);
         // 往右下走 → 尾巴应该都在左上。
         let points = tail_points(head, (60.0, 30.0), 6, 6.0);
         assert_eq!(points.len(), 6);
@@ -642,5 +664,28 @@ mod tests {
             None => std::env::remove_var("DAOZAI_DATA_DIR"),
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 周数很少（甚至 0 周）时，漂浮范围必须仍是合法区间。
+    ///
+    /// `f32::clamp(min, max)` 在 min > max 时会直接 panic。之前写的是
+    /// `clamp(x0+pitch, x0+grid_w-pitch)`，`weeks == 1` 时这两个值会反过来，
+    /// 页面一打开就崩——这就是「看 GitHub 贡献页闪退」的根因之一。
+    #[test]
+    fn drift_bounds_stay_valid_for_tiny_grids() {
+        let (x0, y0, pitch) = (31.0_f32, 66.0_f32, 6.7_f32);
+        for weeks in 0..=3 {
+            let grid_w = weeks as f32 * pitch;
+            let grid_h = 7.0 * pitch;
+            let (low_x, high_x, low_y, high_y) = drift_bounds(x0, y0, grid_w, grid_h, pitch);
+            assert!(low_x <= high_x, "weeks={weeks} 时横向区间反了：{low_x} > {high_x}");
+            assert!(low_y <= high_y, "weeks={weeks} 时纵向区间反了：{low_y} > {high_y}");
+            // 真的调一次，确认不会 panic。
+            let _ = 123.0_f32.clamp(low_x, high_x);
+            let _ = 123.0_f32.clamp(low_y, high_y);
+        }
+        // 正常的一年也要给出合法区间。
+        let (low_x, high_x, _, _) = drift_bounds(x0, y0, 53.0 * pitch, 7.0 * pitch, pitch);
+        assert!(low_x < high_x);
     }
 }

@@ -33,6 +33,9 @@
 
 ### 修复
 
+- GitHub 贡献页仍会闪退，两处根因：
+  1. 漂浮光点的活动范围写的是 `clamp(x0+pitch, x0+grid_w-pitch)`。`weeks == 1` 时这两个值会反过来，而 `f32::clamp(min, max)` 在 min > max 时直接 panic——页面一打开就崩。现在统一走 `drift_bounds()`，保证 low ≤ high，并加了 `drift_bounds_stay_valid_for_tiny_grids` 覆盖 0~3 周。空日历（新账号/令牌没权限）直接显示「这一年还没有贡献」，不再往下算坐标。
+  2. 悬停/点击又用回了 egui tooltip——这页历史上就是「每帧新建 tooltip 图层」导致闪退的。改成用 `Card` 在岛体内直接画小卡片，零额外图层；绘制频率也从每帧降到 30fps。
 - GitHub 贡献页鼠标悬停闪退：原来每帧给 365 个格子各建一个交互区和提示，改成整网格一个热区按坐标反算。
 - 网络请求改为**系统代理优先**：环境变量里遗留的失效端口会让请求直接 `Proxy failed to connect`。
 - 竖版音量的喇叭画到轨道上（把屏幕坐标当成局部坐标用了）。
