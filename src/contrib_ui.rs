@@ -38,12 +38,8 @@ pub struct State {
     /// 只在启动、保存、删除时刷新一次。
     pub token_ready: bool,
     rx: Option<mpsc::Receiver<Result<Calendar, String>>>,
-    /// 光点当前位置（网格局部坐标）。鼠标在网格上时追鼠标，离开后自己飘。
+    /// 光斑中心（网格局部坐标）。鼠标在网格上时追鼠标，离开后自己慢慢飘。
     glow: Option<(f32, f32)>,
-    /// 上一帧的位置，用来算瞬时速度。
-    glow_prev: Option<(f32, f32)>,
-    /// 平滑后的速度向量（像素/秒）。拖尾就朝它的反方向铺开。
-    glow_vel: (f32, f32),
     /// 点开的格子：日期、次数、以及弹出位置（屏幕坐标）。
     pub picked: Option<Picked>,
 }
@@ -156,57 +152,45 @@ fn proxy() -> Option<String> {
 }
 
 /// 低于这个速度就当静止处理（像素/秒）。
-const IDLE_SPEED: f32 = 8.0;
-/// 拖尾的采样段数。
-const TAIL_STEPS: usize = 6;
-/// 拖尾采样间距（格）。
-const TAIL_GAP: f32 = 0.9;
-/// 头部半径（格）。
-const HEAD_RADIUS: f32 = 2.2;
+/// 光照半径（格）。半径大、权重低，落在格子上是一团很软的光，
+/// 而不是一块有硬边的光斑。
+const LIGHT_RADIUS: f32 = 5.2;
 
-/// 拖尾采样点：从头部沿**速度的反方向**铺开。
+/// 某一格被光扫到时的提亮量（0..1）。
 ///
-/// 返回顺序是「远 → 近」，方便调用方先画远的再画近的，近的压在上面。
-fn tail_points(head: (f32, f32), velocity: (f32, f32), steps: usize, gap: f32) -> Vec<(f32, f32)> {
-    let speed = (velocity.0 * velocity.0 + velocity.1 * velocity.1).sqrt();
-    if speed < IDLE_SPEED || steps == 0 {
-        return Vec::new();
-    }
-    let dir = (velocity.0 / speed, velocity.1 / speed);
-    (1..=steps)
-        .rev()
-        .map(|index| {
-            let t = index as f32;
-            (head.0 - dir.0 * t * gap, head.1 - dir.1 * t * gap)
-        })
-        .collect()
+/// 高斯衰减：中心最亮，边缘平滑到 0，没有可见的圆形边界。
+/// 再乘一个「反照率」——空格几乎不反光，有贡献的格子才亮得起来。
+/// 这样看着是「光落在有内容的格子上」，而不是一层白雾盖住整片网格。
+fn light_amount(dx: f32, dy: f32, pitch: f32, level: u8, breathe: f32) -> f32 {
+    let sigma = pitch * LIGHT_RADIUS * 0.5;
+    let falloff = (-(dx * dx + dy * dy) / (2.0 * sigma * sigma)).exp();
+    let albedo = 0.16 + 0.50 * (level.min(4) as f32) / 4.0;
+    (falloff * albedo * breathe).clamp(0.0, 0.9)
 }
 
-/// 画光：运动时是「小头 + 短拖尾」，停下来收成一个小点呼吸。
+/// 远离光源的地方压暗一点，形成明暗对比。
 ///
-/// 之前是一整块半径 8.5 格的大圆，视觉上没有方向，看起来像假的。
-/// 现在头部只有 2.2 格，尾巴沿速度反方向铺 6 段——光往哪走，尾巴就往哪拖。
-fn draw_glow(c: &Card, head: (f32, f32), velocity: (f32, f32), pitch: f32, now: f32) {
-    let speed = (velocity.0 * velocity.0 + velocity.1 * velocity.1).sqrt();
-    if speed < IDLE_SPEED {
-        // 静止：小点呼吸，不再是一大团。
-        let breathe = 0.5 + 0.5 * (now * 1.4).sin();
-        let alpha = (52.0 + 18.0 * breathe) as u8;
-        let radius = pitch * (2.0 + 0.15 * breathe);
-        c.glow(head.0, head.1, radius, Color32::from_white_alpha(alpha));
-        return;
-    }
-    let points = tail_points(head, velocity, TAIL_STEPS, pitch * TAIL_GAP);
-    let count = points.len() as f32;
-    for (index, point) in points.iter().enumerate() {
-        // index 0 是最远的一段，越往后越靠近头部。
-        let depth = index as f32 + 1.0;
-        let nearness = depth / count;
-        let alpha = (70.0 * nearness * nearness).max(8.0) as u8;
-        let radius = pitch * (HEAD_RADIUS - 0.13 * (count - depth + 1.0)).max(0.8);
-        c.glow(point.0, point.1, radius, Color32::from_white_alpha(alpha));
-    }
-    c.glow(head.0, head.1, pitch * HEAD_RADIUS, Color32::from_white_alpha(70));
+/// 只有明没有暗，看着就是「整片都亮」；加上一层很轻的阴影，
+/// 才像是有一束光落在网格上。
+fn shade_amount(dx: f32, dy: f32, pitch: f32, level: u8, breathe: f32) -> f32 {
+    let sigma = pitch * LIGHT_RADIUS * 0.5;
+    let falloff = (-(dx * dx + dy * dy) / (2.0 * sigma * sigma)).exp();
+    let albedo = 0.02 + 0.13 * (level.min(4) as f32) / 4.0;
+    ((1.0 - falloff) * albedo * breathe).clamp(0.0, 0.2)
+}
+
+/// 把颜色朝白色插值，模拟被光照亮。
+fn lighten(color: Color32, amount: f32) -> Color32 {
+    let a = amount.clamp(0.0, 1.0);
+    let channel = |v: u8| (v as f32 + (255.0 - v as f32) * a).round().clamp(0.0, 255.0) as u8;
+    Color32::from_rgb(channel(color.r()), channel(color.g()), channel(color.b()))
+}
+
+/// 把颜色朝黑色压暗，模拟影子。
+fn darken(color: Color32, amount: f32) -> Color32 {
+    let a = (1.0 - amount.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+    let channel = |v: u8| (v as f32 * a).round().clamp(0.0, 255.0) as u8;
+    Color32::from_rgb(channel(color.r()), channel(color.g()), channel(color.b()))
 }
 
 /// 漂浮光点允许活动的矩形范围（左、右、上、下）。
@@ -364,44 +348,41 @@ impl State {
         let target = over_grid.unwrap_or_else(|| eframe::egui::pos2(drift.0, drift.1));
 
         // 平滑追随改成按时间算的指数衰减，帧率高低手感一致。
-        // 追鼠标稍快（8/s），回到漂浮更慢（1.6/s），像被手带着走又自己荡开。
+        // 光要「自然」：追鼠标慢一点（2.6/s，约 1 秒才到位），
+        // 回到漂浮更慢（0.9/s）。太快就成了追着指针跑的手电筒。
         let dt = c.ui.input(|i| i.stable_dt).clamp(0.0, 0.1);
         let rate = if over_grid.is_some() {
-            1.0 - (-dt * 8.0).exp()
+            1.0 - (-dt * 2.6).exp()
         } else {
-            1.0 - (-dt * 1.6).exp()
+            1.0 - (-dt * 0.9).exp()
         };
         let current = self.glow.unwrap_or((target.x, target.y));
         let next = (
             current.0 + (target.x - current.0) * rate,
             current.1 + (target.y - current.1) * rate,
         );
-
-        // 速度：用与上一帧的位移算，再做指数平滑。拖尾的方向由它决定，
-        // 所以「光往哪走，尾巴就往反方向拖」，不是一团没有方向的圆。
-        let dt_speed = c.ui.input(|i| i.stable_dt).clamp(0.001, 0.1);
-        if let Some(prev) = self.glow_prev {
-            let instant = ((next.0 - prev.0) / dt_speed, (next.1 - prev.1) / dt_speed);
-            let k = 1.0 - (-dt_speed * 10.0).exp();
-            self.glow_vel.0 += (instant.0 - self.glow_vel.0) * k;
-            self.glow_vel.1 += (instant.1 - self.glow_vel.1) * k;
-        }
-        self.glow_prev = Some(next);
         self.glow = Some(next);
 
-        // 先画格子，再把光盖上去（径向渐变从中心白到边缘全透明）。
+        // 光的强度做一次很慢的呼吸：6 秒一个来回，幅度只有 ±12%。
+        // 单纯平移太机械，加一点明暗变化才像自然光。
+        let breathe = 0.88 + 0.12 * (now * 1.05).sin();
+
+        // 逐格调亮：光不是盖在网格上的一层白雾，而是把格子本身的颜色提亮。
+        // 这样没有圆形硬边，也不会把空格糊成一片灰。
         for week in 0..weeks {
             for day in 0..7 {
                 let index = week * 7 + day;
                 let Some(record) = calendar.days.get(index) else { break };
                 let x = x0 + week as f32 * pitch;
                 let y = y0 + day as f32 * pitch;
-                c.fill(x, y, cell, cell, 1.2, level_color(record.level, dark));
+                let center = (x + cell * 0.5, y + cell * 0.5);
+                let dx = center.0 - next.0;
+                let dy = center.1 - next.1;
+                let lit = lighten(level_color(record.level, dark), light_amount(dx, dy, pitch, record.level, breathe));
+                let shaded = darken(lit, shade_amount(dx, dy, pitch, record.level, breathe));
+                c.fill(x, y, cell, cell, 1.2, shaded);
             }
         }
-        // 光裁在网格范围内，避免糊到统计行和图例上。
-        let glow_card = c.clipped(x0 - 3.0, y0 - 3.0, grid_w + 6.0, grid_h + 6.0);
-        draw_glow(&glow_card, next, self.glow_vel, pitch, now);
 
         // 整个网格只建**一个**交互区：按鼠标坐标反算是哪一格，只弹一个提示。
         // 之前每帧给 365 个格子各建一个 hit + tooltip，鼠标一移上去就闪退。
@@ -569,26 +550,40 @@ mod tests {
         }
     }
 
-    /// 拖尾必须朝速度的反方向铺开，而且离头越远越淡。
+    /// 光必须是一团没有硬边的软光：中心最亮，往外平滑衰减到 0，
+    /// 而且有贡献的格子比空格更「反光」。
     #[test]
-    fn tail_points_follow_the_opposite_of_motion() {        let head = (100.0, 100.0);
-        // 往右下走 → 尾巴应该都在左上。
-        let points = tail_points(head, (60.0, 30.0), 6, 6.0);
-        assert_eq!(points.len(), 6);
-        for point in &points {
-            assert!(point.0 < head.0, "尾巴应偏左：{point:?}");
-            assert!(point.1 < head.1, "尾巴应偏上：{point:?}");
-        }
-        // 越靠后的点离头越远。
-        let distances: Vec<f32> = points
-            .iter()
-            .map(|p| ((p.0 - head.0).powi(2) + (p.1 - head.1).powi(2)).sqrt())
-            .collect();
-        for index in 1..distances.len() {
-            assert!(distances[index] < distances[index - 1], "距离应从远到近递减：{distances:?}");
-        }
-        // 静止时不画拖尾。
-        assert!(tail_points(head, (0.5, 0.3), 6, 6.0).is_empty());
+    fn light_falls_off_smoothly_and_favours_active_cells() {
+        let pitch = 6.7_f32;
+        let center = light_amount(0.0, 0.0, pitch, 4, 1.0);
+        let near = light_amount(pitch * 2.0, 0.0, pitch, 4, 1.0);
+        let far = light_amount(pitch * 8.0, 0.0, pitch, 4, 1.0);
+        assert!(center > near, "中心应比近处亮：{center} vs {near}");
+        assert!(near > far, "近处应比远处亮：{near} vs {far}");
+        assert!(far < 0.02, "八格之外应基本没有光：{far}");
+        // 没有硬边：不会在某个半径突然截断。
+        let edge = light_amount(pitch * LIGHT_RADIUS * 0.5, 0.0, pitch, 4, 1.0);
+        assert!(edge > 0.0 && edge < center * 0.7, "边缘应是渐隐而不是硬切：{edge}");
+
+        // 同样的位置，空格反光远小于满档格。
+        let empty = light_amount(pitch, 0.0, pitch, 0, 1.0);
+        let full = light_amount(pitch, 0.0, pitch, 4, 1.0);
+        assert!(empty < full * 0.5, "空格不该被照得和有贡献的格子一样亮：{empty} vs {full}");
+
+        // 呼吸只影响强弱，不改变形状。
+        assert!(light_amount(0.0, 0.0, pitch, 4, 0.88) < light_amount(0.0, 0.0, pitch, 4, 1.0));
+    }
+
+    /// 提亮是把颜色朝白色插值，不是叠一层白。
+    #[test]
+    fn lighten_moves_towards_white() {
+        let base = Color32::from_rgb(11, 95, 53);
+        let lit = lighten(base, 0.5);
+        assert!(lit.r() > base.r() && lit.g() > base.g() && lit.b() > base.b());
+        // amount = 0 时原样返回。
+        assert_eq!(lighten(base, 0.0), base);
+        // amount = 1 时是纯白。
+        assert_eq!(lighten(base, 1.0), Color32::from_rgb(255, 255, 255));
     }
 
     #[test]

@@ -12770,7 +12770,7 @@ fn contrib_page_gallery(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     let dest=std::path::PathBuf::from(std::env::var_os("DAOZAI_CONTRIB_PREVIEW").expect("需指定预览目录"));
     std::fs::create_dir_all(&dest).unwrap();
-    for (name,pointer) in [("contrib-glow",Some((31.0+24.0*6.7,66.0+3.0*6.7))),("contrib-pick",Some((31.0+10.0*6.7,66.0+2.0*6.7)))] {
+    for (name,pointer) in [("contrib-idle",None),("contrib-glow",Some((31.0+24.0*6.7,66.0+3.0*6.7))),("contrib-pick",Some((31.0+10.0*6.7,66.0+2.0*6.7)))] {
         let mut h=H::new();
         h.ctx.set_pixels_per_point(2.0);
         h.app.settings.pet=false;
