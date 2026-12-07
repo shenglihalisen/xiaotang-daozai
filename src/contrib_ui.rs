@@ -155,7 +155,8 @@ fn proxy() -> Option<String> {
 /// 与 GitHub 网页一致的五档绿；浅色主题换成 GitHub 的浅色档。
 fn level_color(level: u8, dark: bool) -> Color32 {
     let hex = match (level, dark) {
-        (0, true) => 0x161b22,
+        // 没有贡献的格子用纯黑：岛体本身就是黑的，深灰小方块看着像一层脏的网格。
+        (0, true) => 0x000000,
         (1, true) => 0x0e4429,
         (2, true) => 0x006d32,
         (3, true) => 0x26a641,
@@ -165,7 +166,7 @@ fn level_color(level: u8, dark: bool) -> Color32 {
         (2, false) => 0x40c463,
         (3, false) => 0x30a14e,
         (4, _) => 0x216e39,
-        (_, true) => 0x161b22,
+        (_, true) => 0x000000,
         (_, false) => 0xebedf0,
     };
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
@@ -410,6 +411,11 @@ impl State {
         for level in 0..=4 {
             let x = x0 + 24.0 + level as f32 * 11.0;
             c.fill(x, legend_y + 1.0, 8.0, 8.0, 1.2, level_color(level, dark));
+            // 第 0 档在深色主题下是纯黑，和背景同色；描一圈极淡的边，
+            // 否则图例第一格会像缺了一块。
+            if level == 0 && dark {
+                c.stroke(x, legend_y + 1.0, 8.0, 8.0, 1.2, 0.6, Color32::from_gray(56));
+            }
         }
         c.text(x0 + 82.0, legend_y, crate::tr!("多", "More"), 9.5, W::Regular, theme::GRAY, H::Left);
         if let Some(at) = self.last_success {
