@@ -3597,6 +3597,13 @@ impl App {
                                 let account=self.mail.accounts[i].clone();
                                 if let Err(error)=account.endpoint(){
                                     self.mail.note=error;
+                                }else if account.oauth_account(){
+                                    // OAuth 账号没有密码：令牌在凭据管理器里，由 credential() 自己取。
+                                    // 这里以前走 secrets::load()，必然报「没有保存授权码」。
+                                    match crate::mail::net::credential(&account){
+                                        Ok(token)=>{self.mail.testing=Some(account.email.clone());self.mail.note=crate::tr!("{}：正在测试连接…", "{}: Testing connection…";account.email);self.pending.push(Cmd::MailTest(account,token));}
+                                        Err(e)=>self.mail.note=format!("{}：{e}",account.email),
+                                    }
                                 }else{
                                 match crate::mail::secrets::load(&account.credential_key()){
                                     Ok(pass)=>{self.mail.testing=Some(account.email.clone());self.mail.note=crate::tr!("{}：正在测试连接…", "{}: Testing connection…";account.email);self.pending.push(Cmd::MailTest(account,pass));}
@@ -3667,6 +3674,17 @@ impl App {
                                     let email = target.email.clone();
                                     if !email.contains('@'){self.mail.note=crate::tr!("请先填邮箱地址", "Enter an email address.").into();}
                                     else if let Err(error)=target.endpoint(){self.mail.note=error;}
+                                    else if target.oauth_account() {
+                                        // 已授权的微软账号：令牌在凭据管理器里，不需要也不该填授权码。
+                                        match crate::mail::net::credential(&target){
+                                            Ok(_)=>{
+                                                if let Some(slot)=self.mail.accounts.iter_mut().find(|a|a.email.eq_ignore_ascii_case(&email)){*slot=target;}else{self.mail.accounts.push(target);}
+                                                self.mail.note=crate::tr!("{email}：已保存，正在连接…", "{email}: Saved. Connecting…";);
+                                                self.mail_accounts_changed();
+                                            }
+                                            Err(e)=>self.mail.note=e,
+                                        }
+                                    }
                                     else if self.mail.form.password.is_empty(){self.mail.note=crate::tr!("请先填授权码（不是邮箱登录密码）", "Enter an app password or authorization code.").into();}
                                     else if test {
                                         self.mail.testing=Some(email.clone());

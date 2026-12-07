@@ -137,3 +137,28 @@ fn compose_panel_uses_more_height_than_the_plain_mail_page() {
     assert!(composing>plain,"写信面板要比普通邮件页高，否则正文没地方写");
     assert_eq!(composing,236.0);
 }
+
+#[test]
+fn oauth_account_does_not_demand_an_app_password() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    let email="oauth-test@outlook.com";
+    // 造一个已授权的微软账号：账号表 + OAuth 名单都有它。
+    h.app.mail.accounts.push(Account{
+        email:email.into(),provider:Provider::Microsoft,custom:None,enabled:true,use_windows_proxy:false,
+    });
+    h.app.settings.outlook_oauth_accounts.push(email.into());
+    h.app.settings.save();
+
+    let account=&h.app.mail.accounts[0];
+    // 关键：已授权账号的 endpoint() 必须放行，而不是报「需要 OAuth」。
+    assert!(account.oauth_account(),"应识别为 OAuth 账号");
+    assert!(account.endpoint().is_ok(),"已授权的微软账号 endpoint 应可用");
+
+    // 没有授权码也不该要求填：credential() 走令牌路径，缺令牌时报的是令牌相关的错，
+    // 不是「请先填授权码」。
+    let error=crate::mail::net::credential(account).unwrap_err();
+    assert!(error.contains("授权令牌")||error.contains("token")||error.contains("Outlook"),
+        "缺令牌时应提示重新登录，而不是要求填授权码：{error}");
+    assert!(!error.contains("请先填授权码"),"OAuth 账号不该被要求填授权码：{error}");
+}
