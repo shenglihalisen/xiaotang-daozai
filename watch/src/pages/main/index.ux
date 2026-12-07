@@ -1,8 +1,22 @@
 <template>
   <div class="app">
 
+    <!-- ============ 正在找电脑 ============ -->
+    <div class="pair" if="{{searching}}">
+      <text class="pair-title">岛仔</text>
+      <text class="pair-hint">{{searchText}}</text>
+      <text class="search-note">和电脑连同一个 Wi-Fi</text>
+    </div>
+
+    <!-- ============ 没找到电脑 ============ -->
+    <div class="pair" if="{{searchFailed}}">
+      <text class="pair-title">没找到电脑</text>
+      <text class="pair-hint">确认岛仔开着、手表和电脑在同一个 Wi-Fi</text>
+      <input class="search-retry" type="button" value="重新找" onclick="retryDiscovery"></input>
+    </div>
+
     <!-- ============ 未配对：数字键盘输 6 位码 ============ -->
-    <div class="pair" if="{{!paired}}">
+    <div class="pair" if="{{!paired && !searching && !searchFailed}}">
       <text class="pair-title">岛仔 · 配对</text>
       <text class="pair-hint" if="{{message}}">{{message}}</text>
 
@@ -199,6 +213,24 @@
   color: #16171b;
   font-size: 28px;
   font-weight: bold;
+}
+/* 找电脑：说明文字 + 重试按钮 */
+.search-note {
+  color: #61666d;
+  font-size: 14px;
+  margin-top: 160px;
+  width: 388px;
+  text-align: center;
+}
+.search-retry {
+  width: 200px;
+  height: 64px;
+  margin-top: 120px;
+  background-color: #e9a63c;
+  color: #16171b;
+  font-size: 24px;
+  font-weight: bold;
+  border-radius: 32px;
 }
 
 /* ── 主屏 ─────────────────────────────────── */
@@ -479,6 +511,12 @@ export default {
   private: {
     host: '',
     paired: false,
+    searching: true,
+    searchFailed: false,
+    searchText: '正在找电脑…',
+    // 连续几次连不上就重新找地址（PC 换了 IP 的情况）。
+    failCount: 0,
+    relinking: false,
     code: '',
     message: '',
     page: 0,
@@ -507,13 +545,43 @@ export default {
   },
 
   onInit() {
-    this.host = api.host()
-    const self = this
-    api.loadToken().then((token) => {
-      self.paired = token !== ''
-      if (self.paired) self.startPolling()
-    })
     this.syncCodeCells()
+    this.startDiscovery()
+  },
+
+  /**
+   * 找电脑。地址不写死：Vela 没有 UDP，所以按「上次地址 → <电脑名>.local →
+   * 上次网段 → 常见网段」的顺序找（细节在 common/discovery.js）。
+   * `wide` 为真时才扫全部常见网段（慢），留给用户点「重新找」。
+   */
+  startDiscovery(wide) {
+    const self = this
+    this.searching = true
+    this.searchFailed = false
+    this.searchText = '正在找电脑…'
+    api.findPC((text) => {
+      self.searchText = text
+    }, wide === true).then((result) => {
+      self.searching = false
+      if (!result) {
+        self.searchFailed = true
+        return
+      }
+      self.host = result.host
+      self.failCount = 0
+      if (result.info && result.info.enabled === false) {
+        self.message = '电脑上把手表通道打开'
+      }
+      api.loadToken().then((token) => {
+        self.paired = token !== ''
+        if (self.paired) self.startPolling()
+      })
+    })
+  },
+
+  /** 「重新找」按钮：这次扫全部常见网段。 */
+  retryDiscovery() {
+    this.startDiscovery(true)
   },
 
   onShow() {
@@ -589,8 +657,22 @@ export default {
             self.message = '需要重新配对'
             return
           }
+          if (result.status === 0) {
+            // 网络层失败：可能是电脑换了 IP。连着三次就悄悄重新找一遍，
+            // 找到新地址继续轮询，不打扰界面。
+            self.failCount = (self.failCount || 0) + 1
+            if (self.failCount >= 3 && !self.relinking) {
+              self.relinking = true
+              api.findPC().then((found) => {
+                self.relinking = false
+                self.failCount = 0
+                if (found) self.host = found.host
+              })
+            }
+          }
         } else {
           self.online = true
+          self.failCount = 0
           self.applyState(result.data)
         }
         self.reportBattery()

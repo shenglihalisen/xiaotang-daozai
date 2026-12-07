@@ -146,6 +146,14 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// 电脑名，给 `/w/find` 用：手表同时发现多台时能分清是哪台。
+fn host_name() -> String {
+    std::env::var("COMPUTERNAME")
+        .ok()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| "daozai".to_string())
+}
+
 /// 32 字节系统随机数，转成 64 位十六进制。
 fn random_token() -> String {
     #[cfg(windows)]
@@ -282,6 +290,18 @@ fn handle(request: &Request, service: &Service) -> (u16, Value) {
     }
     if request.path == "/w/pair" {
         return pair(request, service);
+    }
+    // 发现端点：**不需要令牌**，只报「我是岛仔、我叫什么、通道开没开」。
+    // 手表扫网段时靠它认出哪台是电脑，不能要求先有令牌——那会变成先有鸡还是先有蛋。
+    if request.path == "/w/find" {
+        return (200, json!({
+            "ok": true,
+            "app": "daozai",
+            "name": host_name(),
+            "version": env!("CARGO_PKG_VERSION"),
+            "port": PORT,
+            "enabled": service.enabled.load(Ordering::Relaxed),
+        }));
     }
     if !service.enabled.load(Ordering::Relaxed) {
         return (403, json!({"ok": false, "error": "岛仔的手表通道没开"}));
@@ -533,6 +553,57 @@ mod tests {
         assert!(constant_eq("abc123", "abc123"));
         assert!(!constant_eq("abc123", "abc124"));
         assert!(!constant_eq("abc", "abc123"));
+    }
+
+    /// 发现端点必须**不需要令牌**：手表还没配上对的时候也要能认出电脑。
+    #[test]
+    fn find_endpoint_answers_without_a_token() {
+        let service = Arc::new(Service {
+            token: "secret-token".into(),
+            code: Mutex::new("246810".into()),
+            enabled: AtomicBool::new(true),
+            hits: Mutex::new(HashMap::new()),
+            media: crate::smtc::shared(),
+            battery: Mutex::new(None),
+        });
+        let request = Request {
+            path: "/w/find".into(),
+            body: Vec::new(),
+            auth: String::new(), // 没有令牌
+            peer: "192.168.5.9:5555".parse().unwrap(),
+        };
+        let (status, body) = handle(&request, &service);
+        assert_eq!(status, 200, "发现端点不该要求令牌");
+        assert_eq!(body["ok"], true);
+        assert_eq!(body["app"], "daozai");
+        assert_eq!(body["port"], PORT);
+        assert_eq!(body["enabled"], true, "通道开着要如实上报");
+        assert!(body["name"].as_str().is_some_and(|name| !name.is_empty()));
+        // 不能把令牌漏出去。
+        assert!(!body.to_string().contains("secret-token"));
+    }
+
+    /// 通道没开时，发现端点仍然要回答——但要说明「没开」，
+    /// 这样手表能给出「电脑上把通道打开」而不是「找不到电脑」。
+    #[test]
+    fn find_endpoint_reports_a_disabled_channel() {
+        let service = Arc::new(Service {
+            token: "t".into(),
+            code: Mutex::new("246810".into()),
+            enabled: AtomicBool::new(false),
+            hits: Mutex::new(HashMap::new()),
+            media: crate::smtc::shared(),
+            battery: Mutex::new(None),
+        });
+        let request = Request {
+            path: "/w/find".into(),
+            body: Vec::new(),
+            auth: String::new(),
+            peer: "192.168.5.9:5555".parse().unwrap(),
+        };
+        let (status, body) = handle(&request, &service);
+        assert_eq!(status, 200);
+        assert_eq!(body["enabled"], false);
     }
 
     #[test]

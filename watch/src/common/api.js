@@ -1,22 +1,61 @@
 /**
- * 和岛仔手表通道说话的最小封装：配对、取状态、发指令。
+ * 和岛仔手表通道说话的最小封装：找电脑、配对、取状态、发指令。
  *
- * 令牌存在 @system.storage 里，配对成功后才有；没有令牌时只有 /w/pair 可用。
+ * 地址不写死：由 `discovery.js` 找到之后存进 @system.storage，
+ * 这里只负责记住「当前用哪个地址」并拼路由。
+ * 令牌同样存在 @system.storage，配对成功后才有；没有令牌时只有 /w/find 和 /w/pair 可用。
  */
 import fetch from '@system.fetch'
 import storage from '@system.storage'
 import config from './config.js'
+import * as discovery from './discovery.js'
 
 const TOKEN_KEY = 'daozai.watch.token'
 
 let token = ''
+let host = ''
 
-export function host() {
-  return config.host
+export function currentHost() {
+  return host
 }
 
 export function hasToken() {
   return token !== ''
+}
+
+/** 换一个地址（发现成功后调用），同时写进存储。 */
+export function useHost(value) {
+  host = value
+  discovery.remember({ host: value })
+}
+
+/** 从本地存储读回上次的地址；没有就留空，界面会进入「找电脑」。 */
+export function restoreHost() {
+  return discovery.loadHost().then((value) => {
+    host = value || ''
+    return host
+  })
+}
+
+/**
+ * 找电脑。找到后自动把地址设为当前地址。
+ * `wide` 为真时连常见网段一起扫（慢，留给「重新找」）。
+ * resolve `{ host, info }` 或 null。
+ */
+export function findPC(onProgress, wide) {
+  return discovery.discover(onProgress, wide).then((result) => {
+    if (result && result.host) {
+      host = result.host
+      discovery.remember(result)
+    }
+    return result
+  })
+}
+
+/** 忘掉地址（换网络/重新找时用）。 */
+export function forgetHost() {
+  host = ''
+  discovery.clearHost()
 }
 
 /** 从本地存储读令牌；没有就留空（界面会落到配对屏）。 */
@@ -52,10 +91,14 @@ export function clearToken() {
  */
 function post(route, body, withToken) {
   return new Promise((resolve) => {
+    if (!host) {
+      resolve({ ok: false, status: 0, data: null, reason: '还没找到电脑' })
+      return
+    }
     const header = { 'Content-Type': 'application/json' }
     if (withToken && token) header.Authorization = 'Bearer ' + token
     fetch.fetch({
-      url: config.host + route,
+      url: host + route,
       method: 'POST',
       data: JSON.stringify(body || {}),
       header,
@@ -115,8 +158,12 @@ export function volume(body) {
 
 // 页面里用默认导入（`import api from ...`），这里给一个聚合出口。
 export default {
-  host,
+  currentHost,
   hasToken,
+  restoreHost,
+  findPC,
+  useHost,
+  forgetHost,
   loadToken,
   clearToken,
   pair,
