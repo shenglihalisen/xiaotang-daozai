@@ -12,6 +12,8 @@ pub mod watch;
 /// 手表当翻页器：白名单导航键注入前台窗口。
 #[cfg(windows)]
 pub mod keys;
+/// 音频输出设备：枚举与切换默认输出。
+pub mod audio_out;
 pub mod mail_oauth;
 pub mod mail_send;
 pub mod mail_compose;

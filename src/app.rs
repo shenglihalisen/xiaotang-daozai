@@ -1118,6 +1118,8 @@ pub struct App {
     pub(crate) dt: f32,
     /// 上次把待办/日程快照同步给手表通道的时刻。5 秒一次，不必每帧。
     watch_snapshot_at: f64,
+    /// 「稍后提醒」：到点后重新弹一次会议提醒。只记一场。
+    pub(crate) meeting_snooze: Option<(crate::mail::Meeting, String, f64)>,
     pub(crate) today: String,
     pub(crate) current_hour: usize,
     pub(crate) cursor_local: Option<Pos2>,
@@ -1353,6 +1355,7 @@ impl App {
             t: 0.0,
             dt: 0.0,
             watch_snapshot_at: 0.0,
+            meeting_snooze: None,
             today: String::new(), current_hour: 0,
             cursor_local: None,
             started: false,
@@ -1410,6 +1413,35 @@ impl App {
             self.show_page(MAIL_PAGE);
             ctx.request_repaint();
         }
+    }
+
+    /// 从邮件里找这场会议的入会链接。
+    ///
+    /// 只认常见会议服务的域名，避免把邮件里随便一个链接当「入会」打开。
+    pub(crate) fn meeting_join_link(&self, meeting: &crate::mail::Meeting) -> Option<String> {
+        const HOSTS: [&str; 8] = [
+            "zoom.us",
+            "teams.microsoft.com",
+            "meeting.tencent.com",
+            "voovmeeting.com",
+            "feishu.cn",
+            "larksuite.com",
+            "webex.com",
+            "meet.google.com",
+        ];
+        let item = self.mail.recent.iter().find(|item| {
+            item.meeting
+                .as_ref()
+                .is_some_and(|other| other.uid == meeting.uid && other.start == meeting.start)
+        })?;
+        item.links.iter().find_map(|link| {
+            let lower = link.url.to_ascii_lowercase();
+            if HOSTS.iter().any(|host| lower.contains(host)) {
+                crate::mail::web_url(&link.url)
+            } else {
+                None
+            }
+        })
     }
 
     /// 给手表用的「今天」快照：待办最多 6 条，日程最多 6 条。
@@ -5384,6 +5416,13 @@ impl App {
         for (key, meeting, source, page) in picks {
             self.mail.fired.insert(key);
             self.meeting_alert(meeting, source, page);
+        }
+        // 「稍后」到点：重新弹一次。不走 fired 去重——那是给「首次提醒」用的。
+        if let Some((meeting, source, at)) = self.meeting_snooze.clone() {
+            if self.t >= at {
+                self.meeting_snooze = None;
+                self.meeting_alert(meeting, source, CALENDAR_PAGE);
+            }
         }
         self.water_ring.target = self.water.percent() / 100.0;
         self.water_ring.step(dt);

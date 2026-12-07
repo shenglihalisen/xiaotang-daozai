@@ -7915,7 +7915,7 @@ fn meeting_notice_prioritizes_the_start_time_and_keeps_actions_aligned(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     for ppp in [1.0,1.25,1.5,2.0]{
         let mut h=H::new();h.ctx.set_pixels_per_point(ppp);h.app.settings.pet=false;
-        let start=chrono::Local::now()+chrono::Duration::minutes(10);
+        let start=chrono::Local::now()+chrono::Duration::minutes(15);
         h.app.meeting_alert(crate::mail::Meeting{ all_day:false,title:"产品评审".into(),start:start.timestamp(),end:None,at:start.format("%m-%d %H:%M").to_string(),uid:"meeting-layout".into()},"邮件 · product-and-design-team@company-example.com".into(),7);
         for _ in 0..90{h.frame(vec![]);}
         h.click_notice_badge();
@@ -12820,4 +12820,25 @@ fn contrib_page_gallery(){
         let image=image::RgbaImage::from_raw(raster.w as u32,raster.h as u32,rgba).unwrap();
         image::imageops::crop_imm(&image,((WIN_W-crate::app::PW)/2.0*ppp-12.0) as u32,0,((crate::app::PW+12.0)*ppp+12.0) as u32,((crate::app::PH+140.0)*ppp+12.0) as u32).to_image().save(dest.join(format!("{name}.png"))).unwrap();
     }
+}
+
+#[test]
+fn meeting_join_link_only_accepts_known_conference_providers(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    let meeting=crate::mail::Meeting{all_day:false,title:"产品评审".into(),start:1_800_000_000,end:None,at:String::new(),uid:"join-1".into()};
+    let mut item=crate::mail::Item{
+        account:"a@b.com".into(),from:"x@y.com".into(),subject:"邀请".into(),time:"09:41".into(),
+        code:None,received_unix:None,summary:"正文".into(),html:String::new().into(),links:vec![
+            crate::mail::Link{label:"文档".into(),url:"https://example.com/doc".into()},
+            crate::mail::Link{label:"入会".into(),url:"https://meeting.tencent.com/dm/abc".into()},
+        ],meeting:Some(meeting.clone()),uid:1,
+    };
+    item.meeting=Some(meeting.clone());
+    h.app.mail.recent.push(item);
+    assert_eq!(h.app.meeting_join_link(&meeting).as_deref(),Some("https://meeting.tencent.com/dm/abc"),
+        "应挑出腾讯会议链接，而不是随便一个链接");
+    // 换一个 uid 就找不到对应邮件。
+    let other=crate::mail::Meeting{uid:"join-2".into(),..meeting.clone()};
+    assert!(h.app.meeting_join_link(&other).is_none());
 }

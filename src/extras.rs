@@ -767,13 +767,14 @@ impl App {
             }
             return;
         }
-        if let Some((meeting,_))=&a.meeting {
+        if let Some((meeting,source))=&a.meeting {
             let secondary=Color32::from_gray(174);
             notice_icon(&nc.scaled(34.0,46.0,36.0/28.0),34.0,46.0,a);
             let now=chrono::Local::now();
             let start=chrono::DateTime::from_timestamp(meeting.start,0).unwrap().with_timezone(&chrono::Local);
             let left=meeting.start-now.timestamp();
-            let countdown=if left>0 {crate::tr!("{} 分钟后", "In {} min";(left+59)/60)}else{crate::tr!("正在开始", "Starting").into()};
+            // 十分钟以内精确到秒，再远就只说分钟——秒级跳动在远期没意义还费眼。
+            let countdown = meeting_countdown(left);
             let countdown_width=nc.text_w(&countdown,10.5,W::Semibold)+16.0;
             let countdown_x=344.0-countdown_width;
             nc.centered_text(64.0,33.0,&start.format("%H:%M").to_string(),30.0,W::Semibold,theme::WHITE,H::Left);
@@ -784,18 +785,32 @@ impl App {
             nc.clipped(64.0,52.0,280.0,24.0).centered_text(64.0-offset,64.0,&meeting.title,size::TITLE,W::Semibold,theme::WHITE,H::Left);
             nc.seg((16.0,84.0),(344.0,84.0),0.6,Color32::from_gray(36));
             let date=format!("{}{}",if start.date_naive()==now.date_naive(){crate::tr!("今天 · ", "Today · ")}else{""},start.format(crate::tr!("%-m月%-d日", "%b %-d")));
-            nc.centered_text(16.0,110.0,&date,11.0,W::Regular,secondary,H::Left);
-            let (dismiss,dc)=crate::paint::capsule(&nc,188.0,98.0,72.0,24.0,"meeting-dismiss",Color32::from_gray(32),Color32::from_gray(48));
-            dc.centered_text(224.0,110.0,crate::tr!("关闭", "Dismiss"),10.5,W::Semibold,theme::WHITE,H::Center);
+            nc.centered_text(16.0,110.0,&nc.fit(&date,10.5,W::Regular,72.0),10.5,W::Regular,secondary,H::Left);
+            // 稍后：3 分钟后再弹一次。
+            let (snooze,sc)=crate::paint::capsule(&nc,92.0,98.0,64.0,24.0,"meeting-snooze",Color32::from_gray(32),Color32::from_gray(48));
+            sc.centered_text(124.0,110.0,crate::tr!("稍后", "Snooze"),10.0,W::Semibold,theme::WHITE,H::Center);
+            if snooze.on_hover_text(crate::tr!("3 分钟后再提醒一次", "Remind me again in 3 minutes")).clicked(){
+                self.meeting_snooze=Some((meeting.clone(),source.clone(),self.t+180.0));
+                self.notice=None;
+                return;
+            }
+            // 有入会链接就直接入会，没有就回日历看详情。放在最右边（主操作）。
+            let join=self.meeting_join_link(meeting);
+            let action_label=if join.is_some(){crate::tr!("入会", "Join")}else{crate::tr!("查看", "View")};
+            let (dismiss,dc)=crate::paint::capsule(&nc,164.0,98.0,80.0,24.0,"meeting-dismiss",Color32::from_gray(32),Color32::from_gray(48));
+            dc.centered_text(204.0,110.0,crate::tr!("关闭", "Dismiss"),10.0,W::Semibold,theme::WHITE,H::Center);
             if dismiss.on_hover_text(crate::tr!("关闭本次提醒，日程仍保留", "Dismiss this alert and keep the event")).clicked(){
                 self.notice=None;
                 return;
             }
-            let (button,bc)=crate::paint::capsule(&nc,272.0,98.0,72.0,24.0,"meeting-action",Color32::from_gray(42),Color32::from_gray(56));
-            bc.centered_text(308.0,110.0,crate::tr!("查看", "View"),10.5,W::Semibold,theme::WHITE,H::Center);
+            let (button,bc)=crate::paint::capsule(&nc,252.0,98.0,92.0,24.0,"meeting-action",Color32::from_gray(42),Color32::from_gray(56));
+            bc.centered_text(298.0,110.0,action_label,10.0,W::Semibold,theme::WHITE,H::Center);
             if button.clicked() {
                 self.notice=None;
-                self.open_calendar(Some(meeting.clone()));
+                match join {
+                    Some(url)=>{let _=crate::mail_oauth::open_browser(&url);}
+                    None=>self.open_calendar(Some(meeting.clone())),
+                }
             }
             return;
         }
@@ -3295,6 +3310,24 @@ impl App {
                             settings_label(ui,crate::tr!("音量", "Volume"));
                             settings_card(ui,|ui|{
                                 setting_row(ui,crate::tr!("统一音量", "Unified Volume"),crate::tr!("音乐应用音量固定 100%，岛上的音量条直接调系统主音量。蓝牙耳机或音箱自带的音量与系统共用同一个数字，不再出现「岛上调了没反应」。", "The music app stays at 100%, so the island's volume slider drives the system volume directly. Bluetooth headsets and speakers share the same number instead of drifting apart."),&mut self.settings.unified_volume);
+                                ui.separator();
+                                // 输出设备：点一下切系统默认播放设备。
+                                ui.label(egui::RichText::new(crate::tr!("输出设备", "Output Device")).size(13.0));
+                                let mut switch_to: Option<String> = None;
+                                for device in crate::audio_out::devices_cached() {
+                                    if ui.selectable_label(device.is_default, device.label()).clicked() && !device.is_default {
+                                        switch_to = Some(device.id.clone());
+                                    }
+                                }
+                                if let Some(id) = switch_to {
+                                    if !crate::audio_out::set_default(&id) {
+                                        let title: String = crate::tr!("输出设备", "Output Device").into();
+                                        let body: String = crate::tr!("切换失败", "Switch failed").into();
+                                        self.alert(title, body, 0, false);
+                                    }
+                                    ui.ctx().request_repaint();
+                                }
+                                settings_hint(ui,crate::tr!("只切默认播放设备，不动「通信设备」——开会时那一套是单独的角色。", "Only the default playback device changes; the communications role is left alone so calls keep working."));
                             });
                         });
                     }
@@ -3982,4 +4015,39 @@ fn support_codes_are_cropped_small_and_released_when_hidden(){
     release_support_codes(&ctx);
     let _=ctx.run(Default::default(),|_|{});
     assert_eq!(ctx.tex_manager().read().allocated().filter(|(_,meta)|meta.name=="qr").count(),0,"收起后应释放收款码贴图");
+}
+
+/// 会议倒计时的文案。
+///
+/// 十分钟以内精确到秒（`4:32 后`），再远只说分钟（`45 分钟后`）——
+/// 秒级跳动在远期没意义，还费眼。已开始就显示「正在开始」。
+pub(crate) fn meeting_countdown(left: i64) -> String {
+    if left <= 0 {
+        return crate::tr!("正在开始", "Starting").into();
+    }
+    if left >= 600 {
+        return crate::tr!("{} 分钟后", "In {} min"; (left + 59) / 60).to_string();
+    }
+    format!("{}:{:02} 后", left / 60, left % 60)
+}
+
+#[cfg(test)]
+mod meeting_countdown_tests {
+    use super::*;
+
+    #[test]
+    fn countdown_switches_from_minutes_to_seconds() {
+        assert_eq!(meeting_countdown(3600), "60 分钟后");
+        assert_eq!(meeting_countdown(600), "10 分钟后");
+        // 599 秒开始走秒：9:59
+        assert_eq!(meeting_countdown(599), "9:59 后");
+        assert_eq!(meeting_countdown(272), "4:32 后");
+        assert_eq!(meeting_countdown(59), "0:59 后");
+    }
+
+    #[test]
+    fn countdown_reports_started_at_or_after_zero() {
+        assert_eq!(meeting_countdown(0), "正在开始");
+        assert_eq!(meeting_countdown(-60), "正在开始");
+    }
 }
