@@ -1380,21 +1380,22 @@ impl App {
                 if c.hit(x,33.0,width,19.0,id).on_hover_text(crate::tr!("当前加载的最近邮件", "Recent emails loaded on this device")).clicked(){self.mail.manage.unread_only=id=="mail-unread";}
             }
             c.text(307.0,46.0,if self.settings.mail_sync_operations{crate::tr!("同步", "Synced")}else{crate::tr!("仅本机", "Local only")},8.0,W::Regular,theme::DIM,H::Center);
-            // 写信入口：点一下就在岛里写，不弹窗口。
-            let write=c.hit(352.0,33.0,24.0,19.0,"mail-compose-open").on_hover_text(crate::tr!("在岛上写信", "Write here"));
-            c.text(364.0,46.0,crate::tr!("写信", "Write"),9.5,W::Semibold,if write.hovered(){theme::WHITE}else{theme::BLUE},H::Center);
-            if write.clicked(){self.mail_compose_begin();}
             let scope_ready = extension.is_none() || (selected.is_some() && start.is_none());
             let ready=scope_ready&&self.mail.accounts.iter().any(|a|a.enabled
                 && selected.as_ref().is_none_or(|email| a.email.eq_ignore_ascii_case(email))
                 && self.mail_ready(&a.email,Folder::Inbox));
-            c.text(375.0,47.0,crate::tr!("全部已读", "Read all"),10.0,W::Regular,if ready{theme::BLUE}else{theme::DIM},H::Right);
+            // 写信入口放右上角（原来这里放「全部已读」，两者会撞在一起）。
+            let write=c.hit(325.0,33.0,53.0,19.0,"mail-compose-open").on_hover_text(crate::tr!("在岛上写信", "Write here"));
+            c.text(375.0,47.0,crate::tr!("写信", "Write"),10.0,W::Semibold,if write.hovered(){theme::WHITE}else{theme::BLUE},H::Right);
+            if write.clicked(){self.mail_compose_begin();}
+            // 「全部已读」挪到列表底部那一行，和回收站图标一起。
             let hint = if extension.is_some() && start.is_some() {crate::tr!("有日期筛选时不支持批量标记，请逐封操作", "With a date filter, mark each email individually")}
                 else if extension.is_some() && selected.is_none() {crate::tr!("请先选择具体邮箱", "Select an email account first")}
                 else if extension.is_some() && self.settings.mail_sync_operations {crate::tr!("将当前邮箱的未读邮件全部标为已读，并同步到邮箱", "Mark all messages in this account as read and sync to the server")}
                 else if self.settings.mail_sync_operations {crate::tr!("将已连接邮箱的未读邮件全部标为已读", "Mark all connected accounts as read")}
                 else {crate::tr!("仅将当前范围内岛仔已加载的邮件标为已读，不更改邮箱", "Mark loaded messages in this view as read on this device")};
-            if c.hit(325.0,33.0,53.0,19.0,"mail-read-all").on_hover_text(hint).clicked()&&ready{
+            c.text(342.0,134.0,crate::tr!("全部已读", "Read all"),9.5,W::Regular,if ready{theme::BLUE}else{theme::DIM},H::Right);
+            if c.hit(286.0,123.0,58.0,16.0,"mail-read-all").on_hover_text(hint).clicked()&&ready{
                 self.mail_manage_request(selected.as_deref(),Folder::Inbox,Action::ReadAll);
             }
         }

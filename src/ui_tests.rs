@@ -11172,7 +11172,7 @@ fn managed_mail_actions_wait_for_the_server_and_batch_read_is_explicit(){
     assert_eq!(h.app.mail.recent.len(),3,"服务器确认前不能丢掉邮件");
     h.app.mail_managed(Completed{request,result:Err("服务器拒绝操作".into())});assert_eq!(h.app.mail.recent.len(),3);
     for snapshot in h.app.mail.manage.data.values_mut(){for (_,seen) in &mut snapshot.entries{*seen=true;}}
-    h.frame(vec![]);h.cmds.clear();h.click(H::local(350.0,43.0));
+    h.frame(vec![]);h.cmds.clear();h.click(H::local(315.0,130.0));
     assert!(h.cmds.iter().any(|c|matches!(c,crate::app::Cmd::MailManage(r)if r.action==Action::ReadAll)),"即使最近邮件已读，也应能处理邮箱中更早的未读邮件");
 }
 
