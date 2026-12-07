@@ -667,6 +667,33 @@ pub(crate) struct MailState {
     pub bell_at: Option<f64>,
     /// 已经提醒过的会议，键是 `UID + DTSTART`（邮件和日历两条来源共用）。
     pub fired: std::collections::HashSet<String>,
+    /// 岛内写信面板的状态；`None` 表示没在写。
+    pub compose: Option<Box<MailCompose>>,
+}
+
+/// 岛内写信：直接画在岛体里，不再弹独立窗口。
+///
+/// 取舍：
+/// - 收件人、主题、正文三个字段轮流聚焦，岛只有 419×140，一次只放得下一行输入。
+/// - 正文用多行输入框，靠 ScrollArea 滚动；岛上放得下的行数有限，长文靠滚。
+/// - 发送在后台线程，界面不卡；凭据只在发送线程里取。
+/// - 草稿复用 `mail_compose` 的落盘逻辑，关岛/崩溃都不丢，发送成功才清。
+#[derive(Default)]
+pub(crate) struct MailCompose {
+    pub to: String,
+    pub subject: String,
+    pub body: String,
+    /// 当前聚焦的字段：0 收件人、1 主题、2 正文。
+    pub focus: u8,
+    pub sending: bool,
+    pub note: String,
+    pub ok: bool,
+    /// 第一次点发送时置真，再点一次才真的发，避免误触。
+    pub confirm: bool,
+    pub rx: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    /// 需要把焦点送到 `focus` 指定的字段。只在打开面板和 Tab 切换时置真，
+    /// 用完就清 —— 否则用户点到岛外，面板会每帧把焦点抢回来。
+    pub need_focus: bool,
 }
 
 #[derive(Default)]
@@ -1354,14 +1381,15 @@ impl App {
         self.mail_compose.open_with(prefill);
     }
 
-    /// 快捷写信：热键弹出的独立窗口。
+    /// 快捷写信：热键现在直接打开岛内面板，不再弹独立窗口。
     pub fn mail_compose_ui(&mut self, ctx: &egui::Context) {
         crate::mail_compose::set_enabled(self.settings.mail_compose, self.settings.mail_compose_hotkey as usize);
-        let dark = self
-            .settings
-            .settings_theme
-            .dark(crate::settings_theme::system_dark(ctx));
-        self.mail_compose.show(ctx, dark);
+        // 热键按下：在岛里打开写信面板，并切到邮件页。
+        if crate::mail_compose::take_toggle() && self.settings.mail_compose {
+            self.mail_compose_begin();
+            self.show_page(MAIL_PAGE);
+            ctx.request_repaint();
+        }
     }
 
     /// 快捷翻译：开关跟着设置走，窗口独立。
@@ -2669,7 +2697,7 @@ impl App {
             }
             if self.page==TODO_PAGE && self.plugins.has_card(){return PH+46.0;}
         }
-        if self.page==PERFORMANCE_PAGE {crate::performance_ui::PAGE_H}else if self.page==BLUETOOTH_PAGE {194.0}else if self.page==CALENDAR_PAGE {CALENDAR_H}else if self.page==WEATHER_PAGE {WEATHER_H}else if self.page==6{176.0}else if self.page==5&&self.mail.open_uid.is_some(){236.0}else{PH}
+        if self.page==PERFORMANCE_PAGE {crate::performance_ui::PAGE_H}else if self.page==BLUETOOTH_PAGE {194.0}else if self.page==CALENDAR_PAGE {CALENDAR_H}else if self.page==WEATHER_PAGE {WEATHER_H}else if self.page==6{176.0}else if self.page==5&&self.mail.compose.is_some(){236.0}else if self.page==5&&self.mail.open_uid.is_some(){236.0}else{PH}
     }
 
     // ---------------------------------------------------------------

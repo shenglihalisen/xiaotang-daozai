@@ -1270,8 +1270,7 @@ impl App {
     }
     pub(crate) fn page_mail(&mut self, c: &Card, _env: &Env, cmds: &mut Vec<Cmd>) {
         let glassy=self.glassy();
-        if self.mail.accounts.is_empty() {
-            c.text(42.0, 60.0, crate::tr!("还没有邮箱", "No email accounts"), 13.0, W::Bold, theme::WHITE, H::Left);
+        if self.mail.accounts.is_empty() {            c.text(42.0, 60.0, crate::tr!("还没有邮箱", "No email accounts"), 13.0, W::Bold, theme::WHITE, H::Left);
             let hint = c.fit(crate::tr!("在设置 → 邮箱里添加；授权码只存进系统凭据管理器", "Add an account in Settings → Email."), 10.5, W::Regular, 344.0);
             c.text(42.0, 77.0, &hint, 10.5, W::Regular, theme::GRAY, H::Left);
             let (go, gc) = paint::material_capsule(c,42.0,88.0,84.0,26.0,"mail-setup",theme::BTN,theme::BTN_HOVER,
@@ -1286,6 +1285,11 @@ impl App {
         }
 
         self.mail_manage_tick();
+        // 岛内写信：整块换成写信面板，不弹独立窗口。
+        if self.mail.compose.is_some() {
+            self.mail_compose_panel(c, cmds);
+            return;
+        }
         // v0.5.5：点开某封邮件 → 整块换成正文摘要，左上「返回」回到列表。
         if let Some((account, uid)) = self.mail.open_uid.clone() {
             match self.mail_rows()
@@ -1376,6 +1380,10 @@ impl App {
                 if c.hit(x,33.0,width,19.0,id).on_hover_text(crate::tr!("当前加载的最近邮件", "Recent emails loaded on this device")).clicked(){self.mail.manage.unread_only=id=="mail-unread";}
             }
             c.text(307.0,46.0,if self.settings.mail_sync_operations{crate::tr!("同步", "Synced")}else{crate::tr!("仅本机", "Local only")},8.0,W::Regular,theme::DIM,H::Center);
+            // 写信入口：点一下就在岛里写，不弹窗口。
+            let write=c.hit(352.0,33.0,24.0,19.0,"mail-compose-open").on_hover_text(crate::tr!("在岛上写信", "Write here"));
+            c.text(364.0,46.0,crate::tr!("写信", "Write"),9.5,W::Semibold,if write.hovered(){theme::WHITE}else{theme::BLUE},H::Center);
+            if write.clicked(){self.mail_compose_begin();}
             let scope_ready = extension.is_none() || (selected.is_some() && start.is_none());
             let ready=scope_ready&&self.mail.accounts.iter().any(|a|a.enabled
                 && selected.as_ref().is_none_or(|email| a.email.eq_ignore_ascii_case(email))
@@ -1450,6 +1458,244 @@ impl App {
             }
         });
         if c.live {self.content_scroll=Some((scroll.id,scroll.state.offset.y));}
+    }
+
+    /// 岛内写信面板：收件人 / 主题 / 正文，都在岛体里画完，不弹独立窗口。
+    ///
+    /// 岛只有 419×140，一次放不下三个完整输入框，所以：
+    /// - 顶部一行是收件人，中间一行是主题，都是单行输入。
+    /// - 正文占剩下空间，用 ScrollArea 滚动。
+    /// - Tab 在三个字段间切换，Esc 退出（有内容时先确认一次）。
+    pub(crate) fn mail_compose_panel(&mut self, c: &Card, cmds: &mut Vec<Cmd>) {
+        let Some(state) = self.mail.compose.as_deref_mut() else { return };
+        // 后台发送结果。
+        if let Some(rx) = state.rx.as_ref() {
+            match rx.try_recv() {
+                Ok(Ok(to)) => {
+                    state.rx = None;
+                    state.sending = false;
+                    state.ok = true;
+                    state.note = crate::tr!("已发给 {to}", "Sent to {to}";);
+                    state.to.clear();
+                    state.subject.clear();
+                    state.body.clear();
+                    state.confirm = false;
+                    crate::mail_compose::discard_draft();
+                }
+                Ok(Err(error)) => {
+                    state.rx = None;
+                    state.sending = false;
+                    state.ok = false;
+                    state.note = error;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    state.rx = None;
+                    state.sending = false;
+                    state.ok = false;
+                    state.note = crate::tr!("发送线程意外退出", "The send thread stopped").into();
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+
+        // 借用冲突：state 是 self.mail.compose 的可变借用，调用 self 的方法会再借一次。
+        // 所以这里只记意图，等 state 的借用结束后再执行。
+        let mut want_send = false;
+        let mut want_close = false;
+
+        // 顶部：返回 + 标题。
+        c.text(42.0, 47.0, crate::tr!("写信", "New message"), 10.5, W::Semibold, theme::WHITE, H::Left);
+        let back = c.hit(320.0, 33.0, 56.0, 19.0, "mail-compose-back");
+        c.text(374.0, 47.0, crate::tr!("返回", "Back"), 10.0, W::Regular, if back.hovered() { theme::WHITE } else { theme::BLUE }, H::Right);
+        if back.clicked() {
+            // 有内容就再点一次确认，避免误触丢掉写了一半的信。
+            if state.to.trim().is_empty() && state.subject.trim().is_empty() && state.body.trim().is_empty() || state.confirm {
+                want_close = true;
+            } else {
+                state.confirm = true;
+                state.note = crate::tr!("再点一次「返回」放弃这封信", "Click Back again to discard").into();
+                state.ok = false;
+            }
+            if want_close { self.mail_compose_close(); }
+            return;
+        }
+
+        let field_y = 58.0;
+        let row_w = 332.0;
+        // 内容区到发送行（y=186）之前为止，留出 96px 给两个单行 + 正文。
+        let field_h = 118.0;
+        let mut content = egui::Ui::new(
+            c.ui.ctx().clone(),
+            egui::Id::new(("mail-compose", c.live)),
+            egui::UiBuilder::new()
+                .max_rect(c.rect(42.0, field_y, row_w, field_h))
+                .layer_id(c.painter.layer_id())
+                .style(c.ui.style().clone()),
+        );
+        content.set_clip_rect(c.rect(42.0, field_y, row_w, field_h).intersect(c.painter.clip_rect()));
+        content.set_opacity(c.painter.opacity());
+        if !c.live { content.disable(); }
+        content.spacing_mut().item_spacing.y = 3.0 * c.s;
+        content.visuals_mut().extreme_bg_color = theme::CARD;
+        content.visuals_mut().widgets.inactive.bg_fill = theme::BTN;
+
+        let focus = state.focus;
+        let mut tab_to: Option<u8> = None;
+        // 打开面板 / Tab 切换时才请求焦点；之后交给用户点，不每帧抢。
+        let want_focus = std::mem::take(&mut state.need_focus);
+
+        content.horizontal(|ui| {
+            ui.label(egui::RichText::new(crate::tr!("收件人", "To")).font(c.font(9.5, W::Regular)).color(theme::GRAY));
+            let edit = ui.add(
+                egui::TextEdit::singleline(&mut state.to)
+                    .hint_text(crate::tr!("a@b.com", "a@b.com"))
+                    .desired_width(ui.available_width())
+                    .font(c.font(10.5, W::Regular)),
+            );
+            if want_focus && focus == 0 && c.live { edit.request_focus(); }
+            if edit.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Tab)) { tab_to = Some(1); }
+        });
+        content.horizontal(|ui| {
+            ui.label(egui::RichText::new(crate::tr!("主题", "Subject")).font(c.font(9.5, W::Regular)).color(theme::GRAY));
+            let edit = ui.add(
+                egui::TextEdit::singleline(&mut state.subject)
+                    .hint_text(crate::tr!("留空取正文首行", "Defaults to the first line"))
+                    .desired_width(ui.available_width())
+                    .font(c.font(10.5, W::Regular)),
+            );
+            if want_focus && focus == 1 && c.live { edit.request_focus(); }
+            if edit.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Tab)) { tab_to = Some(2); }
+        });
+        let body_h = (content.available_height() - 2.0).max(28.0);
+        egui::ScrollArea::vertical()
+            .id_salt("mail-compose-body")
+            .max_height(body_h)
+            .auto_shrink([false, false])
+            .show(&mut content, |ui| {
+                let edit = ui.add(
+                    egui::TextEdit::multiline(&mut state.body)
+                        .hint_text(crate::tr!("正文…", "Message…"))
+                        .desired_width(ui.available_width())
+                        .desired_rows(3)
+                        .font(c.font(10.5, W::Regular)),
+                );
+                if want_focus && focus == 2 && c.live { edit.request_focus(); }
+            });
+        if let Some(next) = tab_to {
+            state.focus = next;
+            state.need_focus = true;
+        }
+
+        // 底部：发送 / 状态（岛高 236，所以放在 y=186 这一行）。
+        let ready = !state.to.trim().is_empty() && !state.body.trim().is_empty() && !state.sending;
+        let label = if state.confirm { crate::tr!("确认发送", "Confirm") } else { crate::tr!("发送", "Send") };
+        let send = c.hit(42.0, 186.0, 52.0, 18.0, "mail-compose-send");
+        if state.confirm {
+            c.fill(42.0, 186.0, 52.0, 18.0, 5.0, theme::RED);
+            c.text(68.0, 198.0, label, 9.5, W::Semibold, theme::WHITE, H::Center);
+        } else {
+            c.text(42.0, 198.0, label, 9.5, W::Semibold, if ready { theme::BLUE } else { theme::DIM }, H::Left);
+        }
+        if send.clicked() && ready {
+            if state.confirm {
+                want_send = true;
+            } else {
+                state.confirm = true;
+                state.note = crate::tr!("再点一次确认发送", "Click again to send").into();
+                state.ok = false;
+            }
+        }
+        if state.confirm {
+            let cancel = c.hit(104.0, 186.0, 40.0, 18.0, "mail-compose-cancel");
+            c.text(104.0, 198.0, crate::tr!("取消", "Cancel"), 9.5, W::Regular, if cancel.hovered() { theme::WHITE } else { theme::GRAY }, H::Left);
+            if cancel.clicked() { state.confirm = false; state.note.clear(); }
+        }
+        if !state.note.is_empty() {
+            c.text(154.0, 198.0, &c.fit(&state.note, 9.5, W::Regular, 220.0), 9.5, W::Regular,
+                if state.ok { theme::GREEN } else { theme::GRAY }, H::Right);
+        }
+        if c.live {
+            // Esc 退出；Ctrl+Enter 直接发送。
+            let (esc, send_key) = c.ui.ctx().input(|i| (
+                i.key_pressed(egui::Key::Escape),
+                i.modifiers.ctrl && i.key_pressed(egui::Key::Enter),
+            ));
+            if esc { self.mail_compose_close(); return; }
+            if send_key && ready {
+                if state.confirm { want_send = true; } else { state.confirm = true; }
+            }
+        }
+        // 草稿落盘交给 mail_compose 的节流逻辑。
+        crate::mail_compose::save_draft_throttled(&state.to, &state.subject, &state.body, c.ui.ctx().input(|i| i.time));
+        if want_send { self.mail_compose_send(); }
+    }
+
+    /// 打开岛内写信面板，带剪贴板预填。
+    pub(crate) fn mail_compose_begin(&mut self) {
+        let prefill = crate::clipboard::History::load().items.first().map(|clip| clip.text.clone());
+        let draft = crate::mail_compose::load_draft_public();
+        let mut state = crate::app::MailCompose::default();
+        if let Some((draft_to, draft_subject, draft_body)) = draft {
+            state.to = draft_to;
+            state.subject = draft_subject;
+            state.body = draft_body;
+        }
+        if state.body.trim().is_empty() {
+            if let Some(text) = prefill.filter(|text| text.chars().count() >= 20) {
+                state.body = text;
+            }
+        }
+        state.focus = if state.to.trim().is_empty() { 0 } else if state.subject.trim().is_empty() { 1 } else { 2 };
+        state.need_focus = true;
+        self.mail.compose = Some(Box::new(state));
+    }
+
+    /// 关闭面板；草稿留着（发送成功才清）。
+    pub(crate) fn mail_compose_close(&mut self) {
+        self.mail.compose = None;
+    }
+
+    /// 后台发信：不阻塞界面，凭据只在发送线程里取。
+    fn mail_compose_send(&mut self) {
+        let Some(state) = self.mail.compose.as_deref_mut() else { return };
+        let to: Vec<String> = state.to
+            .split(|ch| ch == ',' || ch == ';' || ch == '\n')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .map(str::to_string)
+            .collect();
+        if to.is_empty() {
+            state.note = crate::tr!("收件人是空的", "The recipient is empty").into();
+            state.ok = false;
+            return;
+        }
+        let subject = if state.subject.trim().is_empty() {
+            let first = state.body.lines().find(|line| !line.trim().is_empty()).unwrap_or("");
+            let mut text: String = first.trim().chars().take(40).collect();
+            if text.is_empty() { text = "(无主题)".to_string(); }
+            text
+        } else {
+            state.subject.clone()
+        };
+        let body = state.body.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        state.rx = Some(rx);
+        state.sending = true;
+        state.confirm = false;
+        state.note.clear();
+        std::thread::spawn(move || {
+            let result = (|| -> Result<String, String> {
+                let accounts = crate::mail::load_accounts();
+                let account = accounts
+                    .into_iter()
+                    .find(|account| account.enabled)
+                    .ok_or_else(|| crate::tr!("没有已启用的邮箱账号", "No enabled mail account").to_string())?;
+                let password = crate::mail::net::credential(&account)?;
+                crate::mail_send::send(&account, &password, &to, &subject, &body)?;
+                Ok(to.first().cloned().unwrap_or_default())
+            })();
+            let _ = tx.send(result);
+        });
     }
 
     /// 岛内邮件详情可滚动，也可以进入独立窗口阅读全文。

@@ -3062,9 +3062,9 @@ impl App {
                             } else {
                                 settings_hint(ui,"打开后手表才能连；关掉即完全停止接受外部请求");
                             }
-                            // 快捷写信：热键弹出，发信走已配置的邮箱账号。
+                            // 快捷写信：直接在岛上写，不弹独立窗口。
                             let compose_before = self.settings.mail_compose;
-                            setting_row(ui,"快捷写信","热键弹出写信窗口；收件人、主题、正文，用已配好的邮箱账号发出",&mut self.settings.mail_compose);
+                            setting_row(ui,"快捷写信","热键直接在岛上打开写信面板；收件人、主题、正文，用已配好的邮箱账号发出",&mut self.settings.mail_compose);
                             if self.settings.mail_compose != compose_before {
                                 crate::mail_compose::set_enabled(
                                     self.settings.mail_compose,
@@ -3090,11 +3090,12 @@ impl App {
                                         crate::mail_compose::set_hotkey(chosen);
                                     }
                                     if ui.button("立即写信").clicked() {
-                                        self.mail_compose.open_with(None);
+                                        self.mail_compose_begin();
+                                        self.show_page(crate::app::MAIL_PAGE);
                                         ui.ctx().request_repaint();
                                     }
                                 });
-                                settings_hint(ui,"Ctrl+Enter 发送；关窗不丢草稿，发送成功才清；第一次发送要再点一次确认");
+                                settings_hint(ui,"Tab 在收件人/主题/正文间切换；Ctrl+Enter 发送，Esc 退出；草稿自动保留，发送成功才清");
                             }
                         });
                         settings_card(ui,|ui|{

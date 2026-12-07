@@ -72,9 +72,45 @@ fn load_draft() -> Option<Draft> {
     serde_json::from_slice(&raw).ok()
 }
 
+/// 岛内写信面板用：读回上次的草稿（收件人、主题、正文）。
+pub(crate) fn load_draft_public() -> Option<(String, String, String)> {
+    load_draft().map(|draft| (draft.to, draft.subject, draft.body))
+}
+
+/// 上一次落盘的快照与时间，用于节流。
+static DRAFT_STAMP: std::sync::Mutex<Option<(String, String, String, f64)>> =
+    std::sync::Mutex::new(None);
+
+/// 岛内写信面板用：内容变了才写，且两秒内最多一次，避免每敲一个字都写盘。
+pub(crate) fn save_draft_throttled(to: &str, subject: &str, body: &str, now: f64) {
+    let Ok(mut slot) = DRAFT_STAMP.lock() else { return };
+    if let Some((prev_to, prev_subject, prev_body, prev_at)) = slot.as_ref() {
+        let unchanged = prev_to == to && prev_subject == subject && prev_body == body;
+        if unchanged || now - prev_at < 2.0 {
+            return;
+        }
+    }
+    save_draft(&Draft { to: to.to_string(), subject: subject.to_string(), body: body.to_string() });
+    *slot = Some((to.to_string(), subject.to_string(), body.to_string(), now));
+}
+
+/// 岛内写信面板用：发送成功后丢掉草稿。
+pub(crate) fn discard_draft() {
+    clear_draft();
+    if let Ok(mut slot) = DRAFT_STAMP.lock() {
+        *slot = None;
+    }
+}
+
+
 fn save_draft(draft: &Draft) {
     if let Ok(bytes) = serde_json::to_vec(draft) {
-        let _ = crate::model::atomic_write(&draft_path(), &bytes);
+        let path = draft_path();
+        // 首次运行或换了数据目录时父目录可能还不存在，先建出来再写。
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = crate::model::atomic_write(&path, &bytes);
     }
 }
 
@@ -102,15 +138,11 @@ impl Ui {
     }
 
     /// 每帧调一次；窗口没开就什么都不做。
+    ///
+    /// 注意：热键不再由这里消费。热键现在走 `take_toggle()`，由外壳在岛里
+    /// 打开写信面板（见 `app::mail_compose_ui`）。这个独立窗口只在外部显式
+    /// `open_with()` 时才会出现，保留它是因为 `record` 特性下的样例还用得到。
     pub fn show(&mut self, ctx: &egui::Context, dark: bool) {
-        if TOGGLE.swap(false, Ordering::Relaxed) {
-            if self.open {
-                self.open = false;
-            } else {
-                let prefill = crate::clipboard::History::load().items.first().map(|clip| clip.text.clone());
-                self.open_with(prefill);
-            }
-        }
         self.poll();
         if !self.open {
             return;
@@ -296,8 +328,16 @@ impl Ui {
     }
 }
 
-/// 热键触发：由 `hotkeys` 的回调置位，`show` 里消费。
+/// 热键触发：由 `hotkeys` 的回调置位，`take_toggle` 里消费。
 static TOGGLE: AtomicBool = AtomicBool::new(false);
+
+/// 岛内写信用：热键按下后由外壳取走这个信号，改为在岛里打开面板。
+///
+/// 以前热键直接开一个独立小窗（`show` 里的 `ViewportBuilder`）。现在统一走
+/// 岛内面板，热键只负责置位，由 `main.rs` 取走并调 `mail_compose_begin`。
+pub fn take_toggle() -> bool {
+    TOGGLE.swap(false, Ordering::Relaxed)
+}
 /// 开关（设置里关掉后热键不再登记）。
 static ENABLED: AtomicBool = AtomicBool::new(true);
 /// 热键编号，跟审批/翻译错开。

@@ -68,3 +68,72 @@ fn mail_module_hides_its_bell_and_keeps_other_notifications() {
     h.app.mail_event(mail::Event::Mail{item:Item{uid:2,..item},new:true});
     assert_eq!(h.app.notification_bell(),Some(102.0));
 }
+
+#[test]
+fn island_compose_opens_closes_and_keeps_draft() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    let account=Account{email:"compose@qq.com".into(),provider:Provider::Qq,custom:None,enabled:true,use_windows_proxy:false};
+    h.app.mail.accounts.push(account);
+    h.app.set_page_visible(MAIL_PAGE,true);
+
+    // 打开：面板存在，焦点落在收件人（空的时候）。
+    h.app.mail_compose_begin();
+    let state=h.app.mail.compose.as_ref().expect("写信面板应打开");
+    assert_eq!(state.focus,0,"收件人为空时先聚焦收件人");
+    assert!(state.need_focus,"打开时应请求一次焦点");
+    assert!(!state.sending&&!state.confirm);
+
+    // 填内容并落盘草稿（面板每帧调的就是这个函数）。
+    {
+        let state=h.app.mail.compose.as_mut().unwrap();
+        state.to="someone@example.com".into();
+        state.subject="测试主题".into();
+        state.body="这是正文。".into();
+    }
+    {
+        let state=h.app.mail.compose.as_ref().unwrap();
+        crate::mail_compose::save_draft_throttled(&state.to,&state.subject,&state.body,1_000_000.0);
+    }
+
+    // 关闭面板。
+    h.app.mail_compose_close();
+    assert!(h.app.mail.compose.is_none(),"关闭后面板应消失");
+
+    // 重新打开：从草稿恢复。
+    h.app.mail_compose_begin();
+    let state=h.app.mail.compose.as_ref().unwrap();
+    assert_eq!(state.to,"someone@example.com","重开应带回收件人草稿");
+    assert_eq!(state.body,"这是正文。","重开应带回正文草稿");
+    h.app.mail_compose_close();
+    crate::mail_compose::discard_draft();
+}
+
+#[test]
+fn closing_mail_module_drops_compose_panel() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    let account=Account{email:"drop@qq.com".into(),provider:Provider::Qq,custom:None,enabled:true,use_windows_proxy:false};
+    h.app.mail.accounts.push(account);
+    h.app.set_page_visible(MAIL_PAGE,true);
+    h.app.mail_compose_begin();
+    assert!(h.app.mail.compose.is_some());
+    h.app.set_page_visible(MAIL_PAGE,false);
+    assert!(h.app.mail.compose.is_none(),"关闭邮箱模块应连带收起写信面板");
+}
+
+#[test]
+fn compose_panel_uses_more_height_than_the_plain_mail_page() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    let account=Account{email:"height@qq.com".into(),provider:Provider::Qq,custom:None,enabled:true,use_windows_proxy:false};
+    h.app.mail.accounts.push(account);
+    h.app.set_page_visible(MAIL_PAGE,true);
+    h.app.page=crate::app::MAIL_PAGE;
+    h.app.open=true;
+    let plain=h.app.expanded_height();
+    h.app.mail_compose_begin();
+    let composing=h.app.expanded_height();
+    assert!(composing>plain,"写信面板要比普通邮件页高，否则正文没地方写");
+    assert_eq!(composing,236.0);
+}

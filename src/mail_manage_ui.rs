@@ -69,6 +69,7 @@ impl App{
         self.mail.reading=None;
         self.mail.reader_focus=false;
         self.mail.open_uid=None;
+        self.mail.compose=None;
         self.mail.testing=None;
         self.mail.note.clear();
         self.mail.form=Default::default();
@@ -81,7 +82,7 @@ impl App{
     }
     pub(crate) fn mail_manage_mode_changed(&mut self){
         self.mail.manage.trash.clear();self.mail.manage.trash_open=false;self.mail.manage.auto_read=None;
-        self.mail.open_uid=None;self.mail.reading=None;self.mail.manage.reader_identity=None;self.mail.manage.message.clear();self.mail.manage.next_refresh=0.0;
+        self.mail.open_uid=None;self.mail.reading=None;self.mail.compose=None;self.mail.manage.reader_identity=None;self.mail.manage.message.clear();self.mail.manage.next_refresh=0.0;
     }
     fn save_local_mail(&self)->Result<(),String>{
         let path=crate::model::config_dir().join("mail-local-state.json");
