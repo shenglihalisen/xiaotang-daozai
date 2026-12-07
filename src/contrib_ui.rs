@@ -164,8 +164,9 @@ const LIGHT_RADIUS: f32 = 5.2;
 fn light_amount(dx: f32, dy: f32, pitch: f32, level: u8, breathe: f32) -> f32 {
     let sigma = pitch * LIGHT_RADIUS * 0.5;
     let falloff = (-(dx * dx + dy * dy) / (2.0 * sigma * sigma)).exp();
-    let albedo = 0.16 + 0.50 * (level.min(4) as f32) / 4.0;
-    (falloff * albedo * breathe).clamp(0.0, 0.9)
+    // 反照率整体上调：光扫过的地方要看得见地亮起来，而不是「好像有点变化」。
+    let albedo = 0.24 + 0.56 * (level.min(4) as f32) / 4.0;
+    (falloff * albedo * breathe).clamp(0.0, 0.95)
 }
 
 /// 远离光源的地方压暗一点，形成明暗对比。
@@ -175,7 +176,8 @@ fn light_amount(dx: f32, dy: f32, pitch: f32, level: u8, breathe: f32) -> f32 {
 fn shade_amount(dx: f32, dy: f32, pitch: f32, level: u8, breathe: f32) -> f32 {
     let sigma = pitch * LIGHT_RADIUS * 0.5;
     let falloff = (-(dx * dx + dy * dy) / (2.0 * sigma * sigma)).exp();
-    let albedo = 0.02 + 0.13 * (level.min(4) as f32) / 4.0;
+    // 暗部压得轻一点：整体要更亮，暗只是用来衬出明。
+    let albedo = 0.01 + 0.10 * (level.min(4) as f32) / 4.0;
     ((1.0 - falloff) * albedo * breathe).clamp(0.0, 0.2)
 }
 
