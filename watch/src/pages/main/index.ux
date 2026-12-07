@@ -18,6 +18,8 @@
     <!-- ============ 未配对：数字键盘输 6 位码 ============ -->
     <div class="pair" if="{{!paired && !searching && !searchFailed}}">
       <text class="pair-title">岛仔 · 配对</text>
+      <!-- 显示找到的是哪台电脑：局域网里有人冒充也能一眼看出来 -->
+      <text class="pair-pc" if="{{pcName}}">已连到 {{pcName}}</text>
       <text class="pair-hint" if="{{message}}">{{message}}</text>
 
       <div class="code-row">
@@ -163,6 +165,14 @@
   width: 388px;
   height: 0px;
   lines: 1;
+  text-align: center;
+}
+/* 找到的电脑名：小一号、暗一点，但要看得到 */
+.pair-pc {
+  color: #8f959d;
+  font-size: 15px;
+  width: 388px;
+  height: 20px;
   text-align: center;
 }
 .code-row {
@@ -514,6 +524,8 @@ export default {
     searching: true,
     searchFailed: false,
     searchText: '正在找电脑…',
+    // 找到的电脑名，配对屏上显示，防止连到冒充的设备。
+    pcName: '',
     // 连续几次连不上就重新找地址（PC 换了 IP 的情况）。
     failCount: 0,
     relinking: false,
@@ -568,6 +580,7 @@ export default {
         return
       }
       self.host = result.host
+      self.pcName = result.info && result.info.name ? String(result.info.name) : ''
       self.failCount = 0
       if (result.info && result.info.enabled === false) {
         self.message = '电脑上把手表通道打开'

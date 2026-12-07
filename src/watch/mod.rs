@@ -21,6 +21,8 @@ use std::{
 
 use serde_json::{json, Value};
 
+use ring::hmac;
+
 use crate::agent_approval::{self, Decision};
 
 /// 手表通道的端口。审批端点是随机的，这个固定，方便在手表里少输一位。
@@ -43,10 +45,22 @@ struct Service {
     enabled: AtomicBool,
     /// 每个 IP 最近一分钟的请求时刻，用来限流。
     hits: Mutex<HashMap<String, Vec<Instant>>>,
+    /// 已经用过的 HMAC nonce 与它的时间，用来防重放。超过 10 分钟的清掉。
+    nonces: Mutex<HashMap<String, Instant>>,
     media: crate::smtc::Shared,
     /// 手表最近一次上报的电量。超过 10 分钟没更新就当离线。
     battery: Mutex<Option<Report>>,
 }
+
+/// 同时处理的连接上限。一个连接一个线程，不设上限的话局域网里随便
+/// 开几千个连接就能把线程耗光（手表通道是常开的监听口）。
+const MAX_CONNECTIONS: usize = 32;
+/// 活跃连接计数。
+static ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// 读完整个请求头的总时限。单次 read 有 6 秒超时，但慢速灌一个字节
+/// 也能一直占着线程，所以要有一个从连上算起的总预算。
+const HEAD_DEADLINE: Duration = Duration::from_secs(5);
 
 /// 手表的一次上报：电量、是否充电、收到的时刻。
 #[derive(Clone, Copy)]
@@ -78,6 +92,7 @@ pub fn start(media: crate::smtc::Shared) -> Result<u16, String> {
         code: Mutex::new(std::env::var("DAOZAI_WATCH_CODE").ok().filter(|code| code.len() >= 4).unwrap_or_else(new_code)),
         enabled: AtomicBool::new(false),
         hits: Mutex::new(HashMap::new()),
+        nonces: Mutex::new(HashMap::new()),
         media,
         battery: Mutex::new(None),
     });
@@ -88,9 +103,16 @@ pub fn start(media: crate::smtc::Shared) -> Result<u16, String> {
         .spawn(move || {
             for stream in listener.incoming().flatten() {
                 let service = accept.clone();
+                // 超出并发上限就直接丢掉这条连接，别让线程被撑爆。
+                if ACTIVE.fetch_add(1, Ordering::Relaxed) >= MAX_CONNECTIONS {
+                    ACTIVE.fetch_sub(1, Ordering::Relaxed);
+                    drop(stream);
+                    continue;
+                }
                 // 一个连接一个线程：手表最多一秒一次，不值得上线程池。
                 let _ = std::thread::Builder::new().spawn(move || {
                     let _ = serve(stream, &service);
+                    ACTIVE.fetch_sub(1, Ordering::Relaxed);
                 });
             }
         })
@@ -188,9 +210,19 @@ fn now_ms() -> u64 {
 // ── HTTP ────────────────────────────────────────────────────────────────
 
 struct Request {
+    method: String,
     path: String,
     body: Vec<u8>,
+    /// 旧的 Bearer 令牌（兼容没升级的手表）。
     auth: String,
+    /// Host 头。用来挡 DNS rebinding：只认 IP 字面量、daozai.local、localhost。
+    host: String,
+    /// Origin 头。手表不会带这个头，浏览器跨站请求会带，见到一律拒。
+    origin: String,
+    /// HMAC 签名三件套：时间戳、随机数、签名。
+    sig: String,
+    ts: String,
+    nonce: String,
     peer: SocketAddr,
 }
 
@@ -198,12 +230,17 @@ fn serve(mut stream: TcpStream, service: &Service) -> std::io::Result<()> {
     stream.set_read_timeout(Some(IO_TIMEOUT))?;
     stream.set_write_timeout(Some(IO_TIMEOUT))?;
     let peer = stream.peer_addr()?;
+    let started = Instant::now();
     let mut buffer = Vec::new();
     let mut chunk = [0_u8; 1024];
     // 读完请求头（到空行）为止，再做长度判断，避免慢速大包。
     loop {
         if buffer.windows(4).any(|window| window == b"\r\n\r\n") || buffer.len() > 16 * 1024 {
             break;
+        }
+        // 总时限：每次 read 都有 6 秒超时，但慢速滴字节能一直占着线程。
+        if started.elapsed() > HEAD_DEADLINE {
+            return respond(&mut stream, 408, &json!({"ok":false,"error":"请求头超时"}));
         }
         let read = stream.read(&mut chunk)?;
         if read == 0 {
@@ -226,11 +263,21 @@ fn serve(mut stream: TcpStream, service: &Service) -> std::io::Result<()> {
     let method = parts.next().unwrap_or("").to_string();
     let path = parts.next().unwrap_or("").to_string();
     let mut auth = String::new();
+    let mut host = String::new();
+    let mut origin = String::new();
+    let mut sig = String::new();
+    let mut ts = String::new();
+    let mut nonce = String::new();
     let mut length = 0_usize;
     for line in lines {
         let Some((name, value)) = line.split_once(':') else { continue };
         match name.trim().to_ascii_lowercase().as_str() {
             "authorization" => auth = value.trim().to_string(),
+            "host" => host = value.trim().to_string(),
+            "origin" => origin = value.trim().to_string(),
+            "x-daozai-sig" => sig = value.trim().to_string(),
+            "x-daozai-ts" => ts = value.trim().to_string(),
+            "x-daozai-nonce" => nonce = value.trim().to_string(),
             "content-length" => length = value.trim().parse().unwrap_or(0),
             _ => {}
         }
@@ -247,7 +294,7 @@ fn serve(mut stream: TcpStream, service: &Service) -> std::io::Result<()> {
         body.extend_from_slice(&chunk[..read]);
     }
     body.truncate(length);
-    let request = Request { path, body, auth, peer };
+    let request = Request { method, path, body, auth, host, origin, sig, ts, nonce, peer };
     let response = handle(&request, service);
     respond(&mut stream, response.0, &response.1)
 }
@@ -288,12 +335,27 @@ fn handle(request: &Request, service: &Service) -> (u16, Value) {
         audit("拒绝非局域网请求", &format!("{} {}", request.peer, request.path));
         return (403, json!({"ok": false, "error": "只接受局域网请求"}));
     }
+    // DNS rebinding 防护：恶意网页可以把域名解析到内网 IP，让浏览器把请求
+    // 打进 127.0.0.1/192.168.x。浏览器一定会带 Origin（跨站时）或一个域名 Host，
+    // 而手表只会带 IP 或 daozai.local，所以这两样一对就能挡住。
+    if !host_is_local(&request.host) {
+        audit("拒绝可疑 Host", &format!("{} host={}", request.peer, request.host));
+        return (403, json!({"ok": false, "error": "Host 不合法"}));
+    }
+    if !request.origin.is_empty() {
+        audit("拒绝带 Origin 的请求", &format!("{} origin={}", request.peer, request.origin));
+        return (403, json!({"ok": false, "error": "不接受跨站请求"}));
+    }
     if request.path == "/w/pair" {
         return pair(request, service);
     }
     // 发现端点：**不需要令牌**，只报「我是岛仔、我叫什么、通道开没开」。
     // 手表扫网段时靠它认出哪台是电脑，不能要求先有令牌——那会变成先有鸡还是先有蛋。
+    // 它也不要令牌，所以单独限流，别让人拿它当 DoS 放大点。
     if request.path == "/w/find" {
+        if !within_rate(service, &format!("find:{}", request.peer.ip()), STATE_PER_MINUTE) {
+            return (429, json!({"ok": false, "error": "请求太频繁"}));
+        }
         return (200, json!({
             "ok": true,
             "app": "daozai",
@@ -337,7 +399,8 @@ fn pair(request: &Request, service: &Service) -> (u16, Value) {
     let body: Value = serde_json::from_slice(&request.body).unwrap_or_else(|_| json!({}));
     let given = body.get("code").and_then(Value::as_str).unwrap_or("").trim().to_string();
     let expected = lock(&service.code).clone();
-    if given.is_empty() || given != expected {
+    // 用常数时间比较，别让「前几位对不对」从耗时上漏出去。
+    if given.is_empty() || !constant_eq(&given, &expected) {
         audit("配对失败", &format!("{} 给的码不对", request.peer.ip()));
         return (401, json!({"ok": false, "error": "配对码不对"}));
     }
@@ -347,7 +410,99 @@ fn pair(request: &Request, service: &Service) -> (u16, Value) {
     (200, json!({"ok": true, "token": service.token, "port": PORT}))
 }
 
+/// Host 头必须是本机能出现的形态：IP 字面量、`daozai.local`、`localhost`。
+///
+/// 只放行这几种，是为了挡 DNS rebinding——攻击者把自己的域名解析到内网 IP，
+/// 浏览器就会以「同源」身份请求本机端口，读走 `/w/find` 甚至暴力试配对码。
+fn host_is_local(host: &str) -> bool {
+    let host = host.trim();
+    if host.is_empty() {
+        // HTTP/1.1 必须带 Host；手表带的是 IP。没有就按可疑处理。
+        return false;
+    }
+    // [::1]:47840 这种 IPv6 写法：取出方括号里的部分。
+    let bare = if let Some(rest) = host.strip_prefix('[') {
+        match rest.split_once(']') {
+            Some((addr, _)) => addr,
+            None => return false,
+        }
+    } else {
+        match host.rsplit_once(':') {
+            Some((addr, port)) => {
+                // 端口必须是我们自己的，防止拿 Host 做端口探测。
+                if port.parse::<u16>().ok() != Some(PORT) {
+                    return false;
+                }
+                addr
+            }
+            None => host,
+        }
+    };
+    if bare.eq_ignore_ascii_case("localhost") || bare.eq_ignore_ascii_case("daozai.local") {
+        return true;
+    }
+    bare.parse::<IpAddr>().is_ok()
+}
+
+/// HMAC-SHA256 的十六进制表示。
+fn hmac_hex(key: &[u8], data: &[u8]) -> String {
+    let key = hmac::Key::new(hmac::HMAC_SHA256, key);
+    hmac::sign(&key, data).as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// HMAC-SHA256 的 base64 表示。Vela 的 `hmacDigest` 到底回十六进制还是 base64
+/// 没有写死，两种都认一下，省得因为编码差异整条链路不能用。
+fn base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
+        out.push(TABLE[(n >> 18) as usize & 63] as char);
+        out.push(TABLE[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 { TABLE[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[n as usize & 63] as char } else { '=' });
+    }
+    out
+}
+
+/// 校验一次 HMAC 签名。成功时顺手把 nonce 记下来防重放。
+fn verify_signature(request: &Request, service: &Service) -> bool {
+    if request.sig.is_empty() || request.ts.is_empty() || request.nonce.is_empty() {
+        return false;
+    }
+    // 时间窗 ±5 分钟：足够容忍两边时钟的小偏差，又不给重放留太长窗口。
+    let Ok(ts) = request.ts.parse::<i64>() else { return false };
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    if (now - ts).abs() > 300 {
+        return false;
+    }
+    // nonce 不能重复。同一个 nonce 再来一次就是重放。
+    {
+        let mut nonces = lock(&service.nonces);
+        nonces.retain(|_, at| at.elapsed() < Duration::from_secs(600));
+        if nonces.contains_key(&request.nonce) {
+            return false;
+        }
+    }
+    let body = String::from_utf8_lossy(&request.body);
+    let data = format!("{}\n{}\n{}\n{}\n{}", request.method, request.path, request.ts, request.nonce, body);
+    let key = hmac::Key::new(hmac::HMAC_SHA256, service.token.as_bytes());
+    let mac = hmac::sign(&key, data.as_bytes());
+    let ok = request.sig.eq_ignore_ascii_case(&hmac_hex(service.token.as_bytes(), data.as_bytes()))
+        || request.sig == base64(mac.as_ref());
+    if ok {
+        lock(&service.nonces).insert(request.nonce.clone(), Instant::now());
+    }
+    ok
+}
+
 fn authorized(request: &Request, service: &Service) -> bool {
+    // 新客户端走 HMAC：密钥（令牌）不出现在报文里，抓包也只能抓到一次性的签名。
+    if !request.sig.is_empty() {
+        return verify_signature(request, service);
+    }
+    // 旧客户端的 Bearer：保留兼容，但它是明文令牌，升级后就不再发了。
     let Some(given) = request.auth.strip_prefix("Bearer ") else { return false };
     constant_eq(given.trim(), &service.token)
 }
@@ -555,23 +710,40 @@ mod tests {
         assert!(!constant_eq("abc", "abc123"));
     }
 
+    /// 造一个最小的测试服务。
+    fn test_service(token: &str, enabled: bool) -> Arc<Service> {
+        Arc::new(Service {
+            token: token.into(),
+            code: Mutex::new("246810".into()),
+            enabled: AtomicBool::new(enabled),
+            hits: Mutex::new(HashMap::new()),
+            nonces: Mutex::new(HashMap::new()),
+            media: crate::smtc::shared(),
+            battery: Mutex::new(None),
+        })
+    }
+
+    /// 造一个「手表会发出来的那种」请求：Host 是内网 IP:端口，没有 Origin。
+    fn watch_request(path: &str) -> Request {
+        Request {
+            method: "POST".into(),
+            path: path.into(),
+            body: Vec::new(),
+            auth: String::new(),
+            host: format!("192.168.5.9:{PORT}"),
+            origin: String::new(),
+            sig: String::new(),
+            ts: String::new(),
+            nonce: String::new(),
+            peer: "192.168.5.9:5555".parse().unwrap(),
+        }
+    }
+
     /// 发现端点必须**不需要令牌**：手表还没配上对的时候也要能认出电脑。
     #[test]
     fn find_endpoint_answers_without_a_token() {
-        let service = Arc::new(Service {
-            token: "secret-token".into(),
-            code: Mutex::new("246810".into()),
-            enabled: AtomicBool::new(true),
-            hits: Mutex::new(HashMap::new()),
-            media: crate::smtc::shared(),
-            battery: Mutex::new(None),
-        });
-        let request = Request {
-            path: "/w/find".into(),
-            body: Vec::new(),
-            auth: String::new(), // 没有令牌
-            peer: "192.168.5.9:5555".parse().unwrap(),
-        };
+        let service = test_service("secret-token", true);
+        let request = watch_request("/w/find");
         let (status, body) = handle(&request, &service);
         assert_eq!(status, 200, "发现端点不该要求令牌");
         assert_eq!(body["ok"], true);
@@ -587,23 +759,86 @@ mod tests {
     /// 这样手表能给出「电脑上把通道打开」而不是「找不到电脑」。
     #[test]
     fn find_endpoint_reports_a_disabled_channel() {
-        let service = Arc::new(Service {
-            token: "t".into(),
-            code: Mutex::new("246810".into()),
-            enabled: AtomicBool::new(false),
-            hits: Mutex::new(HashMap::new()),
-            media: crate::smtc::shared(),
-            battery: Mutex::new(None),
-        });
-        let request = Request {
-            path: "/w/find".into(),
-            body: Vec::new(),
-            auth: String::new(),
-            peer: "192.168.5.9:5555".parse().unwrap(),
-        };
+        let service = test_service("t", false);
+        let request = watch_request("/w/find");
         let (status, body) = handle(&request, &service);
         assert_eq!(status, 200);
         assert_eq!(body["enabled"], false);
+    }
+
+    /// DNS rebinding：浏览器会把恶意域名塞进 Host，必须挡掉。
+    #[test]
+    fn requests_with_a_foreign_host_are_rejected() {
+        assert!(!host_is_local("evil.example:47840"));
+        assert!(!host_is_local("evil.example"));
+        assert!(!host_is_local("192.168.5.9:1234"), "端口不对也不能放");
+        assert!(!host_is_local(""));
+        assert!(host_is_local("192.168.5.9:47840"));
+        assert!(host_is_local("daozai.local:47840"));
+        assert!(host_is_local("localhost:47840"));
+        assert!(host_is_local("[::1]:47840"));
+
+        let service = test_service("tok", true);
+        let mut request = watch_request("/w/find");
+        request.host = "evil.example:47840".into();
+        assert_eq!(handle(&request, &service).0, 403, "外来 Host 必须 403");
+    }
+
+    /// 浏览器跨站请求一定带 Origin；手表从不带。见到就拒。
+    #[test]
+    fn requests_with_an_origin_are_rejected() {
+        let service = test_service("tok", true);
+        let mut request = watch_request("/w/find");
+        request.origin = "https://evil.example".into();
+        assert_eq!(handle(&request, &service).0, 403);
+    }
+
+    /// HMAC 签名：正确签名放行，改一个字节就不行，重复 nonce 也不行。
+    #[test]
+    fn hmac_signature_is_required_and_not_replayable() {
+        let service = test_service("shared-secret", true);
+        let body = br#"{"id":"abc"}"#.to_vec();
+        let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
+        let sign = |path: &str, body: &[u8], ts: i64, nonce: &str| {
+            let data = format!("POST\n{path}\n{ts}\n{nonce}\n{}", String::from_utf8_lossy(body));
+            hmac_hex(b"shared-secret", data.as_bytes())
+        };
+
+        let mut request = watch_request("/w/state");
+        request.body = body.clone();
+        request.ts = ts.to_string();
+        request.nonce = "n-1".into();
+        request.sig = sign("/w/state", &body, ts, "n-1");
+        assert!(authorized(&request, &service), "正确签名应通过");
+
+        // 同一个 nonce 再来一次 = 重放，必须拒。
+        assert!(!authorized(&request, &service), "重复 nonce 应被拒");
+
+        // 换个 nonce 再签，通过。
+        request.nonce = "n-2".into();
+        request.sig = sign("/w/state", &body, ts, "n-2");
+        assert!(authorized(&request, &service));
+
+        // 篡改路径后签名对不上。
+        request.nonce = "n-3".into();
+        request.sig = sign("/w/state", &body, ts, "n-3");
+        request.path = "/w/decide".into();
+        assert!(!authorized(&request, &service), "路径被改后签名应失效");
+    }
+
+    /// 时间戳太旧也要拒——不然抓到一条旧请求能一直用。
+    #[test]
+    fn stale_signatures_are_rejected() {
+        let service = test_service("k", true);
+        let body = b"{}".to_vec();
+        let old = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64 - 3600;
+        let data = format!("POST\n/w/state\n{old}\nn-old\n{{}}");
+        let mut request = watch_request("/w/state");
+        request.body = body;
+        request.ts = old.to_string();
+        request.nonce = "n-old".into();
+        request.sig = hmac_hex(b"k", data.as_bytes());
+        assert!(!authorized(&request, &service), "过期签名应被拒");
     }
 
     #[test]

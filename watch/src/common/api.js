@@ -7,6 +7,7 @@
  */
 import fetch from '@system.fetch'
 import storage from '@system.storage'
+import crypto from '@system.crypto'
 import config from './config.js'
 import * as discovery from './discovery.js'
 
@@ -14,6 +15,37 @@ const TOKEN_KEY = 'daozai.watch.token'
 
 let token = ''
 let host = ''
+/// crypto 模块能不能用。用不了就退回旧的 Bearer（明文令牌），至少还能连。
+let cryptoReady = true
+
+/** HMAC-SHA256(key, data)，返回十六进制/原文摘要；失败给空串。 */
+function hmac(key, data) {
+  if (!cryptoReady) return Promise.resolve('')
+  return new Promise((resolve) => {
+    try {
+      crypto.hmacDigest({
+        data,
+        algo: 'SHA256',
+        key,
+        success(res) {
+          resolve(res && res.data ? String(res.data) : '')
+        },
+        fail() {
+          cryptoReady = false
+          resolve('')
+        }
+      })
+    } catch (error) {
+      cryptoReady = false
+      resolve('')
+    }
+  })
+}
+
+/** 每次请求一个不会重复的随机串。只要求唯一，不要求密码学强度。 */
+function nonce() {
+  return Math.random().toString(36).slice(2) + '-' + Date.now().toString(36)
+}
 
 export function currentHost() {
   return host
@@ -88,19 +120,17 @@ export function clearToken() {
 /**
  * 发一条 POST。resolve({ ok, status, data })，网络层失败时 ok=false 并带 reason。
  * 不抛异常：手表上没人接 unhandled rejection。
+ *
+ * 带令牌的请求走 HMAC：签名 = HMAC-SHA256(令牌, 方法\n路径\n时间戳\n随机数\n正文)。
+ * 令牌本身**不再出现在报文里**，同网段抓包只能抓到一次性签名，换了 nonce 就重放不了。
+ * crypto 不可用时退回旧的 Bearer 头（明文），至少功能不中断。
  */
-function post(route, body, withToken) {
+function send(route, bodyText, header) {
   return new Promise((resolve) => {
-    if (!host) {
-      resolve({ ok: false, status: 0, data: null, reason: '还没找到电脑' })
-      return
-    }
-    const header = { 'Content-Type': 'application/json' }
-    if (withToken && token) header.Authorization = 'Bearer ' + token
     fetch.fetch({
       url: host + route,
       method: 'POST',
-      data: JSON.stringify(body || {}),
+      data: bodyText,
       header,
       responseType: 'text',
       success(res) {
@@ -117,6 +147,29 @@ function post(route, body, withToken) {
         resolve({ ok: false, status: code || 0, data: null, reason })
       }
     })
+  })
+}
+
+function post(route, body, withToken) {
+  if (!host) {
+    return Promise.resolve({ ok: false, status: 0, data: null, reason: '还没找到电脑' })
+  }
+  const bodyText = JSON.stringify(body || {})
+  const header = { 'Content-Type': 'application/json' }
+  if (!withToken || !token) return send(route, bodyText, header)
+  const ts = String(Math.floor(Date.now() / 1000))
+  const n = nonce()
+  const data = 'POST\n' + route + '\n' + ts + '\n' + n + '\n' + bodyText
+  return hmac(token, data).then((sig) => {
+    if (!sig) {
+      // 退回老路：至少还能用，只是令牌会在局域网里明文走。
+      header.Authorization = 'Bearer ' + token
+      return send(route, bodyText, header)
+    }
+    header['X-Daozai-Ts'] = ts
+    header['X-Daozai-Nonce'] = n
+    header['X-Daozai-Sig'] = sig
+    return send(route, bodyText, header)
   })
 }
 
