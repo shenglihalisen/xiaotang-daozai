@@ -202,6 +202,14 @@ impl App {
         let (next,next_card)=btn(258.0,30.0,"m-next",has,#[cfg(all(windows, feature = "sdk-material"))] ControlRole::Next);
         paint::skip(&next_card,258.0,y,1.0,ic);
         let (volume_button,volume_card)=btn(367.0,26.0,"m-volume",has&&self.music_volume_ui.is_some(),#[cfg(all(windows, feature = "sdk-material"))] ControlRole::Volume);
+        // 输出设备：放在传输按钮最左边（「词」的左边），点开是一个小面板。
+        let (out_button,out_card)=btn(47.0,22.0,"m-out",true,#[cfg(all(windows, feature = "sdk-material"))] ControlRole::Volume);
+        let out_color=if self.audio_out_open {theme::WHITE}else if has {Color32::from_gray(190)}else{Color32::from_gray(110)};
+        out_card.text(47.0,y+4.0,crate::tr!("输出", "Out"),9.0,W::Semibold,out_color,H::Center);
+        if c.live && out_button.clicked() {
+            self.audio_out_open=!self.audio_out_open;
+            c.ui.ctx().request_repaint();
+        }
         let (volume,muted)=self.music_volume_ui.unwrap_or((0,false));
         paint::speaker(&volume_card,367.0,y,muted,if self.music_volume_ui.is_some(){ic}else{theme::GRAY});
         let hint=if self.music_volume_ui.is_some(){crate::tr!("音乐应用音量 {volume}%{mute} · 点击展开 · 滚轮调节", "Music volume {volume}%{mute} · Click for controls · Scroll to adjust"; mute=if muted{crate::tr!("（已静音）", " (muted)")}else{""})}else{crate::tr!("暂无可调节的音乐音频会话", "No music session to adjust").into()};
@@ -244,6 +252,48 @@ impl App {
             if button.on_hover_text(if self.settings.island_lyrics {crate::tr!("关闭收起时的歌词", "Hide lyrics when collapsed")}else{crate::tr!("收起时显示当前歌词", "Show lyrics when collapsed")}).clicked() {
                 self.settings.island_lyrics=!self.settings.island_lyrics;
                 self.settings.save();
+            }
+        }
+        if self.audio_out_open { self.audio_out_panel(c); }
+    }
+
+    /// 音乐页的「输出设备」小面板：列出播放设备，点一下切换。
+    fn audio_out_panel(&mut self, c: &Card) {
+        let devices = crate::audio_out::devices_cached();
+        let (x, y, w) = (36.0_f32, 26.0_f32, 347.0_f32);
+        let row_h = 19.0_f32;
+        let rows = devices.len().min(4);
+        let h = 26.0 + rows as f32 * row_h + 8.0;
+        c.fill(x, y, w, h, 12.0, Color32::from_rgb(20, 21, 25));
+        c.stroke(x, y, w, h, 12.0, 0.8, Color32::from_gray(70));
+        c.text(x + 12.0, y + 17.0, crate::tr!("输出设备", "Output device"), 10.5, W::Semibold, theme::WHITE, H::Left);
+        let close = c.hit(x + w - 30.0, y + 3.0, 26.0, 20.0, "audio-out-close");
+        c.text(x + w - 12.0, y + 17.0, "×", 13.0, W::Regular, if close.hovered() { theme::WHITE } else { theme::GRAY }, H::Right);
+        if close.clicked() {
+            self.audio_out_open = false;
+            return;
+        }
+        if devices.is_empty() {
+            c.text(x + 12.0, y + 40.0, crate::tr!("没有可用的输出设备", "No output devices"), 10.0, W::Regular, theme::GRAY, H::Left);
+            return;
+        }
+        let mut switch_to: Option<String> = None;
+        for (index, device) in devices.iter().take(4).enumerate() {
+            let ry = y + 24.0 + index as f32 * row_h;
+            let hit = c.hit(x + 4.0, ry, w - 8.0, row_h - 1.0, ("audio-out-row", index));
+            if hit.hovered() {
+                c.fill(x + 4.0, ry, w - 8.0, row_h - 1.0, 5.0, Color32::from_white_alpha(14));
+            }
+            let color = if device.is_default { theme::GREEN } else { theme::WHITE };
+            let label = c.fit(&device.label(), 10.0, W::Regular, w - 40.0);
+            c.text(x + 12.0, ry + 13.0, &label, 10.0, W::Regular, color, H::Left);
+            if hit.clicked() && !device.is_default {
+                switch_to = Some(device.id.clone());
+            }
+        }
+        if let Some(id) = switch_to {
+            if crate::audio_out::set_default(&id) {
+                self.audio_out_open = false;
             }
         }
     }

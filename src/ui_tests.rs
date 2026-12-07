@@ -12842,3 +12842,21 @@ fn meeting_join_link_only_accepts_known_conference_providers(){
     let other=crate::mail::Meeting{uid:"join-2".into(),..meeting.clone()};
     assert!(h.app.meeting_join_link(&other).is_none());
 }
+
+#[test]
+fn music_page_output_button_opens_the_device_panel(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.music_artwork=None;
+    h.app.show_page(crate::app::MUSIC_PAGE);
+    h.hover(H::local(300.0,60.0),1.0);
+    h.click(H::local(47.0,118.0));
+    h.frame(vec![]);
+    assert!(h.app.audio_out_open,"点「输出」应打开设备面板");
+    assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="输出设备")),
+        "面板里应有标题");
+    // 右上角的 × 关闭。
+    h.click(H::local(366.0,39.0));
+    h.frame(vec![]);
+    assert!(!h.app.audio_out_open,"点 × 应关闭面板");
+}

@@ -3310,24 +3310,6 @@ impl App {
                             settings_label(ui,crate::tr!("音量", "Volume"));
                             settings_card(ui,|ui|{
                                 setting_row(ui,crate::tr!("统一音量", "Unified Volume"),crate::tr!("音乐应用音量固定 100%，岛上的音量条直接调系统主音量。蓝牙耳机或音箱自带的音量与系统共用同一个数字，不再出现「岛上调了没反应」。", "The music app stays at 100%, so the island's volume slider drives the system volume directly. Bluetooth headsets and speakers share the same number instead of drifting apart."),&mut self.settings.unified_volume);
-                                ui.separator();
-                                // 输出设备：点一下切系统默认播放设备。
-                                ui.label(egui::RichText::new(crate::tr!("输出设备", "Output Device")).size(13.0));
-                                let mut switch_to: Option<String> = None;
-                                for device in crate::audio_out::devices_cached() {
-                                    if ui.selectable_label(device.is_default, device.label()).clicked() && !device.is_default {
-                                        switch_to = Some(device.id.clone());
-                                    }
-                                }
-                                if let Some(id) = switch_to {
-                                    if !crate::audio_out::set_default(&id) {
-                                        let title: String = crate::tr!("输出设备", "Output Device").into();
-                                        let body: String = crate::tr!("切换失败", "Switch failed").into();
-                                        self.alert(title, body, 0, false);
-                                    }
-                                    ui.ctx().request_repaint();
-                                }
-                                settings_hint(ui,crate::tr!("只切默认播放设备，不动「通信设备」——开会时那一套是单独的角色。", "Only the default playback device changes; the communications role is left alone so calls keep working."));
                             });
                         });
                     }
