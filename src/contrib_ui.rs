@@ -1,8 +1,10 @@
 //! GitHub 贡献绿格页面：状态、后台拉取与绘制。
 //!
 //! 数据层在 `github_contrib`（GraphQL + 五档解析），这里只管界面：
-//! - 自动每小时拉一次（token 在凭据管理器里，不在设置文件）
+//! - 自动每分钟拉一次（token 在凭据管理器里，不在设置文件）
+//! - 成功一次就落盘缓存；启动和拉取失败都先用缓存顶着
 //! - 2026 年的五档绿，深色/浅色两套配色
+//! - 波光跟着鼠标走：鼠标在哪，亮带就浮到哪；离开后自己扫
 //! - 未配置 / 加载中 / 失败 / 有数据四种状态都能显示，不静默空白
 
 use std::sync::mpsc;
@@ -15,8 +17,11 @@ use crate::paint::{Card, H};
 use crate::theme::W;
 use crate::theme;
 
-/// 自动刷新间隔（秒）。贡献一天才变一次，1 小时足够。
-const REFRESH_EVERY: f64 = 3600.0;
+/// 自动刷新间隔（秒）。
+///
+/// 贡献一天才变一次，但「刚提交完想看格子亮」是常见需求，所以拉到一分钟。
+/// GraphQL 一次约 1 个配额点，每小时 60 点，远低于 5000 的限额。
+pub const REFRESH_EVERY: f64 = 60.0;
 
 #[derive(Default)]
 pub struct State {
@@ -33,12 +38,25 @@ pub struct State {
     /// 只在启动、保存、删除时刷新一次。
     pub token_ready: bool,
     rx: Option<mpsc::Receiver<Result<Calendar, String>>>,
+    /// 波光当前的中心相位。鼠标在网格上时追鼠标，离开后回到自动扫动。
+    /// 存成状态是为了平滑过渡——直接跳到鼠标位置会像「闪一下」。
+    shimmer: f32,
+    /// 上一帧鼠标是不是在网格上，用来判断要不要切回自动扫动。
+    shimmer_following: bool,
 }
 
 impl State {
     pub fn load() -> Self {
         let login = crate::model::Settings::load().github_login;
-        Self { login_input: login, token_ready: github_contrib::load_token().is_some(), ..Default::default() }
+        // 启动先拿缓存铺满格子，等第一次拉取回来再替换，避免开页先空白。
+        let cached = github_contrib::load_cache(&login);
+        Self {
+            login_input: login.clone(),
+            token_ready: github_contrib::load_token().is_some(),
+            calendar: cached.as_ref().map(|cache| cache.calendar.clone()),
+            last_success: cached.as_ref().map(|cache| cache.fetched_at as f64),
+            ..Default::default()
+        }
     }
 
     /// 拉取冷却：手动刷新绕过它，但加载中不重复起线程。
@@ -60,8 +78,14 @@ impl State {
         let (tx, rx) = mpsc::channel();
         self.rx = Some(rx);
         let proxy = proxy();
+        let cache_login = login.clone();
         std::thread::spawn(move || {
             let result = github_contrib::fetch(&login, &token, proxy.as_deref());
+            // 成功就落盘：下次启动和下次失败都靠它顶着。
+            if let Ok(calendar) = &result {
+                let at = chrono::Utc::now().timestamp();
+                github_contrib::save_cache(&cache_login, calendar, at);
+            }
             let _ = tx.send(result);
         });
     }
@@ -186,11 +210,45 @@ impl State {
         let pitch = 6.7;
         let weeks = calendar.days.len().div_ceil(7).min(53);
 
-        // 波光粼粼：一道对角亮带随时间从左下扫到右上。
-        // 用 egui 的连续时间（不是帧数），窗口掉帧也不会忽快忽慢。
+        // 波光粼粼：一道对角亮带。
+        // 鼠标在网格上时，亮带浮到鼠标所在的相位（跟着鼠标挪）；
+        // 鼠标离开后回到按时间自动扫动。用状态做平滑，避免「闪一下」。
         let now = c.ui.input(|i| i.time) as f32;
         let span = weeks as f32 * 0.12 + 7.0 * 0.28;
-        let sweep = (now * 1.15) % (span + 2.2) - 1.1;
+        // 时间驱动的自动扫动位置。
+        let auto = (now * 1.15) % (span + 2.2) - 1.1;
+
+        // 鼠标在哪一格，就把它换算成同一个「相位」坐标系。
+        let pointer_phase = c.ui.ctx().pointer_hover_pos().and_then(|pointer| {
+            let local = c.to_local(pointer);
+            let week = (local.x - x0) / pitch;
+            let day = (local.y - y0) / pitch;
+            (week >= -0.5 && week < weeks as f32 + 0.5 && day >= -0.5 && day < 7.5)
+                .then(|| week * 0.12 + day * 0.28)
+        });
+
+        let sweep = match pointer_phase {
+            Some(target) => {
+                // 第一次进入网格直接对齐，之后每帧追一点，形成「浮过去」的手感。
+                if self.shimmer_following {
+                    self.shimmer += (target - self.shimmer) * 0.22;
+                } else {
+                    self.shimmer = target;
+                }
+                self.shimmer_following = true;
+                self.shimmer
+            }
+            None => {
+                self.shimmer_following = false;
+                // 从鼠标位置滑回自动扫动，用同样的平滑量，不会突然跳。
+                let delta = auto - self.shimmer;
+                self.shimmer += delta * 0.08;
+                self.shimmer
+            }
+        };
+
+        // 鼠标离得越近，格子额外亮一点，波光才有「被指到」的感觉。
+        let pointer_local = c.ui.ctx().pointer_hover_pos().map(|pointer| c.to_local(pointer));
 
         for week in 0..weeks {
             for day in 0..7 {
@@ -205,6 +263,17 @@ impl State {
                 if glow > 0.01 {
                     let alpha = (glow * glow * 0.30 * 255.0) as u8;
                     c.fill(x, y, cell, cell, 1.2, Color32::from_white_alpha(alpha));
+                }
+                // 指针附近再加一圈柔光，半径约 3 格。
+                if let Some(pointer) = pointer_local {
+                    let dx = (x + cell * 0.5) - pointer.x;
+                    let dy = (y + cell * 0.5) - pointer.y;
+                    let distance = (dx * dx + dy * dy).sqrt();
+                    let near = (1.0 - distance / (pitch * 3.0)).max(0.0);
+                    if near > 0.01 {
+                        let alpha = (near * near * 0.22 * 255.0) as u8;
+                        c.fill(x, y, cell, cell, 1.2, Color32::from_white_alpha(alpha));
+                    }
                 }
             }
         }
@@ -279,5 +348,52 @@ mod tests {
         let mut state = state;
         state.refresh("", "", 100.0, true);
         assert!(!state.loading, "没用户名/令牌不该起线程");
+    }
+
+    #[test]
+    fn refresh_interval_is_one_minute() {
+        assert_eq!(REFRESH_EVERY, 60.0, "贡献页应每分钟拉一次");
+    }
+
+    #[test]
+    fn cache_round_trips_and_ignores_another_login() {
+        let _g = crate::ui_tests::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("daozai-contrib-cache-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let original = std::env::var_os("DAOZAI_DATA_DIR");
+        std::env::set_var("DAOZAI_DATA_DIR", &dir);
+
+        let calendar = Calendar {
+            days: vec![
+                github_contrib::Day { date: "2026-01-01".into(), level: 2, count: 5 },
+                github_contrib::Day { date: "2026-01-02".into(), level: 4, count: 19 },
+            ],
+            total: 24,
+            streak: 2,
+            best: 19,
+        };
+        github_contrib::save_cache("someone", &calendar, 1_700_000_000);
+        let cached = github_contrib::load_cache("someone").expect("应能读回刚写的缓存");
+        assert_eq!(cached.calendar, calendar);
+        assert_eq!(cached.fetched_at, 1_700_000_000);
+        assert!(github_contrib::load_cache("someone-else").is_none(), "换用户名不能拿旧数据");
+
+        // 启动时用缓存铺满格子，不是空白。
+        // State::load() 读的是设置文件里的用户名，所以要先把用户名写进去。
+        let mut settings = crate::model::Settings::load();
+        settings.github_login = "someone".into();
+        settings.save();
+        let state = State::load();
+        assert!(state.calendar.is_some(), "有缓存时启动就该有数据");
+        assert_eq!(state.last_success, Some(1_700_000_000.0), "更新时间取缓存的抓取时刻");
+
+        github_contrib::clear_cache();
+        assert!(github_contrib::load_cache("someone").is_none());
+
+        match original {
+            Some(value) => std::env::set_var("DAOZAI_DATA_DIR", value),
+            None => std::env::remove_var("DAOZAI_DATA_DIR"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

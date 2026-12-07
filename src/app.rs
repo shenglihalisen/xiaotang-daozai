@@ -2741,10 +2741,10 @@ impl App {
         if env.fullscreen_hidden { ui.disable(); }
         self.quota_tick();
         self.weather_tick();
-        // GitHub 贡献绿格：有用户名和令牌时每小时自动拉一次；在贡献页上才轮询结果。
+        // GitHub 贡献绿格：有用户名和令牌时每分钟自动拉一次；在贡献页上才轮询结果。
         if self.page == CONTRIB_PAGE && self.contrib.token_ready && !self.settings.github_login.is_empty() {
             // 冷却判断在 refresh 内部，这里先看要不要拉，避免每次都读凭据管理器。
-            if self.t - self.contrib.last_fetch >= 3600.0 && !self.contrib.loading {
+            if self.t - self.contrib.last_fetch >= crate::contrib_ui::REFRESH_EVERY && !self.contrib.loading {
                 if let Some(token) = crate::github_contrib::load_token() {
                     self.contrib.refresh(&self.settings.github_login, &token, self.t, false);
                 } else {

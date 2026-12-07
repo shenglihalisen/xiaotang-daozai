@@ -14,7 +14,7 @@ const GRAPHQL: &str = "https://api.github.com/graphql";
 /// 令牌在凭据管理器里的服务名，和邮件账号分开。
 pub const SERVICE: &str = "Daozai.GitHub";
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Day {
     /// `YYYY-MM-DD`
     pub date: String,
@@ -23,7 +23,7 @@ pub struct Day {
     pub count: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Calendar {
     /// 按时间正序（最早在前）。
     pub days: Vec<Day>,
@@ -32,6 +32,53 @@ pub struct Calendar {
     pub streak: u32,
     /// 今年单日最高。
     pub best: u32,
+}
+
+/// 落盘的缓存：日历 + 抓到它的时刻。
+///
+/// 一分钟一拉，失败是常态（断网、代理挂了、GitHub 抖动）。没有缓存的话
+/// 一次失败就把格子清空，看起来像「贡献归零」。所以成功一次就存盘，
+/// 下次启动和拉取失败都先用它顶着。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct Cache {
+    pub calendar: Calendar,
+    /// 抓到这份数据的 Unix 秒。
+    pub fetched_at: i64,
+    /// 这份数据属于哪个用户名；换号之后不能拿旧号的数据充数。
+    pub login: String,
+}
+
+fn cache_path() -> std::path::PathBuf {
+    crate::model::config_dir().join("github-contrib-cache.json")
+}
+
+/// 写入缓存。失败只是少一层保险，不影响界面，所以不返回错误。
+pub fn save_cache(login: &str, calendar: &Calendar, fetched_at: i64) {
+    let cache = Cache {
+        calendar: calendar.clone(),
+        fetched_at,
+        login: login.trim().to_string(),
+    };
+    let Ok(bytes) = serde_json::to_vec(&cache) else { return };
+    let path = cache_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = crate::model::atomic_write(&path, &bytes);
+}
+
+/// 读缓存。用户名对不上就当作没有——换了账号还显示旧数据会误导。
+pub fn load_cache(login: &str) -> Option<Cache> {
+    let raw = std::fs::read(cache_path()).ok()?;
+    let cache: Cache = serde_json::from_slice(&raw).ok()?;
+    if !cache.login.eq_ignore_ascii_case(login.trim()) {
+        return None;
+    }
+    Some(cache)
+}
+
+pub fn clear_cache() {
+    let _ = std::fs::remove_file(cache_path());
 }
 
 impl Calendar {
