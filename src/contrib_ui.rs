@@ -234,18 +234,34 @@ impl State {
                 && local.y <= y0 + 7.0 * pitch + 4.0
         });
 
-        // 鼠标离开时的自动漂浮：两组不同频率的正弦，轨迹不重复，看着像水光在游。
+        // 鼠标离开时的自动漂浮：两组正弦叠一个高频小分量，轨迹不重复，
+        // 也不会像纯正弦那样一段一段「顶着边界走」，看着更像水光在游。
         let grid_w = weeks as f32 * pitch;
         let grid_h = 7.0 * pitch;
         let drift = (
-            x0 + grid_w * (0.5 + 0.34 * (now * 0.31).sin()),
-            y0 + grid_h * (0.5 + 0.30 * (now * 0.47 + 1.3).cos()),
+            x0 + grid_w * (0.5
+                + 0.40 * (now * 0.17).sin()
+                + 0.09 * (now * 0.53 + 2.1).sin()),
+            y0 + grid_h * (0.5
+                + 0.34 * (now * 0.23 + 1.3).cos()
+                + 0.08 * (now * 0.61 + 0.7).cos()),
+        );
+        // 别让光心飘到网格外面去——光源出去了，格子这边就只剩一片死黑。
+        let drift = (
+            drift.0.clamp(x0 + pitch, x0 + grid_w - pitch),
+            drift.1.clamp(y0 + pitch, y0 + grid_h - pitch),
         );
         let target = over_grid.unwrap_or_else(|| eframe::egui::pos2(drift.0, drift.1));
 
-        // 平滑追随：追鼠标快一点（0.30），回到漂浮慢一点（0.06）。
+        // 平滑追随改成按时间算的指数衰减，帧率高低手感一致。
+        // 追鼠标稍快（8/s），回到漂浮更慢（1.6/s），像被手带着走又自己荡开。
+        let dt = c.ui.input(|i| i.stable_dt).clamp(0.0, 0.1);
+        let rate = if over_grid.is_some() {
+            1.0 - (-dt * 8.0).exp()
+        } else {
+            1.0 - (-dt * 1.6).exp()
+        };
         let current = self.glow.unwrap_or((target.x, target.y));
-        let rate = if over_grid.is_some() { 0.30 } else { 0.06 };
         let next = (
             current.0 + (target.x - current.0) * rate,
             current.1 + (target.y - current.1) * rate,
@@ -264,9 +280,11 @@ impl State {
         }
         // 光晕裁在网格范围内，避免糊到统计行和图例上。
         let glow_card = c.clipped(x0 - 3.0, y0 - 3.0, grid_w + 6.0, grid_h + 6.0);
-        glow_card.glow(next.0, next.1, pitch * 4.6, Color32::from_white_alpha(58));
-        // 中心再叠一圈更小的，亮度集中一点，像水面的一点高光。
-        glow_card.glow(next.0, next.1, pitch * 1.9, Color32::from_white_alpha(46));
+        // 半径放大到约 8.5 格：铺满整个网格高度，边缘还是一点点淡出去。
+        // 亮度别压太狠，不然面积大了反而显得更小。
+        glow_card.glow(next.0, next.1, pitch * 8.5, Color32::from_white_alpha(54));
+        // 中心再叠一圈，亮度集中一点，像水面上的一点高光。
+        glow_card.glow(next.0, next.1, pitch * 3.4, Color32::from_white_alpha(38));
 
         // 整个网格只建**一个**交互区：按鼠标坐标反算是哪一格，只弹一个提示。
         // 之前每帧给 365 个格子各建一个 hit + tooltip，鼠标一移上去就闪退。
