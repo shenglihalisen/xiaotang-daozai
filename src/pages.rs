@@ -1510,10 +1510,10 @@ impl App {
         c.text(374.0, 47.0, crate::tr!("返回", "Back"), 10.0, W::Regular, if back.hovered() { theme::WHITE } else { theme::BLUE }, H::Right);
         if back.clicked() {
             // 有内容就再点一次确认，避免误触丢掉写了一半的信。
-            if state.to.trim().is_empty() && state.subject.trim().is_empty() && state.body.trim().is_empty() || state.confirm {
+            if state.to.trim().is_empty() && state.subject.trim().is_empty() && state.body.trim().is_empty() || state.discard_confirm {
                 want_close = true;
             } else {
-                state.confirm = true;
+                state.discard_confirm = true;
                 state.note = crate::tr!("再点一次「返回」放弃这封信", "Click Back again to discard").into();
                 state.ok = false;
             }
@@ -1598,6 +1598,7 @@ impl App {
             c.text(42.0, 198.0, label, 9.5, W::Semibold, if ready { theme::BLUE } else { theme::DIM }, H::Left);
         }
         if send.clicked() && ready {
+            state.discard_confirm = false;
             if state.confirm {
                 want_send = true;
             } else {
@@ -1612,7 +1613,9 @@ impl App {
             if cancel.clicked() { state.confirm = false; state.note.clear(); }
         }
         if !state.note.is_empty() {
-            c.text(154.0, 198.0, &c.fit(&state.note, 9.5, W::Regular, 220.0), 9.5, W::Regular,
+            // 注意：H::Right 时 x 是**右边界**，不是左起点。这里必须贴右边缘写，
+            // 否则文字会从 154 往左铺，正好压住「发送 / 取消」两个按钮。
+            c.text(374.0, 198.0, &c.fit(&state.note, 9.5, W::Regular, 214.0), 9.5, W::Regular,
                 if state.ok { theme::GREEN } else { theme::GRAY }, H::Right);
         }
         if c.live {

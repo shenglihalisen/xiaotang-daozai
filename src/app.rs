@@ -689,7 +689,11 @@ pub(crate) struct MailCompose {
     pub note: String,
     pub ok: bool,
     /// 第一次点发送时置真，再点一次才真的发，避免误触。
+    /// 第一次点「发送」时置真，再点一次才真的发，避免误触。
     pub confirm: bool,
+    /// 「返回」会丢内容时的二次确认。和发送确认分开，否则点返回时
+    /// 发送按钮也会跟着变成「确认发送」，看起来像两件事挤在一起。
+    pub discard_confirm: bool,
     pub rx: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     /// 需要把焦点送到 `focus` 指定的字段。只在打开面板和 Tab 切换时置真，
     /// 用完就清 —— 否则用户点到岛外，面板会每帧把焦点抢回来。
