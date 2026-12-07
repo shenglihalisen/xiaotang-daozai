@@ -671,6 +671,15 @@ pub(crate) struct MailState {
     pub compose: Option<Box<MailCompose>>,
 }
 
+/// 写信面板当前处在哪种模式。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ComposeMode {
+    #[default]
+    New,
+    Reply,
+    Forward,
+}
+
 /// 岛内写信：直接画在岛体里，不再弹独立窗口。
 ///
 /// 取舍：
@@ -683,6 +692,10 @@ pub(crate) struct MailCompose {
     pub to: String,
     pub subject: String,
     pub body: String,
+    /// 这封信是新建、回复还是转发。回复/转发会带一段引用块。
+    pub mode: ComposeMode,
+    /// 引用块：发送时拼在正文后面。空表示没有引用。
+    pub quote: String,
     /// 当前聚焦的字段：0 收件人、1 主题、2 正文。
     pub focus: u8,
     pub sending: bool,
@@ -1103,6 +1116,8 @@ pub struct App {
     last_t: Option<f64>,
     pub(crate) t: f64,
     pub(crate) dt: f32,
+    /// 上次把待办/日程快照同步给手表通道的时刻。5 秒一次，不必每帧。
+    watch_snapshot_at: f64,
     pub(crate) today: String,
     pub(crate) current_hour: usize,
     pub(crate) cursor_local: Option<Pos2>,
@@ -1337,6 +1352,7 @@ impl App {
             last_t: None,
             t: 0.0,
             dt: 0.0,
+            watch_snapshot_at: 0.0,
             today: String::new(), current_hour: 0,
             cursor_local: None,
             started: false,
@@ -1394,6 +1410,48 @@ impl App {
             self.show_page(MAIL_PAGE);
             ctx.request_repaint();
         }
+    }
+
+    /// 给手表用的「今天」快照：待办最多 6 条，日程最多 6 条。
+    ///
+    /// 待办只发**今天还没完成**的（重复待办按星期几筛）；日程只发今天的。
+    /// 上限 6 是因为手表一屏只放得下 3 条、再多要翻页，多了也没意义。
+    fn watch_snapshot(&self) -> serde_json::Value {
+        let today = self.today.as_str();
+        let mut todos = Vec::new();
+        for index in self.todos.display_order(today) {
+            let Some(item) = self.todos.items.get(index) else { continue };
+            if !item.scheduled_on(today) || item.done_for(today) {
+                continue;
+            }
+            todos.push(serde_json::json!({
+                "id": index,
+                "text": item.text,
+                "due": item.due.as_deref().and_then(|due| due.get(11..16)).unwrap_or(""),
+            }));
+            if todos.len() >= 6 {
+                break;
+            }
+        }
+        let mut events = Vec::new();
+        let local_today = chrono::Local::now().date_naive();
+        for meeting in &self.calendar.events {
+            let Some(when) = chrono::DateTime::from_timestamp(meeting.start, 0).map(|at| at.with_timezone(&chrono::Local)) else {
+                continue;
+            };
+            if when.date_naive() != local_today {
+                continue;
+            }
+            events.push(serde_json::json!({
+                "title": meeting.title,
+                "start": if meeting.all_day { crate::tr!("全天", "All day").to_string() } else { when.format("%H:%M").to_string() },
+                "allDay": meeting.all_day,
+            }));
+            if events.len() >= 6 {
+                break;
+            }
+        }
+        serde_json::json!({"todos": todos, "events": events})
     }
 
     /// 快捷翻译：开关跟着设置走，窗口独立。
@@ -2770,6 +2828,21 @@ impl App {
                 }))
             });
             crate::watch::set_code_item(fresh_code);
+            // 待办 / 日程：5 秒一次就够，不必每帧算。
+            if self.t - self.watch_snapshot_at >= 5.0 {
+                self.watch_snapshot_at = self.t;
+                crate::watch::set_snapshot(self.watch_snapshot());
+            }
+            // 手表勾选待办：按 id 应用到内存里的 TodoList 并落盘。
+            if let Some((index, done)) = crate::watch::take_pending_todo() {
+                let today = self.today.clone();
+                if let Some(item) = self.todos.items.get_mut(index) {
+                    if item.done_for(&today) != done {
+                        item.toggle(&today);
+                        self.todos.save();
+                    }
+                }
+            }
             if let Some(text) = crate::watch::take_pending_copy() {
                 ctx.copy_text(text);
                 self.say(crate::tr!("验证码已复制", "Code copied"));

@@ -60,6 +60,8 @@ struct Service {
     code_item: Mutex<Option<Value>>,
     /// 手表请求「把这条验证码复制到电脑剪贴板」，等 App 下一帧取走。
     pending_copy: Mutex<Option<String>>,
+    /// 今天要看的待办与日程快照（App 每 5 秒同步一次）。
+    snapshot: Mutex<Value>,
 }
 
 /// 同时处理的连接上限。一个连接一个线程，不设上限的话局域网里随便
@@ -110,6 +112,7 @@ pub fn start(media: crate::smtc::Shared) -> Result<u16, String> {
         battery: Mutex::new(None),
         code_item: Mutex::new(None),
         pending_copy: Mutex::new(None),
+        snapshot: Mutex::new(json!({"todos": [], "events": []})),
     });
     let listener = TcpListener::bind(("0.0.0.0", PORT)).map_err(|error| format!("端口 {PORT} 绑不上：{error}"))?;
     let accept = service.clone();
@@ -200,6 +203,22 @@ pub fn set_code_item(value: Option<Value>) {
 pub fn take_pending_copy() -> Option<String> {
     let service = service()?;
     lock(&service.pending_copy).take()
+}
+
+/// App 每 5 秒同步一次「今天」：待办最多 6 条、日程最多 6 条。
+pub fn set_snapshot(value: Value) {
+    if let Some(service) = service() {
+        *lock(&service.snapshot) = value;
+    }
+}
+
+/// 手表勾选待办：`(index, done)`。App 每帧取一次，应用到真正的 TodoList。
+///
+/// 不在这里直接改 `todo.txt`：App 内存里有一份，两边同时写会互相覆盖。
+static PENDING_TODO: Mutex<Option<(usize, bool)>> = Mutex::new(None);
+
+pub fn take_pending_todo() -> Option<(usize, bool)> {
+    lock(&PENDING_TODO).take()
 }
 
 /// 令牌只露后 8 位，界面和日志都不外泄完整值。
@@ -421,7 +440,7 @@ fn handle(request: &Request, service: &Service) -> (u16, Value) {
     }
     let limit = match request.path.as_str() {
         "/w/key" => KEY_PER_MINUTE,
-        "/w/decide" | "/w/answer" | "/w/media" | "/w/volume" | "/w/copy" => ACTION_PER_MINUTE,
+        "/w/decide" | "/w/answer" | "/w/media" | "/w/volume" | "/w/copy" | "/w/todo" => ACTION_PER_MINUTE,
         _ => STATE_PER_MINUTE,
     };
     if !within_rate(service, &request.peer.ip().to_string(), limit) {
@@ -437,6 +456,7 @@ fn handle(request: &Request, service: &Service) -> (u16, Value) {
         "/w/volume" => volume(&body),
         "/w/key" => key(&body),
         "/w/copy" => copy(&body, service),
+        "/w/todo" => todo(&body, service),
         "/w/report" => report(&body, service),
         _ => (404, json!({"ok": false, "error": "没有这条路由"})),
     }
@@ -645,6 +665,7 @@ fn state(service: &Service) -> Value {
         })
     };
     let volume = crate::system::volume().map(|(level, muted)| json!({"level": level, "muted": muted})).unwrap_or(Value::Null);
+    let snapshot = lock(&service.snapshot).clone();
     json!({
         "ok": true,
         "serverTime": now_ms(),
@@ -655,6 +676,9 @@ fn state(service: &Service) -> Value {
         "foreground": foreground_title(),
         // 最近两分钟内的验证码；没有就是 null。
         "code": lock(&service.code_item).clone(),
+        // 今天：待办（最多 6 条）+ 日程（最多 6 条）。
+        "todos": snapshot.get("todos").cloned().unwrap_or_else(|| json!([])),
+        "events": snapshot.get("events").cloned().unwrap_or_else(|| json!([])),
     })
 }
 
@@ -692,6 +716,28 @@ fn key(body: &Value) -> (u16, Value) {
         let _ = name;
         (501, json!({"ok": false, "error": "这个平台不支持按键注入"}))
     }
+}
+
+/// 手表勾选待办：只接受快照里真实存在的 id。
+///
+/// 不直接改 `todo.txt`——App 内存里有一份，两边同时写会互相覆盖。
+/// 这里只排队，App 下一帧按 id 去 toggle 并落盘。
+fn todo(body: &Value, service: &Service) -> (u16, Value) {
+    let Some(index) = body.get("id").and_then(Value::as_u64).map(|value| value as usize) else {
+        return (400, json!({"ok": false, "error": "缺少 id"}));
+    };
+    let done = body.get("done").and_then(Value::as_bool).unwrap_or(true);
+    let snapshot = lock(&service.snapshot).clone();
+    let valid = snapshot
+        .get("todos")
+        .and_then(Value::as_array)
+        .is_some_and(|items| items.iter().any(|item| item.get("id").and_then(Value::as_u64) == Some(index as u64)));
+    if !valid {
+        return (404, json!({"ok": false, "error": "这条待办已经不在列表里"}));
+    }
+    *lock(&PENDING_TODO) = Some((index, done));
+    audit("手表勾选待办", &format!("#{index} done={done}"));
+    (200, json!({"ok": true, "accepted": true}))
 }
 
 /// 手表点验证码卡片：把这条码复制到电脑剪贴板。
@@ -861,6 +907,7 @@ mod tests {
             battery: Mutex::new(None),
             code_item: Mutex::new(None),
             pending_copy: Mutex::new(None),
+            snapshot: Mutex::new(json!({"todos": [], "events": []})),
         })
     }
 
@@ -1053,5 +1100,20 @@ mod tests {
         let value = state(&service);
         assert!(value["code"].is_null(), "没有码时应该是 null");
         assert!(value["foreground"].is_string(), "前台标题字段应存在");
+        assert!(value["todos"].is_array(), "待办字段应是数组");
+        assert!(value["events"].is_array(), "日程字段应是数组");
+    }
+
+    /// 待办勾选只接受快照里真实存在的 id。
+    #[test]
+    fn todo_endpoint_only_accepts_ids_from_the_snapshot() {
+        let service = test_service("t", true);
+        *lock(&service.snapshot) = json!({"todos": [{"id": 3, "text": "写周报"}], "events": []});
+
+        assert_eq!(todo(&json!({"id": 5}), &service).0, 404, "不在快照里的 id 应拒");
+        assert_eq!(todo(&json!({}), &service).0, 400, "缺 id 应 400");
+        assert_eq!(todo(&json!({"id": 3, "done": true}), &service).0, 200);
+        assert_eq!(take_pending_todo(), Some((3, true)), "应把勾选排进队列");
+        assert_eq!(take_pending_todo(), None, "取过一次就空了");
     }
 }

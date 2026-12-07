@@ -149,6 +149,49 @@
           </div>
         </div>
 
+        <!-- 第五页：今天（待办可勾选，日程只读） -->
+        <div class="slide">
+          <div class="day-empty" if="{{todos.length === 0 && events.length === 0}}">
+            <text class="empty-title">今天没有安排</text>
+            <text class="empty-hint">待办和日程会自动同步过来</text>
+          </div>
+
+          <div class="day-block" if="{{todos.length > 0}}">
+            <text class="day-head">待办 {{todos.length}}</text>
+            <div class="day-row" if="{{todos[0]}}" onclick="tapTodo(0)">
+              <text class="day-check">○</text>
+              <text class="day-text">{{todos[0].text}}</text>
+              <text class="day-time">{{todos[0].due}}</text>
+            </div>
+            <div class="day-row" if="{{todos[1]}}" onclick="tapTodo(1)">
+              <text class="day-check">○</text>
+              <text class="day-text">{{todos[1].text}}</text>
+              <text class="day-time">{{todos[1].due}}</text>
+            </div>
+            <div class="day-row" if="{{todos[2]}}" onclick="tapTodo(2)">
+              <text class="day-check">○</text>
+              <text class="day-text">{{todos[2].text}}</text>
+              <text class="day-time">{{todos[2].due}}</text>
+            </div>
+          </div>
+
+          <div class="day-block" if="{{events.length > 0}}">
+            <text class="day-head">日程 {{events.length}}</text>
+            <div class="day-row" if="{{events[0]}}">
+              <text class="day-time day-time-left">{{events[0].start}}</text>
+              <text class="day-text">{{events[0].title}}</text>
+            </div>
+            <div class="day-row" if="{{events[1]}}">
+              <text class="day-time day-time-left">{{events[1].start}}</text>
+              <text class="day-text">{{events[1].title}}</text>
+            </div>
+            <div class="day-row" if="{{events[2]}}">
+              <text class="day-time day-time-left">{{events[2].start}}</text>
+              <text class="day-text">{{events[2].title}}</text>
+            </div>
+          </div>
+        </div>
+
       </swiper>
     </div>
   </div>
@@ -589,6 +632,58 @@
   height: 76px;
   font-size: 20px;
 }
+
+/* 今天：待办 + 日程 */
+.day-empty {
+  width: 380px;
+  height: 320px;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+}
+.day-block {
+  width: 380px;
+  flex-direction: column;
+  margin-bottom: 6px;
+}
+.day-head {
+  color: #8f959d;
+  font-size: 14px;
+  height: 20px;
+  margin-bottom: 2px;
+}
+.day-row {
+  width: 380px;
+  height: 46px;
+  flex-direction: row;
+  align-items: center;
+  background-color: #191b20;
+  border-radius: 12px;
+  margin-bottom: 4px;
+  padding: 0 10px 0 10px;
+}
+.day-check {
+  color: #e9a63c;
+  font-size: 20px;
+  width: 26px;
+}
+.day-text {
+  color: #e7e9ec;
+  font-size: 16px;
+  width: 268px;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.day-time {
+  color: #7d838b;
+  font-size: 13px;
+  width: 66px;
+  text-align: right;
+}
+.day-time-left {
+  text-align: left;
+  width: 66px;
+}
 </style>
 
 <script>
@@ -627,6 +722,9 @@ export default {
     foreground: '',
     code: null,
     lastCodeId: '',
+    // 今天：待办与日程（电脑每 5 秒同步一次）
+    todos: [],
+    events: [],
     // 定时器与「已选中的选项」在 ViewModel 里显式声明，别指望动态挂属性。
     timer: null,
     pickedId: null,
@@ -802,6 +900,8 @@ export default {
       this.posText = this.mmss(this.media.position) + ' / ' + this.mmss(duration)
     }
     this.foreground = data.foreground || ''
+    this.todos = data.todos || []
+    this.events = data.events || []
     // 验证码：新 id 才震，同一个码不重复提醒。
     const code = data.code || null
     this.code = code
@@ -1003,6 +1103,22 @@ export default {
     api.copyCode(this.code.id).then((result) => {
       vibrator.vibrate({ mode: result.ok ? 'short' : 'long' })
       if (result.ok) self.message = ''
+    })
+  },
+
+  // ── 今天：勾选待办 ──────────────────────
+  tapTodo(slot) {
+    const item = this.todos[slot]
+    if (!item) return
+    const self = this
+    api.todo(item.id, true).then((result) => {
+      if (!result.ok) {
+        vibrator.vibrate({ mode: 'long' })
+        return
+      }
+      vibrator.vibrate({ mode: 'short' })
+      // 本地先摘掉，下一次轮询（3 秒内）会以电脑为准。
+      self.todos = self.todos.filter((one) => one.id !== item.id)
     })
   }
 }

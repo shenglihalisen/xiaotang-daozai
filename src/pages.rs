@@ -1480,6 +1480,8 @@ impl App {
                     state.to.clear();
                     state.subject.clear();
                     state.body.clear();
+                    state.quote.clear();
+                    state.mode = crate::app::ComposeMode::New;
                     state.confirm = false;
                     crate::mail_compose::discard_draft();
                 }
@@ -1504,8 +1506,16 @@ impl App {
         let mut want_send = false;
         let mut want_close = false;
 
-        // 顶部：返回 + 标题。
-        c.text(42.0, 47.0, crate::tr!("写信", "New message"), 10.5, W::Semibold, theme::WHITE, H::Left);
+        // 顶部：返回 + 标题（回复/转发时标题跟着变，免得以为在写新邮件）。
+        let title = match state.mode {
+            crate::app::ComposeMode::Reply => crate::tr!("回复", "Reply"),
+            crate::app::ComposeMode::Forward => crate::tr!("转发", "Forward"),
+            crate::app::ComposeMode::New => crate::tr!("写信", "New message"),
+        };
+        c.text(42.0, 47.0, title, 10.5, W::Semibold, theme::WHITE, H::Left);
+        if !state.quote.is_empty() {
+            c.text(90.0, 47.0, crate::tr!("· 含引用原文", "· quoted"), 9.0, W::Regular, theme::DIM, H::Left);
+        }
         let back = c.hit(320.0, 33.0, 56.0, 19.0, "mail-compose-back");
         c.text(374.0, 47.0, crate::tr!("返回", "Back"), 10.0, W::Regular, if back.hovered() { theme::WHITE } else { theme::BLUE }, H::Right);
         if back.clicked() {
@@ -1659,6 +1669,30 @@ impl App {
         self.mail.compose = None;
     }
 
+    /// 回复某封邮件：收件人取原发件人，主题加 `Re:`，正文带引用块。
+    pub(crate) fn mail_compose_begin_reply(&mut self, item: &crate::mail::Item) {
+        let mut state = crate::app::MailCompose::default();
+        state.mode = crate::app::ComposeMode::Reply;
+        state.to = reply_address(&item.from);
+        state.subject = prefixed_subject(&item.subject, "Re:");
+        state.quote = quote_block(item);
+        state.focus = if state.body.trim().is_empty() { 2 } else { 2 };
+        state.need_focus = true;
+        self.mail.compose = Some(Box::new(state));
+    }
+
+    /// 转发某封邮件：收件人留空，主题加 `Fwd:`，正文带转发头 + 原文。
+    pub(crate) fn mail_compose_begin_forward(&mut self, item: &crate::mail::Item) {
+        let mut state = crate::app::MailCompose::default();
+        state.mode = crate::app::ComposeMode::Forward;
+        state.to = String::new();
+        state.subject = prefixed_subject(&item.subject, "Fwd:");
+        state.quote = quote_block(item);
+        state.focus = 0;
+        state.need_focus = true;
+        self.mail.compose = Some(Box::new(state));
+    }
+
     /// 后台发信：不阻塞界面，凭据只在发送线程里取。
     fn mail_compose_send(&mut self) {
         let Some(state) = self.mail.compose.as_deref_mut() else { return };
@@ -1681,7 +1715,12 @@ impl App {
         } else {
             state.subject.clone()
         };
-        let body = state.body.clone();
+        // 回复/转发：引用块拼在正文后面一起发出去。
+        let body = if state.quote.is_empty() {
+            state.body.clone()
+        } else {
+            format!("{}{}", state.body.trim_end(), state.quote)
+        };
         let (tx, rx) = std::sync::mpsc::channel();
         state.rx = Some(rx);
         state.sending = true;
@@ -1768,28 +1807,112 @@ impl App {
             c.text(46.0,229.0,&c.fit(&self.mail.manage.message,8.0,W::Regular,130.0),8.0,W::Regular,theme::GRAY,H::Left);
             c.hit(44.0,219.0,132.0,15.0,"mail-detail-status").on_hover_text(&self.mail.manage.message);
         }
-        // 底部一行：会议时间（绿）优先，其次验证码（点一下复制）。
+        // 底部一行：左边「回复 / 转发」，右边会议时间（绿）或验证码（点一下复制）。
         c.seg((46.0,199.0),(374.0,199.0),0.6,Color32::from_gray(48));
         let y = 214.0;
+        let reply = c.hit(42.0, y - 14.0, 40.0, 24.0, ("mail-reply", item.uid)).on_hover_text(crate::tr!("回复这封邮件", "Reply to this email"));
+        c.text(46.0, y, crate::tr!("回复", "Reply"), 11.0, W::Semibold, if reply.hovered() { theme::WHITE } else { theme::BLUE }, H::Left);
+        if reply.clicked() { self.mail_compose_begin_reply(raw); return; }
+        let forward = c.hit(88.0, y - 14.0, 40.0, 24.0, ("mail-forward", item.uid)).on_hover_text(crate::tr!("转发这封邮件", "Forward this email"));
+        c.text(92.0, y, crate::tr!("转发", "Forward"), 11.0, W::Semibold, if forward.hovered() { theme::WHITE } else { theme::BLUE }, H::Left);
+        if forward.clicked() { self.mail_compose_begin_forward(raw); return; }
         if hidden {
-            c.text(46.0,y,crate::tr!("验证码已隐藏（不代表失效）", "Code hidden. It may still be valid."),11.0,W::Regular,theme::GRAY,H::Left);
+            c.text(140.0,y,crate::tr!("验证码已隐藏（不代表失效）", "Code hidden. It may still be valid."),11.0,W::Regular,theme::GRAY,H::Left);
             c.text(374.0,y,crate::tr!("查看 15 秒", "Reveal for 15s"),10.5,W::Regular,theme::BLUE,H::Right);
             if c.hit(290.0,y-14.0,86.0,24.0,("mail-reveal",item.uid)).clicked(){self.reveal_mail_code(raw);}
         } else if let Some(m) = &item.meeting {
             let ignored=self.mail_event_ignored(m);
-            c.text(46.0,y,&format!("{} · {}",if ignored{crate::tr!("已忽略", "Ignored")}else{crate::tr!("日程", "Event")},m.at),10.5,W::Regular,if ignored{theme::DIM}else{theme::GREEN},H::Left);
+            c.text(140.0,y,&format!("{} · {}",if ignored{crate::tr!("已忽略", "Ignored")}else{crate::tr!("日程", "Event")},m.at),10.5,W::Regular,if ignored{theme::DIM}else{theme::GREEN},H::Left);
             let label=if ignored{crate::tr!("恢复日程", "Restore")}else{crate::tr!("忽略日程", "Ignore")};
             c.text(374.0,y,label,10.5,W::Regular,theme::GRAY,H::Right);
             if c.hit(316.0,y-14.0,60.0,24.0,("mail-ignore-event",item.uid)).on_hover_text(&m.title).clicked(){self.toggle_mail_event(m);}
         } else if let Some(code) = &item.code {
             let label = crate::tr!("验证码 {code}", "Code {code}";);
-            let w = c.text(46.0, y, &label, 13.0, W::Semibold, theme::GREEN, H::Left);
-            c.text(46.0 + w + 6.0, y, crate::tr!("点击复制", "Click to copy"), 10.5, W::Regular, theme::DIM, H::Left);
-            let hit = c.hit(42.0, y - 14.0, w + 14.0 + c.text_w(crate::tr!("点击复制", "Click to copy"), 10.5, W::Regular), 24.0, ("mail-detail-code", item.uid));
+            let w = c.text(140.0, y, &label, 12.5, W::Semibold, theme::GREEN, H::Left);
+            c.text(140.0 + w + 6.0, y, crate::tr!("点击复制", "Click to copy"), 10.0, W::Regular, theme::DIM, H::Left);
+            let hit = c.hit(136.0, y - 14.0, w + 14.0 + c.text_w(crate::tr!("点击复制", "Click to copy"), 10.0, W::Regular), 24.0, ("mail-detail-code", item.uid));
             if hit.clicked() {
                 cmds.push(Cmd::Copy(code.clone()));
                 self.code_copied(code);
             }
         }
+    }
+}
+
+// ── 回复 / 转发的纯函数助手（便于单测） ─────────────────────────────
+
+/// 从 `张三 <a@b.com>` 里取出 `a@b.com`；没有尖括号就当整串是地址。
+pub(crate) fn reply_address(from: &str) -> String {
+    if let Some(start) = from.find('<') {
+        if let Some(end) = from[start + 1..].find('>') {
+            let address = from[start + 1..start + 1 + end].trim();
+            if !address.is_empty() {
+                return address.to_string();
+            }
+        }
+    }
+    from.trim().to_string()
+}
+
+/// 加 `Re:` / `Fwd:` 前缀；已经带了就不重复加。
+pub(crate) fn prefixed_subject(subject: &str, prefix: &str) -> String {
+    let trimmed = subject.trim();
+    if trimmed.to_ascii_lowercase().starts_with(&prefix.to_ascii_lowercase()) {
+        return trimmed.to_string();
+    }
+    format!("{prefix} {trimmed}")
+}
+
+/// 引用块：发件人、时间、主题 + 原文。纯文本，所有客户端都认。
+pub(crate) fn quote_block(item: &crate::mail::Item) -> String {
+    format!(
+        "\n\n---------- 转发的邮件 ----------\n发件人：{}\n时间：{}\n主题：{}\n\n{}",
+        item.from, item.time, item.subject, item.summary
+    )
+}
+
+#[cfg(test)]
+mod reply_tests {
+    use super::*;
+
+    #[test]
+    fn reply_address_extracts_the_bare_address() {
+        assert_eq!(reply_address("张三 <a@b.com>"), "a@b.com");
+        assert_eq!(reply_address("a@b.com"), "a@b.com");
+        assert_eq!(reply_address("  \"Nick\" <x@y.z>  "), "x@y.z");
+        // 只有半个尖括号时按原样返回，不要吞掉内容。
+        assert_eq!(reply_address("张三 <a@b.com"), "张三 <a@b.com");
+    }
+
+    #[test]
+    fn subject_prefix_is_not_doubled() {
+        assert_eq!(prefixed_subject("周报", "Re:"), "Re: 周报");
+        assert_eq!(prefixed_subject("Re: 周报", "Re:"), "Re: 周报");
+        assert_eq!(prefixed_subject("re: 周报", "Re:"), "re: 周报");
+        assert_eq!(prefixed_subject("Fwd: 周报", "Fwd:"), "Fwd: 周报");
+    }
+
+    #[test]
+    fn quote_block_contains_header_and_body() {
+        let item = crate::mail::Item {
+            account: "a@b.com".into(),
+            from: "张三 <a@b.com>".into(),
+            subject: "周报".into(),
+            time: "2026-12-07 10:24".into(),
+            code: None,
+            received_unix: None,
+            summary: "正文第一行\n第二行".into(),
+            html: "".into(),
+            links: Vec::new(),
+            meeting: None,
+            uid: 7,
+        };
+        let quote = quote_block(&item);
+        assert!(quote.contains("发件人：张三 <a@b.com>"));
+        assert!(quote.contains("时间：2026-12-07 10:24"));
+        assert!(quote.contains("主题：周报"));
+        assert!(quote.contains("正文第一行"));
+        // 以空行开头，拼在正文后面不会黏在一起。
+        assert!(quote.starts_with("\n\n"));
     }
 }

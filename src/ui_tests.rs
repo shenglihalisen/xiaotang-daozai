@@ -7466,7 +7466,9 @@ fn code_copy_confirmation_stays_below_the_island_and_does_not_capture_hover() {
         for item in h.app.mail.recent.clone(){h.app.mail.privacy.observe(&item,true,h.app.t,chrono::Utc::now().timestamp());}
         if detail {h.app.mail.open_uid=Some(("a@qq.com".into(),42));}
         h.app.show_page(5);h.hover(H::local(300.0,60.0),4.2);
-        let copy=H::local(80.0,if detail{212.0}else{70.0});
+        // 详情页的验证码挪到了 x=136 之后（左边让给「回复 / 转发」），
+        // 列表页还是原来右下角那张验证码卡。
+        let copy=H::local(if detail {200.0} else {80.0},if detail{212.0}else{70.0});
         h.click(copy);h.hover(copy,0.35);
         let confirmation=|h:&H|h.shapes.iter().find_map(|shape|match &shape.shape {
             egui::Shape::Text(text) if text.galley.text()=="验证码已复制"=>Some(text.visual_bounding_rect()),_=>None,

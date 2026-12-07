@@ -226,6 +226,11 @@ export function copyCode(id) {
   return post('/w/copy', { id }, true)
 }
 
+/** 勾选今天的待办。id 是快照里的下标。 */
+export function todo(id, done) {
+  return post('/w/todo', { id, done }, true)
+}
+
 // 页面里用默认导入（`import api from ...`），这里给一个聚合出口。
 export default {
   currentHost,
@@ -244,5 +249,6 @@ export default {
   volume,
   key,
   copyCode,
+  todo,
   report,
 }
