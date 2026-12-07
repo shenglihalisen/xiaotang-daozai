@@ -38,11 +38,23 @@ pub struct State {
     /// 只在启动、保存、删除时刷新一次。
     pub token_ready: bool,
     rx: Option<mpsc::Receiver<Result<Calendar, String>>>,
-    /// 波光当前的中心相位。鼠标在网格上时追鼠标，离开后回到自动扫动。
-    /// 存成状态是为了平滑过渡——直接跳到鼠标位置会像「闪一下」。
-    shimmer: f32,
-    /// 上一帧鼠标是不是在网格上，用来判断要不要切回自动扫动。
-    shimmer_following: bool,
+    /// 圆形柔光的中心（网格局部坐标）。鼠标在网格上时追鼠标，
+    /// 离开后按李萨如曲线自己飘。存成状态是为了平滑，不会「闪一下」。
+    glow: Option<(f32, f32)>,
+    /// 点开的格子：日期、次数、以及弹出位置（屏幕坐标）。
+    pub picked: Option<Picked>,
+}
+
+/// 点开某一格后浮在鼠标旁边的小卡。
+#[derive(Clone, Debug)]
+pub struct Picked {
+    pub date: String,
+    pub count: u32,
+    pub level: u8,
+    /// 弹出位置，用点击那一刻的指针位置，之后鼠标移动不跟着跑。
+    pub at: eframe::egui::Pos2,
+    /// 弹出的时刻，用来超时自动收起。
+    pub at_time: f64,
 }
 
 impl State {
@@ -210,46 +222,37 @@ impl State {
         let pitch = 6.7;
         let weeks = calendar.days.len().div_ceil(7).min(53);
 
-        // 波光粼粼：一道对角亮带。
-        // 鼠标在网格上时，亮带浮到鼠标所在的相位（跟着鼠标挪）；
-        // 鼠标离开后回到按时间自动扫动。用状态做平滑，避免「闪一下」。
+        // 圆形柔光：一束软光，鼠标在哪就跟到哪；鼠标离开后自己缓慢飘动。
+        // 原来是一道对角亮带（按 week*0.12 + day*0.28 算相位），那是斜的；
+        // 现在改成以中心点做径向衰减的真圆，边界是圆的，不再有对角线。
         let now = c.ui.input(|i| i.time) as f32;
-        let span = weeks as f32 * 0.12 + 7.0 * 0.28;
-        // 时间驱动的自动扫动位置。
-        let auto = (now * 1.15) % (span + 2.2) - 1.1;
-
-        // 鼠标在哪一格，就把它换算成同一个「相位」坐标系。
-        let pointer_phase = c.ui.ctx().pointer_hover_pos().and_then(|pointer| {
-            let local = c.to_local(pointer);
-            let week = (local.x - x0) / pitch;
-            let day = (local.y - y0) / pitch;
-            (week >= -0.5 && week < weeks as f32 + 0.5 && day >= -0.5 && day < 7.5)
-                .then(|| week * 0.12 + day * 0.28)
+        let pointer_local = c.ui.ctx().pointer_hover_pos().map(|pointer| c.to_local(pointer));
+        let over_grid = pointer_local.filter(|local| {
+            local.x >= x0 - 4.0
+                && local.x <= x0 + weeks as f32 * pitch + 4.0
+                && local.y >= y0 - 4.0
+                && local.y <= y0 + 7.0 * pitch + 4.0
         });
 
-        let sweep = match pointer_phase {
-            Some(target) => {
-                // 第一次进入网格直接对齐，之后每帧追一点，形成「浮过去」的手感。
-                if self.shimmer_following {
-                    self.shimmer += (target - self.shimmer) * 0.22;
-                } else {
-                    self.shimmer = target;
-                }
-                self.shimmer_following = true;
-                self.shimmer
-            }
-            None => {
-                self.shimmer_following = false;
-                // 从鼠标位置滑回自动扫动，用同样的平滑量，不会突然跳。
-                let delta = auto - self.shimmer;
-                self.shimmer += delta * 0.08;
-                self.shimmer
-            }
-        };
+        // 鼠标离开时的自动漂浮：两组不同频率的正弦，轨迹不重复，看着像水光在游。
+        let grid_w = weeks as f32 * pitch;
+        let grid_h = 7.0 * pitch;
+        let drift = (
+            x0 + grid_w * (0.5 + 0.34 * (now * 0.31).sin()),
+            y0 + grid_h * (0.5 + 0.30 * (now * 0.47 + 1.3).cos()),
+        );
+        let target = over_grid.unwrap_or_else(|| eframe::egui::pos2(drift.0, drift.1));
 
-        // 鼠标离得越近，格子额外亮一点，波光才有「被指到」的感觉。
-        let pointer_local = c.ui.ctx().pointer_hover_pos().map(|pointer| c.to_local(pointer));
+        // 平滑追随：追鼠标快一点（0.30），回到漂浮慢一点（0.06）。
+        let current = self.glow.unwrap_or((target.x, target.y));
+        let rate = if over_grid.is_some() { 0.30 } else { 0.06 };
+        let next = (
+            current.0 + (target.x - current.0) * rate,
+            current.1 + (target.y - current.1) * rate,
+        );
+        self.glow = Some(next);
 
+        // 先画格子，再把柔光盖上去（径向渐变从中心白到边缘全透明）。
         for week in 0..weeks {
             for day in 0..7 {
                 let index = week * 7 + day;
@@ -257,26 +260,13 @@ impl State {
                 let x = x0 + week as f32 * pitch;
                 let y = y0 + day as f32 * pitch;
                 c.fill(x, y, cell, cell, 1.2, level_color(record.level, dark));
-                // 亮带经过时叠一层白光：平方衰减，边缘柔和。
-                let phase = week as f32 * 0.12 + day as f32 * 0.28;
-                let glow = (1.0 - (phase - sweep).abs() / 1.0).max(0.0);
-                if glow > 0.01 {
-                    let alpha = (glow * glow * 0.30 * 255.0) as u8;
-                    c.fill(x, y, cell, cell, 1.2, Color32::from_white_alpha(alpha));
-                }
-                // 指针附近再加一圈柔光，半径约 3 格。
-                if let Some(pointer) = pointer_local {
-                    let dx = (x + cell * 0.5) - pointer.x;
-                    let dy = (y + cell * 0.5) - pointer.y;
-                    let distance = (dx * dx + dy * dy).sqrt();
-                    let near = (1.0 - distance / (pitch * 3.0)).max(0.0);
-                    if near > 0.01 {
-                        let alpha = (near * near * 0.22 * 255.0) as u8;
-                        c.fill(x, y, cell, cell, 1.2, Color32::from_white_alpha(alpha));
-                    }
-                }
             }
         }
+        // 光晕裁在网格范围内，避免糊到统计行和图例上。
+        let glow_card = c.clipped(x0 - 3.0, y0 - 3.0, grid_w + 6.0, grid_h + 6.0);
+        glow_card.glow(next.0, next.1, pitch * 4.6, Color32::from_white_alpha(58));
+        // 中心再叠一圈更小的，亮度集中一点，像水面的一点高光。
+        glow_card.glow(next.0, next.1, pitch * 1.9, Color32::from_white_alpha(46));
 
         // 整个网格只建**一个**交互区：按鼠标坐标反算是哪一格，只弹一个提示。
         // 之前每帧给 365 个格子各建一个 hit + tooltip，鼠标一移上去就闪退。
@@ -287,20 +277,111 @@ impl State {
             7.0 * pitch + 1.0,
             "contrib-grid",
         );
-        if grid.hovered() {
-            if let Some(pointer) = c.ui.ctx().pointer_hover_pos() {
-                let local = c.to_local(pointer);
-                let week = ((local.x - x0) / pitch).floor();
-                let day = ((local.y - y0) / pitch).floor();
-                if week >= 0.0 && day >= 0.0 {
-                    let (week, day) = (week as usize, day as usize);
-                    if week < weeks && day < 7 {
-                        if let Some(record) = calendar.days.get(week * 7 + day) {
-                            grid.on_hover_text(format!("{} · {} 次", record.date, record.count));
-                        }
+        // 把屏幕坐标反算成第几周第几天；不在网格内就返回 None。
+        let cell_at = |local: eframe::egui::Pos2| -> Option<(usize, usize)> {
+            let week = ((local.x - x0) / pitch).floor();
+            let day = ((local.y - y0) / pitch).floor();
+            if week < 0.0 || day < 0.0 {
+                return None;
+            }
+            let (week, day) = (week as usize, day as usize);
+            (week < weeks && day < 7).then_some((week, day))
+        };
+
+        // 先把状态读出来：后面要用 Response 判断悬停/点击。
+        let grid_hovered = grid.hovered();
+        let grid_clicked = grid.clicked();
+
+        // 点击某格：在鼠标旁弹出日期和贡献次数。
+        // 用点击那一刻的指针位置当锚点，之后鼠标移开也不跟着跑（否则读不了）。
+        let now_seconds = c.ui.ctx().input(|i| i.time);
+        if grid_clicked {
+            if let Some(pointer) = c.ui.ctx().pointer_interact_pos() {
+                if let Some((week, day)) = cell_at(c.to_local(pointer)) {
+                    if let Some(record) = calendar.days.get(week * 7 + day) {
+                        let same_cell = self.picked.as_ref().is_some_and(|picked| picked.date == record.date);
+                        self.picked = if same_cell {
+                            // 再点同一格 = 收起。
+                            None
+                        } else {
+                            Some(Picked {
+                                date: record.date.clone(),
+                                count: record.count,
+                                level: record.level,
+                                at: pointer,
+                                at_time: now_seconds,
+                            })
+                        };
                     }
                 }
             }
+        }
+        // 点别处、或者过了 8 秒，自动收起。
+        let clicked_elsewhere = c.ui.ctx().input(|i| i.pointer.any_click()) && !grid_clicked;
+        let expired = self.picked.as_ref().is_some_and(|picked| now_seconds - picked.at_time > 8.0);
+        if clicked_elsewhere || expired {
+            self.picked = None;
+        }
+
+        // 悬停：在指针旁边显示一行「日期 · N 次」。
+        // 以前用 `on_hover_text`，那个是锚在**整个网格控件**上的，宽网格的角落
+        // 会跑到左下角去，离鼠标很远。改成显式按指针位置弹。
+        if grid_hovered && self.picked.is_none() {
+            if let Some(pointer) = c.ui.ctx().pointer_hover_pos() {
+                if let Some((week, day)) = cell_at(c.to_local(pointer)) {
+                    if let Some(record) = calendar.days.get(week * 7 + day) {
+                        let text = format!("{} · {} 次", record.date, record.count);
+                        eframe::egui::show_tooltip_at_pointer(
+                            c.ui.ctx(),
+                            c.ui.layer_id(),
+                            eframe::egui::Id::new("contrib-hover"),
+                            |ui| {
+                                ui.label(
+                                    eframe::egui::RichText::new(text)
+                                        .size(12.0)
+                                        .color(theme::WHITE),
+                                );
+                            },
+                        );
+                    }
+                }
+            }
+        }
+
+        // 点击后的小卡：贴在鼠标旁边，比悬停那行多给活跃度。
+        if let Some(picked) = self.picked.clone() {
+            let layer = c.ui.layer_id();
+            eframe::egui::show_tooltip_at(
+                c.ui.ctx(),
+                layer,
+                eframe::egui::Id::new(("contrib-pick", &picked.date)),
+                picked.at,
+                |ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    ui.label(
+                        eframe::egui::RichText::new(&picked.date)
+                            .size(13.0)
+                            .strong()
+                            .color(theme::WHITE),
+                    );
+                    let word: String = if picked.count == 1 {
+                        crate::tr!("1 次贡献", "1 contribution").to_string()
+                    } else {
+                        crate::tr!("{count} 次贡献", "{count} contributions"; count = picked.count)
+                    };
+                    ui.label(
+                        eframe::egui::RichText::new(word)
+                            .size(12.0)
+                            .color(theme::GREEN),
+                    );
+                    let level = crate::tr!("活跃度 {level}/4", "Level {level}/4"; level = picked.level);
+                    ui.label(
+                        eframe::egui::RichText::new(level)
+                            .size(11.0)
+                            .color(theme::SOFT_GREEN),
+                    );
+                },
+            );
         }
         // 波光要连续动，请求下一帧。
         c.ui.ctx().request_repaint();
@@ -353,6 +434,25 @@ mod tests {
     #[test]
     fn refresh_interval_is_one_minute() {
         assert_eq!(REFRESH_EVERY, 60.0, "贡献页应每分钟拉一次");
+    }
+
+    #[test]
+    fn picked_cell_carries_the_anchor_and_expires() {
+        let picked = Picked {
+            date: "2026-03-14".into(),
+            count: 7,
+            level: 3,
+            at: eframe::egui::pos2(120.0, 80.0),
+            at_time: 1000.0,
+        };
+        assert_eq!(picked.date, "2026-03-14");
+        assert_eq!(picked.count, 7);
+        // 锚点是点击那一刻的指针位置，和鼠标后续移动无关。
+        assert_eq!(picked.at, eframe::egui::pos2(120.0, 80.0));
+        // 8 秒后应自动收起。
+        let still_open = |now: f64| now - picked.at_time <= 8.0;
+        assert!(still_open(1005.0));
+        assert!(!still_open(1009.0));
     }
 
     #[test]

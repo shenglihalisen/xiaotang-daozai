@@ -12763,3 +12763,47 @@ fn resident_power_is_optional_sorted_and_persisted() {
     assert_eq!(loaded.performance_metrics, mask);
     assert_eq!(loaded.performance_metric_order, vec![Metric::GpuPower, Metric::CpuPower]);
 }
+
+#[test]
+#[ignore="按需导出贡献页实际画面：DAOZAI_CONTRIB_PREVIEW=目录"]
+fn contrib_page_gallery(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let dest=std::path::PathBuf::from(std::env::var_os("DAOZAI_CONTRIB_PREVIEW").expect("需指定预览目录"));
+    std::fs::create_dir_all(&dest).unwrap();
+    for (name,pointer) in [("contrib-glow",Some((31.0+24.0*6.7,66.0+3.0*6.7))),("contrib-pick",Some((31.0+10.0*6.7,66.0+2.0*6.7)))] {
+        let mut h=H::new();
+        h.ctx.set_pixels_per_point(2.0);
+        h.app.settings.pet=false;
+        h.app.settings.github_login="preview".into();
+        h.app.show_page(crate::app::CONTRIB_PAGE);
+        // 造一年数据：密度随周次起伏，看起来像真实的一年。
+        let mut days=Vec::new();
+        let start=chrono::NaiveDate::from_ymd_opt(2026,1,1).unwrap();
+        for i in 0..371 {
+            let date=start+chrono::Duration::days(i);
+            let wave=((i as f32)*0.21).sin()*0.5+0.5;
+            let level=if wave>0.78 {4} else if wave>0.55 {3} else if wave>0.32 {2} else if wave>0.15 {1} else {0};
+            days.push(crate::github_contrib::Day{date:date.format("%Y-%m-%d").to_string(),level,count:level as u32*3});
+        }
+        let total:u32=days.iter().map(|d|d.count).sum();
+        h.app.contrib.calendar=Some(crate::github_contrib::Calendar{days,total,streak:4,best:12});
+        h.app.contrib.token_ready=true;
+        h.app.contrib.last_success=Some(chrono::Utc::now().timestamp() as f64);
+        // 先跑几帧让页面稳定、柔光靠过去。
+        h.hover(Pos2::new(WIN_W/2.0,12.0),1.0);
+        if let Some((x,y))=pointer { h.hover(H::local(x,y),0.6); }
+        if name=="contrib-pick" {
+            if let Some((x,y))=pointer { h.click(H::local(x,y)); }
+        }
+        h.frame(vec![]);
+        let ppp=h.ctx.pixels_per_point();
+        let mut raster=crate::preview_raster::Raster::new((crate::app::CANVAS_W*ppp) as usize,(WIN_H*ppp) as usize);
+        raster.update_textures(&egui::TexturesDelta{set:vec![(egui::TextureId::default(),egui::epaint::ImageDelta::full(h.ctx.fonts(|f|f.image()),egui::TextureOptions::LINEAR))],..Default::default()});
+        raster.buf.fill([0.10,0.12,0.16,1.0]);
+        raster.draw(&h.ctx.tessellate(h.shapes.clone(),ppp),ppp);
+        let mut rgba=Vec::new();
+        raster.to_rgba8(&mut rgba);
+        let image=image::RgbaImage::from_raw(raster.w as u32,raster.h as u32,rgba).unwrap();
+        image::imageops::crop_imm(&image,((WIN_W-crate::app::PW)/2.0*ppp-12.0) as u32,0,((crate::app::PW+12.0)*ppp+12.0) as u32,((crate::app::PH+140.0)*ppp+12.0) as u32).to_image().save(dest.join(format!("{name}.png"))).unwrap();
+    }
+}
