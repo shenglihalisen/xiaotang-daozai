@@ -305,6 +305,7 @@ impl App {
         }
         if let Some((id, name)) = switch_to {
             if crate::audio_out::set_default(&id) {
+                crate::audio_out::invalidate_cache();
                 self.audio_out_open = false;
                 self.say(crate::tr!("输出已切换到 {name}", "Output switched to {name}";));
             }

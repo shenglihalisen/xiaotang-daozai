@@ -180,10 +180,10 @@ pub use platform::{devices, set_default};
 
 /// 枚举设备要 10–30 ms，设置页每帧调会卡。缓存 2 秒——设备热插拔也能在
 /// 两秒内反映出来。
+static CACHE: std::sync::Mutex<Option<(std::time::Instant, Vec<OutputDevice>)>> = std::sync::Mutex::new(None);
+
 pub fn devices_cached() -> Vec<OutputDevice> {
-    use std::sync::Mutex;
     use std::time::{Duration, Instant};
-    static CACHE: Mutex<Option<(Instant, Vec<OutputDevice>)>> = Mutex::new(None);
     let Ok(mut slot) = CACHE.lock() else { return devices() };
     if let Some((at, list)) = slot.as_ref() {
         if at.elapsed() < Duration::from_secs(2) {
@@ -193,6 +193,14 @@ pub fn devices_cached() -> Vec<OutputDevice> {
     let list = devices();
     *slot = Some((Instant::now(), list.clone()));
     list
+}
+
+/// 切换设备后立刻让缓存失效：否则接下来两秒里 `is_default` 还是旧的，
+/// 面板会显示错误的勾选。
+pub fn invalidate_cache() {
+    if let Ok(mut slot) = CACHE.lock() {
+        *slot = None;
+    }
 }
 
 #[cfg(not(windows))]

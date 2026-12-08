@@ -538,13 +538,14 @@ impl App {
                 }
                 self.alert_rate.retain(|at| self.t - *at < 60.0);
                 self.alert_rate.push(self.t);
-                if self.alert_rate.len() > 6 {
+                if self.alert_rate.len() > self.settings.notification_dnd_count.max(1) as usize {
                     self.alert_rate.clear();
-                    self.dnd_until = self.t + 120.0;
+                    self.dnd_until = self.t + self.settings.notification_dnd_minutes.clamp(1, 60) as f64 * 60.0;
                     self.dnd_muted = 0;
                     self.notice = None;
                     self.alerts.clear();
-                    self.say(crate::tr!("消息太多，免打扰 2 分钟", "Too many messages — muted for 2 minutes"));
+                    let minutes = self.settings.notification_dnd_minutes.clamp(1, 60);
+                    self.say(crate::tr!("消息太多，免打扰 {minutes} 分钟", "Too many messages — muted for {minutes} min";));
                     return;
                 }
             }
@@ -812,6 +813,9 @@ impl App {
             nc.clipped(64.0,52.0,280.0,24.0).centered_text(64.0-offset,64.0,&meeting.title,size::TITLE,W::Semibold,theme::WHITE,H::Left);
             nc.seg((16.0,84.0),(344.0,84.0),0.6,Color32::from_gray(36));
             let date=format!("{}{}",if start.date_naive()==now.date_naive(){crate::tr!("今天 · ", "Today · ")}else{""},start.format(crate::tr!("%-m月%-d日", "%b %-d")));
+            // 同时还有别的会议在排队：在日期后面标一下，免得以为只有这一场。
+            let queued=self.alerts.iter().filter(|old|old.meeting.is_some()).count();
+            let date=if queued>0{format!("{date} +{queued}")}else{date};
             nc.centered_text(16.0,110.0,&nc.fit(&date,10.5,W::Regular,72.0),10.5,W::Regular,secondary,H::Left);
             // 稍后：3 分钟后再弹一次。
             let (snooze,sc)=crate::paint::capsule(&nc,92.0,98.0,64.0,24.0,"meeting-snooze",Color32::from_gray(32),Color32::from_gray(48));
@@ -3427,7 +3431,11 @@ impl App {
                             setting_row(ui,crate::tr!("提醒总开关", "Enable Alerts"),crate::tr!("关闭后饮水、专注、待办及聊天软件提醒都不显示", "Show alerts for hydration, focus, tasks, and chat apps"),&mut self.settings.notifications);
                             ui.separator();
                             ui.add_enabled_ui(self.settings.notifications,|ui|{
-                                setting_row(ui,crate::tr!("免打扰", "Do Not Disturb"),crate::tr!("一分钟内提醒超过 6 条时自动安静 2 分钟：提醒照常记进铃铛列表，但不弹卡片、不发系统通知；结束后汇总一句。", "When more than six alerts arrive within a minute, go quiet for two minutes: alerts still land in the bell list, but no card and no system toast. A one-line summary follows."),&mut self.settings.notification_dnd);
+                                setting_row(ui,crate::tr!("免打扰", "Do Not Disturb"),crate::tr!("一分钟内提醒超过阈值时自动安静一段时间：提醒照常记进铃铛列表，但不弹卡片、不发系统通知；结束后汇总一句。", "When more alerts than the threshold arrive within a minute, go quiet for a while: alerts still land in the bell list, but no card and no system toast. A one-line summary follows."),&mut self.settings.notification_dnd);
+                                ui.add_enabled_ui(self.settings.notification_dnd,|ui|{
+                                    setting_number(ui,crate::tr!("触发条数", "Threshold"),&mut self.settings.notification_dnd_count,3,50,crate::tr!(" 条/分钟", " / min"),1.0);
+                                    setting_number(ui,crate::tr!("静音时长", "Mute for"),&mut self.settings.notification_dnd_minutes,1,60,crate::tr!(" 分钟", " min"),1.0);
+                                });
                             });
                             // 提醒方式由系统通知和提示音两个设置共同决定。
                             ui.separator();

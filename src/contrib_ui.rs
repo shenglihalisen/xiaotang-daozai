@@ -164,15 +164,35 @@ const LIGHT_RADIUS: f32 = 5.2;
 /// 被光照亮时朝这个颜色插值，而不是朝纯白。
 ///
 /// 往白里插值会把 5px 的小色块洗成一片白，看不出是「绿格子被照亮」。
-/// 用偏绿的浅色（198,252,210），既亮又保留色相。
-const LIGHT_TINT: Color32 = Color32::from_rgb(198, 252, 210);
+/// 用中浅绿（150,222,168），亮但明确还是绿的。
+const LIGHT_TINT: Color32 = Color32::from_rgb(150, 222, 168);
+
+/// `exp(-t)` 的查找表：96 段覆盖 0..6。
+///
+/// 每个格子每帧要算两次衰减（明 + 暗），371 个格子就是 742 次 `exp()`，
+/// 这是贡献页慢帧的主要来源之一。查表 + 线性插值的误差在 1% 以内，
+/// 对这种柔和的光斑完全够用。
+fn falloff(t: f32) -> f32 {
+    static TABLE: std::sync::OnceLock<[f32; 97]> = std::sync::OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let mut values = [0.0_f32; 97];
+        for (index, slot) in values.iter_mut().enumerate() {
+            *slot = (-(index as f32 * 6.0 / 96.0)).exp();
+        }
+        values
+    });
+    let x = (t * (96.0 / 6.0)).clamp(0.0, 95.999);
+    let index = x as usize;
+    let frac = x - index as f32;
+    table[index] * (1.0 - frac) + table[index + 1] * frac
+}
 
 fn light_amount(dx: f32, dy: f32, pitch: f32, level: u8, breathe: f32) -> f32 {
     let sigma = pitch * LIGHT_RADIUS * 0.5;
-    let falloff = (-(dx * dx + dy * dy) / (2.0 * sigma * sigma)).exp();
-    // 反照率压回来：上一版调到 0.24–0.80 直接把格子照成白的了。
-    let albedo = 0.14 + 0.42 * (level.min(4) as f32) / 4.0;
-    (falloff * albedo * breathe).clamp(0.0, 0.62)
+    let falloff = falloff((dx * dx + dy * dy) / (2.0 * sigma * sigma));
+    // 反照率压低：上一版把格子照成白块了，现在只提亮一点，保留绿色。
+    let albedo = 0.09 + 0.30 * (level.min(4) as f32) / 4.0;
+    (falloff * albedo * breathe).clamp(0.0, 0.45)
 }
 
 /// 远离光源的地方压暗一点，形成明暗对比。
@@ -181,7 +201,7 @@ fn light_amount(dx: f32, dy: f32, pitch: f32, level: u8, breathe: f32) -> f32 {
 /// 才像是有一束光落在网格上。
 fn shade_amount(dx: f32, dy: f32, pitch: f32, level: u8, breathe: f32) -> f32 {
     let sigma = pitch * LIGHT_RADIUS * 0.5;
-    let falloff = (-(dx * dx + dy * dy) / (2.0 * sigma * sigma)).exp();
+    let falloff = falloff((dx * dx + dy * dy) / (2.0 * sigma * sigma));
     // 暗部压得轻一点：整体要更亮，暗只是用来衬出明。
     let albedo = 0.01 + 0.10 * (level.min(4) as f32) / 4.0;
     ((1.0 - falloff) * albedo * breathe).clamp(0.0, 0.2)
@@ -389,6 +409,10 @@ impl State {
 
         // 逐格调亮：光不是盖在网格上的一层白雾，而是把格子本身的颜色提亮。
         // 这样没有圆形硬边，也不会把空格糊成一片灰。
+        //
+        // 整个网格合成**一个** Mesh：371 个独立圆角矩形要各走一遍 tessellation，
+        // 是这页慢帧的大头。合成一个 mesh 后只有 1484 个顶点、2226 个三角形。
+        let mut grid_mesh = eframe::egui::Mesh::default();
         for week in 0..weeks {
             for day in 0..7 {
                 let index = week * 7 + day;
@@ -400,8 +424,21 @@ impl State {
                 let dy = center.1 - next.1;
                 let lit = lighten(level_color(record.level, dark), light_amount(dx, dy, pitch, record.level, breathe));
                 let shaded = darken(lit, shade_amount(dx, dy, pitch, record.level, breathe));
-                c.fill(x, y, cell, cell, 1.2, shaded);
+                let base = grid_mesh.vertices.len() as u32;
+                // 必须走 c.pos() 做「局部坐标 → 屏幕坐标」变换（含缩放），
+                // 直接传局部坐标会让整块网格偏到岛外。
+                let min = c.pos(x, y);
+                let max = c.pos(x + cell, y + cell);
+                grid_mesh.colored_vertex(min, shaded);
+                grid_mesh.colored_vertex(eframe::egui::pos2(max.x, min.y), shaded);
+                grid_mesh.colored_vertex(max, shaded);
+                grid_mesh.colored_vertex(eframe::egui::pos2(min.x, max.y), shaded);
+                grid_mesh.add_triangle(base, base + 1, base + 2);
+                grid_mesh.add_triangle(base, base + 2, base + 3);
             }
+        }
+        if !grid_mesh.is_empty() {
+            c.painter.add(eframe::egui::Shape::mesh(grid_mesh));
         }
 
         // 整个网格只建**一个**交互区：按鼠标坐标反算是哪一格，只弹一个提示。
@@ -605,7 +642,7 @@ mod tests {
         // 满档也不是纯白：绿通道仍是主导，红蓝明显低于绿。
         let full = lighten(base, 1.0);
         assert_eq!(full, LIGHT_TINT);
-        assert!(full.g() > 240, "应该够亮");
+        assert!(full.g() > 200, "应该够亮");
         assert!(full.r() < 230 && full.b() < 230, "不能亮成白块：{full:?}");
         // 最亮的满档格被照到头也不能是白的。
         let brightest = lighten(level_color(4, true), 1.0);

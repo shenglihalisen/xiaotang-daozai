@@ -12918,3 +12918,24 @@ fn do_not_disturb_can_be_switched_off(){
     for i in 0..10 { h.app.enqueue_alert(make(format!("第 {i} 条")),false); }
     assert_eq!(h.app.dnd_until,0.0,"关掉免打扰就不该触发");
 }
+
+#[test]
+fn do_not_disturb_threshold_follows_the_setting(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.settings.notifications=true;
+    h.app.settings.notification_dnd=true;
+    h.app.settings.notification_dnd_count=3;
+    h.app.settings.notification_dnd_minutes=5;
+    let now=h.app.t;
+    let make=|body:String| crate::extras::Alert{
+        source:crate::extras::AlertSource::External("wechat".into()),
+        title:"微信".into(),body,page:0,at:now,duration:3.0,
+        bluetooth:None,meeting:None,unread:None,
+    };
+    // 第 4 条越过了「3 条/分钟」的阈值。
+    for i in 0..4 { h.app.enqueue_alert(make(format!("第 {i} 条")),false); }
+    assert!(h.app.dnd_until>h.app.t,"超过设定阈值应触发");
+    let expected=now+5.0*60.0;
+    assert!((h.app.dnd_until-expected).abs()<1.0,"免打扰时长应取设置里的 5 分钟：{}",h.app.dnd_until);
+}
