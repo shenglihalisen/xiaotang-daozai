@@ -12860,3 +12860,17 @@ fn music_page_output_button_opens_the_device_panel(){
     h.frame(vec![]);
     assert!(!h.app.audio_out_open,"点 × 应关闭面板");
 }
+
+#[test]
+fn output_panel_closes_on_escape_and_when_leaving_the_music_page(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.show_page(crate::app::MUSIC_PAGE);
+    h.app.audio_out_open=true;
+    h.frame(vec![egui::Event::Key{key:egui::Key::Escape,physical_key:None,pressed:true,repeat:false,modifiers:Default::default()}]);
+    assert!(!h.app.audio_out_open,"Esc 应关闭输出面板");
+    h.app.audio_out_open=true;
+    h.app.show_page(crate::app::TODO_PAGE);
+    h.frame(vec![]);
+    assert!(!h.app.audio_out_open,"翻到别的页应关闭输出面板");
+}

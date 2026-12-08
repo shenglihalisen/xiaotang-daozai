@@ -2472,6 +2472,7 @@ impl App {
             self.drag_saved=None;
         }
         self.music_volume_open=false;
+        self.audio_out_open=false;
         self.subpage=None;
         let elapsed = self.page_e();
         let outgoing = self.page_outgoing_opacity(elapsed);
@@ -3148,6 +3149,9 @@ impl App {
         }
         if self.music_volume_open && ctx.input_mut(|i|i.consume_key(egui::Modifiers::NONE,egui::Key::Escape)) {
             self.music_volume_open=false;
+        }
+        if self.audio_out_open && ctx.input_mut(|i|i.consume_key(egui::Modifiers::NONE,egui::Key::Escape)) {
+            self.audio_out_open=false;
         }
         #[cfg(feature="sdk-js")]
         if self.plugin_form_focused && !ctx.viewport(|viewport|viewport.ime_owns_keys)

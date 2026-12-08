@@ -74,6 +74,11 @@ fn cover_colors(title: &str) -> (Color32, Color32) {
 impl App {
     // ================= 音乐 =================
     pub(crate) fn page_music(&mut self, c: &Card, _env: &Env, cmds: &mut Vec<Cmd>) {
+        // 输出设备面板开着时，整页降级成 ghost：所有按钮和进度条都不响应，
+        // 免得点面板的一行时把下面的「下一首」「音量」也一起点到。
+        let base = c;
+        let ghost;
+        let c = if self.audio_out_open { ghost = base.ghost(); &ghost } else { base };
         let np=self.media.clone();
         let has=!np.title.is_empty();
         let with_lyrics=has && self.show_lyrics;
@@ -254,19 +259,26 @@ impl App {
                 self.settings.save();
             }
         }
-        if self.audio_out_open { self.audio_out_panel(c); }
+        if self.audio_out_open { self.audio_out_panel(base); }
     }
 
     /// 音乐页的「输出设备」小面板：列出播放设备，点一下切换。
     fn audio_out_panel(&mut self, c: &Card) {
-        let devices = crate::audio_out::devices_cached();
+        // 默认设备排最前，保证它一定在可见的 4 行里。
+        let mut devices = crate::audio_out::devices_cached();
+        devices.sort_by_key(|device| !device.is_default);
         let (x, y, w) = (36.0_f32, 26.0_f32, 347.0_f32);
         let row_h = 19.0_f32;
         let rows = devices.len().min(4);
         let h = 26.0 + rows as f32 * row_h + 8.0;
         c.fill(x, y, w, h, 12.0, Color32::from_rgb(20, 21, 25));
         c.stroke(x, y, w, h, 12.0, 0.8, Color32::from_gray(70));
-        c.text(x + 12.0, y + 17.0, crate::tr!("输出设备", "Output device"), 10.5, W::Semibold, theme::WHITE, H::Left);
+        let title = if devices.len() > 4 {
+            crate::tr!("输出设备（{count} 个）", "Output devices ({count})"; count = devices.len()).to_string()
+        } else {
+            crate::tr!("输出设备", "Output device").to_string()
+        };
+        c.text(x + 12.0, y + 17.0, &title, 10.5, W::Semibold, theme::WHITE, H::Left);
         let close = c.hit(x + w - 30.0, y + 3.0, 26.0, 20.0, "audio-out-close");
         c.text(x + w - 12.0, y + 17.0, "×", 13.0, W::Regular, if close.hovered() { theme::WHITE } else { theme::GRAY }, H::Right);
         if close.clicked() {
@@ -277,7 +289,7 @@ impl App {
             c.text(x + 12.0, y + 40.0, crate::tr!("没有可用的输出设备", "No output devices"), 10.0, W::Regular, theme::GRAY, H::Left);
             return;
         }
-        let mut switch_to: Option<String> = None;
+        let mut switch_to: Option<(String, String)> = None;
         for (index, device) in devices.iter().take(4).enumerate() {
             let ry = y + 24.0 + index as f32 * row_h;
             let hit = c.hit(x + 4.0, ry, w - 8.0, row_h - 1.0, ("audio-out-row", index));
@@ -288,12 +300,13 @@ impl App {
             let label = c.fit(&device.label(), 10.0, W::Regular, w - 40.0);
             c.text(x + 12.0, ry + 13.0, &label, 10.0, W::Regular, color, H::Left);
             if hit.clicked() && !device.is_default {
-                switch_to = Some(device.id.clone());
+                switch_to = Some((device.id.clone(), device.name.clone()));
             }
         }
-        if let Some(id) = switch_to {
+        if let Some((id, name)) = switch_to {
             if crate::audio_out::set_default(&id) {
                 self.audio_out_open = false;
+                self.say(crate::tr!("输出已切换到 {name}", "Output switched to {name}";));
             }
         }
     }
