@@ -205,6 +205,20 @@ fn darken(color: Color32, amount: f32) -> Color32 {
     Color32::from_rgb(channel(color.r()), channel(color.g()), channel(color.b()))
 }
 
+/// 鼠标不在网格上时的漂浮轨迹：**整块光从左到右扫过，再平滑荡回**。
+///
+/// 周期 22 秒：0–11 秒从左到右，11–22 秒从右到左。用余弦缓动，
+/// 两端速度为 0，不会「撞到边缘再弹回来」。
+fn idle_drift(now: f32, x0: f32, y0: f32, grid_w: f32, grid_h: f32) -> (f32, f32) {
+    const PERIOD: f32 = 22.0;
+    let phase = (now / PERIOD) * std::f32::consts::TAU;
+    let sweep = 0.5 - 0.5 * phase.cos(); // 0 → 1 → 0
+    (
+        x0 + grid_w * (0.08 + 0.84 * sweep),
+        y0 + grid_h * (0.5 + 0.14 * (phase * 2.0).sin()),
+    )
+}
+
 /// 漂浮光点允许活动的矩形范围（左、右、上、下）。
 ///
 /// 关键：**保证 low <= high**。`f32::clamp` 在 min > max 时会 panic，
@@ -340,18 +354,12 @@ impl State {
                 && local.y <= y0 + 7.0 * pitch + 4.0
         });
 
-        // 鼠标离开时的自动漂浮：两组正弦叠一个高频小分量，轨迹不重复，
-        // 也不会像纯正弦那样一段一段「顶着边界走」，看着更像水光在游。
+        // 鼠标离开后的自动漂浮：**整块光从左到右扫过网格**，到右边缘再
+        // 平滑地荡回来（余弦缓入缓出，两端都不会「撞墙」）。纵向只留一点
+        // 很轻的起伏，免得看起来像一把尺子在平移。
         let grid_w = weeks as f32 * pitch;
         let grid_h = 7.0 * pitch;
-        let drift = (
-            x0 + grid_w * (0.5
-                + 0.40 * (now * 0.17).sin()
-                + 0.09 * (now * 0.53 + 2.1).sin()),
-            y0 + grid_h * (0.5
-                + 0.34 * (now * 0.23 + 1.3).cos()
-                + 0.08 * (now * 0.61 + 0.7).cos()),
-        );
+        let drift = idle_drift(now, x0, y0, grid_w, grid_h);
         // 别让光心飘到网格外面去——光源出去了，格子这边就只剩一片死黑。
         // 这里要小心：`weeks` 很小时 `grid_w - pitch` 会小于 `x0 + pitch`，
         // `f32::clamp(min, max)` 在 min > max 时会 **panic**（这也是闪退来源之一）。
@@ -703,3 +711,25 @@ mod tests {
         assert!(low_x < high_x);
     }
 }
+
+    /// 鼠标不在网格上时，光应该整体从左往右扫，而不是原地打转。
+    #[test]
+    fn idle_drift_sweeps_left_to_right() {
+        let (x0, y0, w, h) = (31.0_f32, 66.0_f32, 355.0_f32, 46.9_f32);
+        let at = |t: f32| idle_drift(t, x0, y0, w, h);
+        // 0 秒在左端，半个周期在右端。
+        assert!(at(0.0).0 < x0 + w * 0.15, "起点应靠左：{}", at(0.0).0);
+        assert!(at(11.0).0 > x0 + w * 0.85, "半周期应到右端：{}", at(11.0).0);
+        // 前半程持续向右（允许 0.001 的浮点抖动）。
+        let mut previous = at(0.0).0;
+        for step in 1..=10 {
+            let value = at(step as f32 * 0.25).0;
+            assert!(value >= previous - 0.001, "前半程应持续向右：{value} < {previous}");
+            previous = value;
+        }
+        // 纵向只在网格里小幅摆动，不跑出去。
+        for step in 0..20 {
+            let y = at(step as f32).1;
+            assert!(y > y0 && y < y0 + h, "纵向不应跑出网格：{y}");
+        }
+    }
