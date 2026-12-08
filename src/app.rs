@@ -1099,6 +1099,12 @@ pub struct App {
     pub(crate) plugin_notice_host: crate::plugin_notice_settings::NoticeHost,
     messenger_scroll: f32,
     pub(crate) alerts: std::collections::VecDeque<Alert>,
+    /// 最近一分钟弹过卡片的时刻，用来判断是不是「消息太多」。
+    pub(crate) alert_rate: Vec<f64>,
+    /// 免打扰截止时刻；0 表示没在免打扰。
+    pub(crate) dnd_until: f64,
+    /// 免打扰期间被压下去的条数，结束后汇总提示一次。
+    pub(crate) dnd_muted: u32,
     pub(crate) history: std::collections::VecDeque<Alert>,
     pub(crate) pending: Vec<Cmd>,
     pub(crate) todo_first: usize,
@@ -1344,6 +1350,7 @@ impl App {
             forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), browser_at_top:false, browser_minimal_active:false, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), screen:None, horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
             listener_status: crate::tr!("尚未连接", "Not connected").into(),
             notification_bell_until: 0.0, notification_bell_at: -10.0, notice: None, hud_notice: None, hud_alpha: 0.0, notice_width:Spring::new(0.0,CLOSE.0,CLOSE.1), notice_details:false, pending_messengers:Vec::new(), messenger_scroll:0.0, alerts: Default::default(), history: Default::default(), pending: vec![],
+            alert_rate: Vec::new(), dnd_until: 0.0, dnd_muted: 0,
             #[cfg(windows)]
             plugin_notice_ui: Default::default(),
             #[cfg(windows)]
@@ -5429,6 +5436,15 @@ impl App {
             if self.t >= at {
                 self.meeting_snooze = None;
                 self.meeting_alert(meeting, source, CALENDAR_PAGE);
+            }
+        }
+        // 免打扰结束：把期间压下去的条数汇总成一句。
+        if self.dnd_until > 0.0 && self.t >= self.dnd_until {
+            self.dnd_until = 0.0;
+            if self.dnd_muted > 0 {
+                let count = self.dnd_muted;
+                self.dnd_muted = 0;
+                self.say(crate::tr!("免打扰期间收到 {count} 条通知", "{count} notifications while muted";));
             }
         }
         self.water_ring.target = self.water.percent() / 100.0;

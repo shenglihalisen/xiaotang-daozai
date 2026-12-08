@@ -521,6 +521,33 @@ impl App {
         self.history.truncate(50);
         if self.fullscreen_hidden && a.health().is_some(){return;}
         if self.settings.notifications {
+            // 免打扰：一分钟内弹太多就安静两分钟，只记进铃铛列表，不弹卡片、
+            // 不发系统通知。结束后汇总提示一次。
+            //
+            // 只统计**外部消息**（聊天软件 + 新邮件验证码）。音量、大写锁定、
+            // 蓝牙连接这些系统 HUD 和插件自己的提示不算「消息太多」，否则调个
+            // 音量就能把自己静音。
+            let storm_sensitive = matches!(a.source, AlertSource::External(_) | AlertSource::MailCode(..));
+            if self.settings.notification_dnd && storm_sensitive {
+                if self.t < self.dnd_until {
+                    self.dnd_muted = self.dnd_muted.saturating_add(1);
+                    // 「只显示」：压下去的仍然进铃铛列表，只是不弹卡片。
+                    self.history.push_front(Alert { source: AlertSource::Internal, ..a.clone() });
+                    self.history.truncate(50);
+                    return;
+                }
+                self.alert_rate.retain(|at| self.t - *at < 60.0);
+                self.alert_rate.push(self.t);
+                if self.alert_rate.len() > 6 {
+                    self.alert_rate.clear();
+                    self.dnd_until = self.t + 120.0;
+                    self.dnd_muted = 0;
+                    self.notice = None;
+                    self.alerts.clear();
+                    self.say(crate::tr!("消息太多，免打扰 2 分钟", "Too many messages — muted for 2 minutes"));
+                    return;
+                }
+            }
             const MAX_PENDING_ALERTS: usize = 8;
             #[cfg(windows)]
             if let AlertSource::Plugin { source, .. } = &a.source {
@@ -3398,6 +3425,10 @@ impl App {
                         settings_label(ui,crate::tr!("提醒", "Alerts"));
                         settings_card(ui,|ui|{
                             setting_row(ui,crate::tr!("提醒总开关", "Enable Alerts"),crate::tr!("关闭后饮水、专注、待办及聊天软件提醒都不显示", "Show alerts for hydration, focus, tasks, and chat apps"),&mut self.settings.notifications);
+                            ui.separator();
+                            ui.add_enabled_ui(self.settings.notifications,|ui|{
+                                setting_row(ui,crate::tr!("免打扰", "Do Not Disturb"),crate::tr!("一分钟内提醒超过 6 条时自动安静 2 分钟：提醒照常记进铃铛列表，但不弹卡片、不发系统通知；结束后汇总一句。", "When more than six alerts arrive within a minute, go quiet for two minutes: alerts still land in the bell list, but no card and no system toast. A one-line summary follows."),&mut self.settings.notification_dnd);
+                            });
                             // 提醒方式由系统通知和提示音两个设置共同决定。
                             ui.separator();
                             ui.add_enabled_ui(self.settings.notifications,|ui|{

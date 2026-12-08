@@ -12874,3 +12874,47 @@ fn output_panel_closes_on_escape_and_when_leaving_the_music_page(){
     h.frame(vec![]);
     assert!(!h.app.audio_out_open,"翻到别的页应关闭输出面板");
 }
+
+#[test]
+fn too_many_alerts_trigger_do_not_disturb(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.settings.notifications=true;
+    h.app.settings.notification_dnd=true;
+    let now=h.app.t;
+    let make=|body:String| crate::extras::Alert{
+        source:crate::extras::AlertSource::External("wechat".into()),
+        title:"微信".into(),body,page:0,at:now,duration:3.0,
+        bluetooth:None,meeting:None,unread:None,
+    };
+    for i in 0..7 { h.app.enqueue_alert(make(format!("第 {i} 条")),false); }
+    assert!(h.app.dnd_until>h.app.t,"一分钟七条应触发免打扰");
+    assert!(h.app.alerts.is_empty(),"触发时应清空待弹队列");
+    assert!(h.app.notice.is_none(),"触发时应收起当前卡片");
+    let before=h.app.history.len();
+    h.app.enqueue_alert(make("免打扰期间".into()),false);
+    assert!(h.app.alerts.is_empty(),"免打扰期间不应再入队");
+    assert_eq!(h.app.dnd_muted,1,"应记下被压下去的条数");
+    assert_eq!(h.app.history.len(),before+1,"历史仍然要记");
+    // 时间到了自动恢复。
+    h.t=h.app.dnd_until+0.1;
+    h.frame(vec![]);
+    assert_eq!(h.app.dnd_until,0.0,"到点应解除免打扰");
+    assert_eq!(h.app.dnd_muted,0,"汇总后计数清零");
+}
+
+#[test]
+fn do_not_disturb_can_be_switched_off(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.settings.notifications=true;
+    h.app.settings.notification_dnd=false;
+    let now=h.app.t;
+    let make=|body:String| crate::extras::Alert{
+        source:crate::extras::AlertSource::External("wechat".into()),
+        title:"微信".into(),body,page:0,at:now,duration:3.0,
+        bluetooth:None,meeting:None,unread:None,
+    };
+    for i in 0..10 { h.app.enqueue_alert(make(format!("第 {i} 条")),false); }
+    assert_eq!(h.app.dnd_until,0.0,"关掉免打扰就不该触发");
+}
