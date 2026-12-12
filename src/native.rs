@@ -1069,6 +1069,13 @@ impl Window {
                 return true;
             }
         }
+        // 动画缩小每帧只差几个像素：这时候读前缓冲再 DwmFlush 反而会「卡一下」，
+        // 直接定位窗口就够了——岛体每帧都会整块重绘，不依赖旧像素。
+        let shrink_x = (current.right - current.left) - (target.right - target.left);
+        let shrink_y = (current.bottom - current.top) - (target.bottom - target.top);
+        if shrink_x.abs() <= 24 && shrink_y.abs() <= 24 {
+            return self.move_crop_window(canvas, target);
+        }
         // 静止收紧会裁掉一部分旧像素，使用过渡窗口接手上一帧。
         if !self.cover_previous_frame(current,timings) {return false;}
         let current_region=RECT{

@@ -922,7 +922,7 @@ impl ExpandSpeed {
         match self {
             Self::Fast => 1.4,
             Self::Standard => 1.0,
-            Self::Gentle => 0.70,
+            Self::Gentle => 1.0,
         }
     }
 }
