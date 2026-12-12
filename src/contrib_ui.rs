@@ -161,12 +161,6 @@ const LIGHT_RADIUS: f32 = 5.2;
 /// 高斯衰减：中心最亮，边缘平滑到 0，没有可见的圆形边界。
 /// 再乘一个「反照率」——空格几乎不反光，有贡献的格子才亮得起来。
 /// 这样看着是「光落在有内容的格子上」，而不是一层白雾盖住整片网格。
-/// 被光照亮时朝这个颜色插值，而不是朝纯白。
-///
-/// 往白里插值会把 5px 的小色块洗成一片白，看不出是「绿格子被照亮」。
-/// 用中浅绿（150,222,168），亮但明确还是绿的。
-const LIGHT_TINT: Color32 = Color32::from_rgb(120, 205, 145);
-
 /// `exp(-t)` 的查找表：96 段覆盖 0..6。
 ///
 /// 每个格子每帧要算两次衰减（明 + 暗），371 个格子就是 742 次 `exp()`，
@@ -191,8 +185,8 @@ fn light_amount(dx: f32, dy: f32, pitch: f32, level: u8, breathe: f32) -> f32 {
     let sigma = pitch * LIGHT_RADIUS * 0.5;
     let falloff = falloff((dx * dx + dy * dy) / (2.0 * sigma * sigma));
     // 反照率压低：上一版把格子照成白块了，现在只提亮一点，保留绿色。
-    let albedo = 0.08 + 0.26 * (level.min(4) as f32) / 4.0;
-    (falloff * albedo * breathe).clamp(0.0, 0.34)
+    let albedo = 0.12 + 0.42 * (level.min(4) as f32) / 4.0;
+    (falloff * albedo * breathe).clamp(0.0, 0.62)
 }
 
 /// 远离光源的地方压暗一点，形成明暗对比。
@@ -207,15 +201,14 @@ fn shade_amount(dx: f32, dy: f32, pitch: f32, level: u8, breathe: f32) -> f32 {
     ((1.0 - falloff) * albedo * breathe).clamp(0.0, 0.2)
 }
 
-/// 把颜色朝光照色插值，模拟被光照亮（保留绿色色相，不会变成白块）。
+/// 被光照亮：把 RGB 按比例**放大**，而不是朝白色插值。
+///
+/// 朝白插值会把 5px 的小色块洗白；按比例放大只提亮度，色相和饱和度都在，
+/// 所以扫过去是「绿格子变亮了」，不是「蒙了一层白」。
 fn lighten(color: Color32, amount: f32) -> Color32 {
-    let a = amount.clamp(0.0, 1.0);
-    let mix = |from: u8, to: u8| (from as f32 + (to as f32 - from as f32) * a).round().clamp(0.0, 255.0) as u8;
-    Color32::from_rgb(
-        mix(color.r(), LIGHT_TINT.r()),
-        mix(color.g(), LIGHT_TINT.g()),
-        mix(color.b(), LIGHT_TINT.b()),
-    )
+    let gain = 1.0 + amount.clamp(0.0, 1.0) * 1.15;
+    let channel = |v: u8| (v as f32 * gain).round().clamp(0.0, 255.0) as u8;
+    Color32::from_rgb(channel(color.r()), channel(color.g()), channel(color.b()))
 }
 
 /// 把颜色朝黑色压暗，模拟影子。
@@ -631,23 +624,17 @@ mod tests {
         assert!(light_amount(0.0, 0.0, pitch, 4, 0.88) < light_amount(0.0, 0.0, pitch, 4, 1.0));
     }
 
-    /// 提亮是把颜色朝「偏绿的浅色」插值，不是叠一层白，也不是朝纯白去。
+    /// 提亮是**按比例放大 RGB**，不是朝白色插值：亮度上去了，色相还在。
     #[test]
-    fn lighten_keeps_the_hue_instead_of_washing_out() {
-        let base = Color32::from_rgb(11, 95, 53);
-        let lit = lighten(base, 0.5);
-        assert!(lit.r() > base.r() && lit.g() > base.g() && lit.b() > base.b());
-        // amount = 0 时原样返回。
-        assert_eq!(lighten(base, 0.0), base);
-        // 满档也不是纯白：绿通道仍是主导，红蓝明显低于绿。
-        let full = lighten(base, 1.0);
-        assert_eq!(full, LIGHT_TINT);
-        assert!(full.g() > 200, "应该够亮");
-        assert!(full.r() < 230 && full.b() < 230, "不能亮成白块：{full:?}");
-        // 最亮的满档格被照到头也不能是白的。
+    fn lighten_boosts_brightness_without_washing_out() {
+        let base = Color32::from_rgb(44, 184, 92);
+        let lit = lighten(base, 0.6);
+        assert!(lit.g() > base.g(), "绿通道应变亮：{lit:?}");
+        assert_eq!(lighten(base, 0.0), base, "amount = 0 应原样返回");
         let brightest = lighten(level_color(4, true), 1.0);
-        assert!(brightest.g() >= brightest.r() && brightest.g() >= brightest.b());
-        assert!(brightest != Color32::WHITE, "被照亮的格子不应变成纯白");
+        assert!(brightest.g() > brightest.r() + 60, "绿色仍应主导：{brightest:?}");
+        assert!(brightest.g() > brightest.b() + 40, "绿色仍应主导：{brightest:?}");
+        assert!(brightest != Color32::WHITE, "不应变成纯白");
     }
 
     #[test]
