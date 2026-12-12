@@ -165,7 +165,7 @@ const LIGHT_RADIUS: f32 = 5.2;
 ///
 /// 往白里插值会把 5px 的小色块洗成一片白，看不出是「绿格子被照亮」。
 /// 用中浅绿（150,222,168），亮但明确还是绿的。
-const LIGHT_TINT: Color32 = Color32::from_rgb(150, 222, 168);
+const LIGHT_TINT: Color32 = Color32::from_rgb(120, 205, 145);
 
 /// `exp(-t)` 的查找表：96 段覆盖 0..6。
 ///
@@ -191,8 +191,8 @@ fn light_amount(dx: f32, dy: f32, pitch: f32, level: u8, breathe: f32) -> f32 {
     let sigma = pitch * LIGHT_RADIUS * 0.5;
     let falloff = falloff((dx * dx + dy * dy) / (2.0 * sigma * sigma));
     // 反照率压低：上一版把格子照成白块了，现在只提亮一点，保留绿色。
-    let albedo = 0.09 + 0.30 * (level.min(4) as f32) / 4.0;
-    (falloff * albedo * breathe).clamp(0.0, 0.45)
+    let albedo = 0.08 + 0.26 * (level.min(4) as f32) / 4.0;
+    (falloff * albedo * breathe).clamp(0.0, 0.34)
 }
 
 /// 远离光源的地方压暗一点，形成明暗对比。
@@ -290,10 +290,10 @@ fn level_color(level: u8, dark: bool) -> Color32 {
         // 第 0 档用近乎纯黑的 #0a0a0a：比背景高一档，能看出网格边界，
         // 又不会像 #161b22 那样把整片搅浑。
         (0, true) => 0x0a0a0a,
-        (1, true) => 0x0b5f35,
-        (2, true) => 0x16994c,
-        (3, true) => 0x3ec96a,
-        (4, true) => 0x7df29b,
+        (1, true) => 0x0c4526,
+        (2, true) => 0x146b39,
+        (3, true) => 0x1c8a46,
+        (4, true) => 0x2cb85c,
         (0, false) => 0xebedf0,
         (1, false) => 0x9be9a8,
         (2, false) => 0x40c463,
