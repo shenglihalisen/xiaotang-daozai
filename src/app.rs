@@ -98,9 +98,6 @@ pub(crate) const PAGE_SHORTCUT_KEYS: [&str; PAGE_NAMES.len()] = [
 pub(crate) const PAGE_SETTINGS_TABS: [usize; 12] = [1,2,3,5,4,7,11,8,12,15,crate::extras::SETTINGS_TAB_WIRELESS,crate::extras::SETTINGS_TAB_CONTRIB];
 
 // ---------- 动效参数 ----------
-/// 悬停意图缓冲：光标停留这么久才真正展开（期间药丸轻微胀大作为反馈），防误触。
-const HOVER_INTENT: f64 = 0.20;
-const MINIMAL_HOVER_INTENT: f64 = 0.40;
 /// 移开后等待多久开始收起；这段时间内回来不会收。
 const LEAVE_DELAY: f64 = 0.12;
 const PAGE_EDGE_OVERLAP: f32 = 8.0;
@@ -937,6 +934,8 @@ pub struct App {
     /// 顶栏为图钉让位的动画进度。
     pub(crate) hold_slot: f32,
     hover_since: Option<f64>,
+    /// 悬停开始时的光标位置：移动超过阈值就重新计时，避免「路过」也展开。
+    hover_anchor: Option<egui::Pos2>,
     leave_since: Option<f64>,
     /// 本次展开前的悬停范围，以画布中心为原点。
     hover_open_area: Option<Rect>,
@@ -1256,6 +1255,7 @@ impl App {
             page_height: Spring::new(PH, OPEN_H.0, OPEN_H.1),
             open: false,
             hover_since: None,
+            hover_anchor: None,
             leave_since: None,
             hover_open_area: None,
             hover_lock: false,
@@ -2943,6 +2943,7 @@ impl App {
             self.open=false;
             self.hover_lock=true;
             self.hover_since=None;
+            self.hover_anchor=None;
             self.leave_since=None;
             self.hover_open_area=None;
             self.forced_open_until=0.0;
@@ -3269,7 +3270,7 @@ impl App {
             want || self.open && (self.plugin_keyboard.is_some() || self.plugins.island_prompt_pending())
         };
         let was_open = self.open;
-        self.morph(want, inside, env.t, dt);
+        self.morph(want, inside, env.cursor, env.t, dt);
         #[cfg(feature="sdk-js")]
         if !self.open || env.screen_locked || env.fullscreen_hidden {
             if let Some(saved) = self.pinned_return_page.take() {
@@ -4430,13 +4431,14 @@ impl App {
     }
 
     /// 悬停状态机：意图缓冲 → 弹簧展开 → 离开延迟 → 临界阻尼收起；全程可打断。
-    fn morph(&mut self, want: bool, inside: bool, t: f64, dt: f32) {
+    fn morph(&mut self, want: bool, inside: bool, cursor: Option<Pos2>, t: f64, dt: f32) {
         let (bw, bh) = self.base_size();
         if self.fullscreen_hidden || self.position_drag.is_some() {
             // 全屏期间清掉悬停意图，鼠标离开原区域后才重新接受悬停。
             self.open=false;
             self.hover_lock=true;
             self.hover_since=None;
+            self.hover_anchor=None;
             self.leave_since=None;
             self.forced_open_until=0.0;
             self.music_volume_open=false;
@@ -4450,8 +4452,20 @@ impl App {
             }
         } else if want {
             self.leave_since = None;
+            // 光标在悬停区里移动超过 28px 就重新计时——只是想扫过去不该展开。
+            let steady = match (self.hover_since.is_some(), self.hover_anchor, cursor) {
+                (true, Some(anchor), Some(now)) => (now - anchor).length() <= 28.0,
+                (true, None, _) => true,
+                _ => false,
+            };
+            if !steady {
+                self.hover_since = Some(t);
+                self.hover_anchor = cursor;
+            }
             let since = *self.hover_since.get_or_insert(t);
-            let intent=if self.effective_minimal() {MINIMAL_HOVER_INTENT}else{HOVER_INTENT};
+            // 灵敏度跟着设置走：默认 550ms，极简模式再多 300ms。
+            let base=(self.settings.hover_delay_ms.clamp(100,2000) as f64)/1000.0;
+            let intent=if self.effective_minimal() {base+0.30}else{base};
             if !self.open && (self.drag_hot || t - since >= intent) {
                 self.open = true;
                 self.w.tune(OPEN_W.0, OPEN_W.1);
@@ -4473,6 +4487,7 @@ impl App {
             }
         } else {
             self.hover_since = None;
+            self.hover_anchor = None;
             if self.open {
                 let since = *self.leave_since.get_or_insert(t);
                 if t - since >= LEAVE_DELAY {

@@ -1516,7 +1516,10 @@ impl H {
         }
         std::env::set_var("DAOZAI_DATA_DIR", &dir);
         let ctx = egui::Context::default();
-        let app = App::new(&ctx, Options { fetch_lyrics: false, pet_idle: 1e9 });
+        let mut app = App::new(&ctx, Options { fetch_lyrics: false, pet_idle: 1e9 });
+        // 测试里用 200ms 的快速悬停：绝大多数用例都是「停一下就展开」的假设，
+        // 产品默认的 550ms 由 settings 的默认值单独验证。
+        app.settings.hover_delay_ms = 200;
         Self { ctx, app, t: 0.0, cursor: None,cmds:vec![],region:Rect::NOTHING,hit:Rect::NOTHING,top_bar_notice:None,animating:false,interactive_transition:false,shapes:Vec::new(), bt:Vec::new(),receivers:Vec::new(),media:Default::default(),power:(None,false),network:None,system_idle:None,screen_locked:false,fullscreen:false,fullscreen_game:false,browser_at_top:None,file_drop_zone:None,hovered_files:vec![],dropped_files:vec![] }
     }
     fn frame(&mut self, events: Vec<egui::Event>) {
@@ -12040,7 +12043,7 @@ fn mouse_passthrough_enabled_keeps_hover_expansion_and_automatic_avoidance() {
     h.cursor = None;
     for _ in 0..90 { h.frame(vec![]); }
     assert!(h.app.effective_minimal());
-    h.hover(Pos2::new(center.x, 2.0), 0.6);
+    h.hover(Pos2::new(center.x, 2.0), 0.9);
     assert!(h.app.progress() > 0.95, "自动避让后仍可用悬停展开");
 }
 

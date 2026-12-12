@@ -812,7 +812,8 @@ impl App {
             let offset=(((self.t-a.at-1.2).max(0.0) as f32)*24.0).min(overflow);
             nc.clipped(64.0,52.0,280.0,24.0).centered_text(64.0-offset,64.0,&meeting.title,size::TITLE,W::Semibold,theme::WHITE,H::Left);
             nc.seg((16.0,84.0),(344.0,84.0),0.6,Color32::from_gray(36));
-            let date=format!("{}{}",if start.date_naive()==now.date_naive(){crate::tr!("今天 · ", "Today · ")}else{""},start.format(crate::tr!("%-m月%-d日", "%b %-d")));
+            // 只留「12月9日」：加上「今天 · 」会超过 72px 被裁掉，反而看不到日期。
+            let date=start.format(crate::tr!("%-m月%-d日", "%b %-d")).to_string();
             // 同时还有别的会议在排队：在日期后面标一下，免得以为只有这一场。
             let queued=self.alerts.iter().filter(|old|old.meeting.is_some()).count();
             let date=if queued>0{format!("{date} +{queued}")}else{date};
@@ -971,7 +972,8 @@ impl App {
             for (index,line) in nc.wrap(&meeting.title,12.5,W::Semibold,w-32.0,2).iter().enumerate() {
                 nc.centered_text(16.0,72.0+index as f32*17.0,line,12.5,W::Semibold,theme::WHITE,H::Left);
             }
-            let date=format!("{}{}",if start.date_naive()==now.date_naive(){crate::tr!("今天 · ", "Today · ")}else{""},start.format(crate::tr!("%-m月%-d日", "%b %-d")));
+            // 只留「12月9日」：加上「今天 · 」会超过 72px 被裁掉，反而看不到日期。
+            let date=start.format(crate::tr!("%-m月%-d日", "%b %-d")).to_string();
             nc.centered_text(16.0,110.0,&date,10.5,W::Regular,muted,H::Left);
             nc.seg((16.0,122.0),(w-16.0,122.0),0.6,Color32::from_gray(36));
             let bx1=w-16.0-68.0-8.0-68.0;
@@ -3234,6 +3236,10 @@ impl App {
                             let mut minimal=self.settings.minimal;
                             setting_row(ui,crate::tr!("极简刘海", "Minimal Mode"),crate::tr!("收起时显示一条细线", "Show a thin line when collapsed"),&mut minimal);
                             if minimal!=self.settings.minimal {self.set_minimal(minimal);}
+                            ui.separator();
+                            // 悬停灵敏度：停留越久才展开，越不容易误触。
+                            setting_number(ui,crate::tr!("悬停展开", "Hover to Open"),&mut self.settings.hover_delay_ms,150,1500,crate::tr!(" 毫秒", " ms"),25.0);
+                            settings_hint(ui,crate::tr!("光标要在岛上停留这么久才展开；调大更不容易误触，调小反应更快。", "How long the cursor must rest on the island before it expands. Larger is less sensitive."));
                             ui.separator();
                             let mut pet=self.settings.pet;
                             setting_row(ui,crate::tr!("岛仔吉祥物", "Daozai Mascot"),crate::tr!("收起时常驻，播放音乐时一起唱歌", "Show the mascot when collapsed and animate it during music playback"),&mut pet);
