@@ -162,7 +162,15 @@ fn update_click_through_key(down: bool) {
     });
 }
 
+/// 鼠标穿透键是否正按着。岛体据此降低不透明度，方便看清后面的内容。
+static PASSTHROUGH_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn passthrough_held() -> bool {
+    PASSTHROUGH_HELD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 unsafe fn set_mouse_passthrough_style(hwnd: HWND, passive: bool, keep_layered: bool) {
+    PASSTHROUGH_HELD.store(passive, std::sync::atomic::Ordering::Relaxed);
     let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
     let transparent = WS_EX_TRANSPARENT.0 as isize;
     let layered = WS_EX_LAYERED.0 as isize;

@@ -1152,6 +1152,8 @@ pub struct App {
     pub(crate) notice: Option<Alert>,
     pub(crate) hud_notice: Option<Alert>,
     hud_alpha: f32,
+    /// 鼠标穿透键按住时岛体的不透明度（1 = 正常，越小越透）。
+    pub(crate) passthrough_alpha: f32,
     notice_width: Spring,
     notice_details: bool,
     pub pending_messengers:Vec<Unread>,
@@ -1418,7 +1420,7 @@ impl App {
             island_hotkey_error: false,
             forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), browser_at_top:false, browser_minimal_active:false, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), screen:None, horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
             listener_status: crate::tr!("尚未连接", "Not connected").into(),
-            notification_bell_until: 0.0, notification_bell_at: -10.0, notice: None, hud_notice: None, hud_alpha: 0.0, notice_width:Spring::new(0.0,CLOSE.0,CLOSE.1), notice_details:false, pending_messengers:Vec::new(), messenger_scroll:0.0, alerts: Default::default(), history: Default::default(), pending: vec![],
+            notification_bell_until: 0.0, notification_bell_at: -10.0, notice: None, hud_notice: None, hud_alpha: 0.0, passthrough_alpha: 1.0, notice_width:Spring::new(0.0,CLOSE.0,CLOSE.1), notice_details:false, pending_messengers:Vec::new(), messenger_scroll:0.0, alerts: Default::default(), history: Default::default(), pending: vec![],
             alert_rate: Vec::new(), dnd_until: 0.0, dnd_muted: 0,
             #[cfg(windows)]
             plugin_notice_ui: Default::default(),
@@ -3527,7 +3529,11 @@ impl App {
         let appear=self.messenger_appear();
         let outside_badge=messenger_rect.filter(|_|appear>0.02);
         let pc = anim::clamp01(p);
-        let painter = ui.painter_at(ui.max_rect().expand(40.0));
+        // 按住鼠标穿透键时整岛变淡，方便看清后面的窗口。
+        let passthrough_target = if crate::native::passthrough_held() { 0.35 } else { 1.0 };
+        self.passthrough_alpha = anim::approach(self.passthrough_alpha, passthrough_target, 14.0, self.dt.max(0.001));
+        let mut painter = ui.painter_at(ui.max_rect().expand(40.0));
+        painter.multiply_opacity(self.passthrough_alpha);
         let feather = 1.0 / ctx.pixels_per_point();
         let notice_shape=notice_rect.map(|r|Rect::from_min_max(Pos2::new(r.left()-36.0,r.top()),r.max));
         let body=messenger_rect.filter(|_|outside_badge.is_none()).map_or(panel,|badge|panel.union(badge));
@@ -3631,7 +3637,7 @@ impl App {
         let mut origin = self.content_origin(win)+offset;
         if bottom {origin.y=panel.top();}
         let clip = panel.intersect(win);
-        let base = Card::new(ui, origin, clip);
+        let base = Card::new(ui, origin, clip).faded(self.passthrough_alpha);
         self.cursor_local = env.cursor.map(|p| base.to_local(p));
 
         let mut top_bar_notice=None;
