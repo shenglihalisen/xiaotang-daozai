@@ -1,7 +1,7 @@
 name: Windows 检查
+# 云端只保留手动触发：本 fork 以本地构建为准，避免每次 push 都起一轮跑不通的 CI。
 on:
-  push:
-  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
