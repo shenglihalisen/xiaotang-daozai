@@ -51,19 +51,41 @@ if (Test-Path -LiteralPath $DeployDir) {
 Write-Host "==> 上传到 Release $Tag"
 $token = (& gh auth token 2>&1 | Select-Object -First 1).Trim()
 if (-not $token) { throw '拿不到 gh token' }
-$headers = @{ Authorization = "token $token"; 'User-Agent' = 'daozai-release'; Accept = 'application/vnd.github+json' }
 $repo = 'shenglihalisen/xiaotang-daozai'
-$proxy = 'http://127.0.0.1:7890'
+# 优先本机 FlClash，其次树莓派上的 mihomo；curl 对 TLS 的兼容性比 Invoke-RestMethod 好。
+$proxies = @('http://127.0.0.1:7890', 'http://192.168.5.15:7890')
 
-try {
-    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/tags/$Tag" -Headers $headers -Proxy $proxy -SkipCertificateCheck -TimeoutSec 30
-} catch {
-    $body = @{ tag_name = $Tag; name = "岛仔 $Tag"; draft = $false; prerelease = $false; body = '本地构建' } | ConvertTo-Json
-    $release = Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/$repo/releases" -Headers $headers -Body $body -ContentType 'application/json' -Proxy $proxy -SkipCertificateCheck -TimeoutSec 60
+function Invoke-GitHub([string]$method, [string]$url, [string]$bodyFile, [string]$contentType, [string]$outFile) {
+    foreach ($proxy in $proxies) {
+        $args = @('-s', '-w', '%{http_code}', '-x', $proxy, '--max-time', '900', '-X', $method,
+            '-H', "Authorization: token $token", '-H', 'User-Agent: daozai',
+            '-H', 'Accept: application/vnd.github+json')
+        if ($contentType) { $args += @('-H', "Content-Type: $contentType") }
+        if ($bodyFile) { $args += @('--data-binary', "@$bodyFile") }
+        $args += @($url, '-o', $outFile)
+        $code = & curl.exe @args
+        if ($code -match '^2\d\d$') { return [int]$code }
+    }
+    throw "GitHub 请求失败：$method $url"
 }
 
+$relFile = Join-Path $env:TEMP 'daozai-release.json'
+$code = $null
+try {
+    $code = Invoke-GitHub 'GET' "https://api.github.com/repos/$repo/releases/tags/$Tag" $null $null $relFile
+} catch { }
+
+if (-not $code) {
+    $jsonFile = Join-Path $env:TEMP 'daozai-release-body.json'
+    @{ tag_name = $Tag; name = "岛仔 $Tag"; draft = $false; prerelease = $false; body = '本地构建' } |
+        ConvertTo-Json | Set-Content -LiteralPath $jsonFile -Encoding UTF8
+    Invoke-GitHub 'POST' "https://api.github.com/repos/$repo/releases" $jsonFile 'application/json' $relFile | Out-Null
+}
+
+$release = Get-Content -LiteralPath $relFile -Raw -Encoding UTF8 | ConvertFrom-Json
 $assetName = "daozai-$Tag-windows-x64.exe"
-$bytes = [IO.File]::ReadAllBytes($exe)
-$uploaded = Invoke-RestMethod -Method Post -Uri "https://uploads.github.com/repos/$repo/releases/$($release.id)/assets?name=$assetName" -Headers $headers -Body $bytes -ContentType 'application/octet-stream' -Proxy $proxy -SkipCertificateCheck -TimeoutSec 900
+$assetFile = Join-Path $env:TEMP 'daozai-release-asset.json'
+Invoke-GitHub 'POST' "https://uploads.github.com/repos/$repo/releases/$($release.id)/assets?name=$assetName" $exe 'application/octet-stream' $assetFile | Out-Null
+$uploaded = Get-Content -LiteralPath $assetFile -Raw -Encoding UTF8 | ConvertFrom-Json
 Write-Host "==> 已上传 $($uploaded.name) ($([math]::Round($uploaded.size / 1MB, 1)) MB)"
 Write-Host "==> $($release.html_url)"
