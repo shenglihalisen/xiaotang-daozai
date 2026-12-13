@@ -13474,3 +13474,17 @@ fn expand_speed_controls_hover_and_animation_in_both_visibility_modes() {
     settings.save();
     assert_eq!(crate::model::Settings::load().expand_speed, ExpandSpeed::Gentle);
 }
+
+#[test]
+fn island_expands_again_after_passthrough_released(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.hover(Pos2::new(WIN_W/2.0,12.0),1.0);
+    assert!(h.app.open,"初始应能展开");
+    crate::app::TEST_PASSTHROUGH_HELD.store(true, std::sync::atomic::Ordering::Relaxed);
+    for _ in 0..90 { h.frame(vec![]); }
+    assert!(!h.app.open,"按住穿透键应收起");
+    crate::app::TEST_PASSTHROUGH_HELD.store(false, std::sync::atomic::Ordering::Relaxed);
+    h.hover(Pos2::new(WIN_W/2.0,12.0),1.5);
+    assert!(h.app.open,"松开穿透键后应能再次展开");
+}

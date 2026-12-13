@@ -162,8 +162,13 @@ fn update_click_through_key(down: bool) {
     });
 }
 
-/// 鼠标穿透键是否正按着。岛体据此降低不透明度，方便看清后面的内容。
+/// 鼠标穿透键是否正按着。岛体据此收成极简刘海，方便看清后面的内容。
 static PASSTHROUGH_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+pub fn set_passthrough_held_for_test(held: bool) {
+    PASSTHROUGH_HELD.store(held, std::sync::atomic::Ordering::Relaxed);
+}
 
 pub fn passthrough_held() -> bool {
     PASSTHROUGH_HELD.load(std::sync::atomic::Ordering::Relaxed)
@@ -1465,7 +1470,11 @@ impl Window {
             }
         }
         let hold = CLICK_THROUGH_HOLD.get();
-        unsafe { set_mouse_passthrough_style(self.hwnd, passive || hold.hwnd == self.hwnd && hold.active, keep_layered); }
+        // 以物理按键状态为准：状态机万一漏掉 key-up，这里也不会把窗口永远
+        // 留在 WS_EX_TRANSPARENT（那样鼠标全穿透，岛体就再也展不开了）。
+        let key_down_now = hold.key.is_some_and(|key| unsafe { GetAsyncKeyState(i32::from(key.virtual_key())) < 0 });
+        let passthrough_now = passive || (hold.hwnd == self.hwnd && hold.active && key_down_now);
+        unsafe { set_mouse_passthrough_style(self.hwnd, passthrough_now, keep_layered); }
         self.expanded = expanded;
         timings.style=stage_elapsed();
         (wait,timings)

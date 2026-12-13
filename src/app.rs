@@ -2828,7 +2828,30 @@ impl App {
         self.island_lyric_layout=Some(galley);
     }
 
-    pub(crate) fn effective_minimal(&self)->bool {self.settings.minimal || self.browser_minimal_active || passthrough_held()}
+    pub(crate) fn effective_minimal(&self)->bool {self.settings.minimal || self.browser_minimal_active || self.passthrough_held()}
+
+    /// 鼠标穿透键是否按着。
+    ///
+    /// 直接问系统按键状态，而不是依赖 native 的穿透状态机——后者靠按键钩子维护，
+    /// 焦点切换时可能漏掉 key-up，表现就是岛体收成极简之后再也展不开。
+    pub(crate) fn passthrough_held(&self) -> bool {
+        // 测试里按键状态按不出来，用静态覆盖。
+        #[cfg(test)]
+        if TEST_PASSTHROUGH_HELD.load(std::sync::atomic::Ordering::Relaxed) {
+            return true;
+        }
+        if !self.mouse_passthrough_enabled {
+            return false;
+        }
+        #[cfg(windows)]
+        {
+            use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+            let key = self.settings.mouse_passthrough_key.virtual_key();
+            unsafe { GetAsyncKeyState(i32::from(key)) < 0 }
+        }
+        #[cfg(not(windows))]
+        { false }
+    }
     pub(crate) fn pet_enabled(&self)->bool {self.settings.pet && !self.effective_minimal() && !self.side()}
     pub(crate) fn pet_space(&self)->f32 {if self.pet_enabled(){44.0}else{0.0}}
     fn lyric_focus_space(&self)->f32 {if self.pomo.running{crate::focus_bar::LYRIC_WIDTH+10.0}else{0.0}}
@@ -3468,7 +3491,7 @@ impl App {
         let hover_wants_open = (page_hover || self.open && opening_area_hovered) && !self.hover_lock
             && (self.compact_notices() || self.notice.is_none() || self.open);
         // 按住鼠标穿透键时直接让岛收成极简刘海，而不是降透明度。
-        let want = !passthrough_held() && (plugin_notice_detail || self.hold_open || self.hotkey_waiting_for_mouse || hover_wants_open || self.open && on_notice || (self.open && self.t<self.forced_open_until) || self.drag_hot || plugin_drop_hovered || volume_dragging || (self.is_editing() && self.open));
+        let want = !self.passthrough_held() && (plugin_notice_detail || self.hold_open || self.hotkey_waiting_for_mouse || hover_wants_open || self.open && on_notice || (self.open && self.t<self.forced_open_until) || self.drag_hot || plugin_drop_hovered || volume_dragging || (self.is_editing() && self.open));
         #[cfg(feature="sdk-js")]
         let want = {
             if crate::plugin_status_ui::plugin_actions_blocked(env) || plugin_notice_detail {
@@ -6006,4 +6029,9 @@ impl App {
 fn passthrough_held() -> bool { crate::native::passthrough_held() }
 #[cfg(not(windows))]
 fn passthrough_held() -> bool { false }
+
+
+/// 测试用的穿透键状态覆盖（Windows 的 GetAsyncKeyState 在测试里按不出来）。
+#[cfg(test)]
+pub(crate) static TEST_PASSTHROUGH_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
