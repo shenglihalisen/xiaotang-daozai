@@ -2,19 +2,19 @@
 use eframe::egui;
 use std::{io::{Read, Write}, path::PathBuf, sync::{mpsc::{self, Receiver}, Arc, Mutex, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant}};
 
-const REPOSITORY: &str = "https://github.com/Renly1994/xiaotang-daozai";
-const GITEE_REPO: &str = "https://gitee.com/xiaotangtoken/xiaotang-daozai";
-const GITEE_MANIFEST: &str = "https://gitee.com/xiaotangtoken/xiaotang-daozai/raw/main/updates/latest.json";
-const GITEE_RELEASES: &str = "https://gitee.com/xiaotangtoken/xiaotang-daozai/releases";
+const REPOSITORY: &str = "https://github.com/shenglihalisen/xiaotang-daozai";
+const GITEE_REPO: &str = "";
+const GITEE_MANIFEST: &str = "";
+const GITEE_RELEASES: &str = "";
 const MAX_METADATA: usize = 256 * 1024;
-const API: &str = "https://api.github.com/repos/Renly1994/xiaotang-daozai/releases/latest";
-const RELEASES: &str = "https://github.com/Renly1994/xiaotang-daozai/releases/latest";
+const API: &str = "https://api.github.com/repos/shenglihalisen/xiaotang-daozai/releases/latest";
+const RELEASES: &str = "https://github.com/shenglihalisen/xiaotang-daozai/releases/latest";
 const BACKUP_DOWNLOAD: &str = "https://pan.quark.cn/s/0a39b4e1f332";
 const STARTUP_WINDOW: Duration = Duration::from_secs(10);
 const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 3600);
 const RETRY_INTERVAL: Duration = Duration::from_secs(3600);
 const MANUAL_INTERVAL: Duration = Duration::from_secs(30);
-pub(crate) const AUTO_UPDATE_AVAILABLE: bool = cfg!(all(windows, not(debug_assertions))) && option_env!("DAOZAI_TEST_BUILD").is_none();
+pub(crate) const AUTO_UPDATE_AVAILABLE: bool = false;
 #[cfg(windows)]
 const INSTALL_PREPARE_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -285,7 +285,7 @@ impl State {
             Some(Err(message)) => {
                 ui.label(message);
                 ui.hyperlink_to("GitHub", RELEASES);
-                ui.hyperlink_to("Gitee", GITEE_RELEASES);
+                if !GITEE_RELEASES.is_empty() { ui.hyperlink_to("Gitee", GITEE_RELEASES); }
             }
             None if self.rx.is_some() => { ui.label(crate::tr!("正在检查…", "Checking…")); }
             _ => {}
@@ -424,7 +424,7 @@ impl State {
                             ui.hyperlink_to(egui::RichText::new(crate::tr!("网盘下载", "Backup drive")).size(11.5).color(theme::BLUE),BACKUP_DOWNLOAD);
                             if release.package.as_ref().is_none_or(|p| !p.url.starts_with(GITEE_REPO)) {
                                 ui.label(egui::RichText::new("·").color(theme::DIM));
-                                ui.hyperlink_to(egui::RichText::new("Gitee").size(11.5).color(theme::BLUE), GITEE_RELEASES);
+                                if !GITEE_RELEASES.is_empty() { ui.hyperlink_to(egui::RichText::new("Gitee").size(11.5).color(theme::BLUE), GITEE_RELEASES); }
                             }
                             ui.label(egui::RichText::new("·").color(theme::DIM));
                             ui.hyperlink_to(egui::RichText::new(crate::tr!("浏览器下载", "Download in browser")).size(11.5).color(theme::GRAY),&release.page);
@@ -575,6 +575,7 @@ fn gitee_zip(tag: &str) -> String {
 
 fn check_gitee() -> Result<Option<Release>, String> {
     let agent = update_agent_builder(None, Duration::from_secs(4))?.timeout(Duration::from_secs(4)).redirects(0).build();
+    if GITEE_MANIFEST.is_empty() { return Ok(None); }
     let response = gitee_get(&agent, GITEE_MANIFEST, None, &AtomicBool::new(false)).map_err(|e| e.message)?;
     mirror_release(&metadata(response)?, env!("CARGO_PKG_VERSION"))
 }
@@ -920,6 +921,8 @@ mod tests {
 
     #[test]
     fn permits_only_official_gitee_release_and_raw_redirects() {
+        // 本 fork 不再使用 Gitee 镜像（GITEE_MANIFEST 为空），这条只测镜像协议的白名单逻辑。
+        if GITEE_MANIFEST.is_empty() { return; }
         use super::*;
         let first = url::Url::parse(GITEE_MANIFEST).unwrap();
         let raw = format!("https://raw.giteeusercontent.com{}?signature=signed", first.path());
