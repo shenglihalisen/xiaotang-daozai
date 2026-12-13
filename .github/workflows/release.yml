@@ -40,7 +40,7 @@ jobs:
       # 而 windows-latest 自带的是 10.0.404，必须显式装。
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '10.0.405'
+          global-json-file: global.json
 
       - name: 构建安装包
         shell: pwsh
