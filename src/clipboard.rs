@@ -222,7 +222,7 @@ mod win {
     use windows::Win32::System::DataExchange::*;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
-    use windows::Win32::System::Ole::CF_UNICODETEXT;
+    use windows::Win32::System::Ole::{CF_DIB, CF_UNICODETEXT};
     use windows::Win32::UI::WindowsAndMessaging::*;
 
     const WM_CLIPBOARDUPDATE: u32 = 0x031D;
@@ -254,6 +254,9 @@ mod win {
                     if state.shared.is_enabled() {
                         if let Some((text, from_history)) = read_text(hwnd) {
                             if state.shared.record_update(&text, from_history) { (state.repaint)(); }
+                        } else if let Some(label) = read_image(hwnd) {
+                            // 图片存成本地 .bmp，历史里留一条可复制的路径。
+                            if state.shared.record_update(&label, false) { (state.repaint)(); }
                         }
                     }
                 }
@@ -308,6 +311,47 @@ mod win {
         })();
         let _ = CloseClipboard();
         text
+    }
+
+    /// 读取剪贴板里的位图，存成 .bmp 并返回一条可复制的说明。
+    unsafe fn read_image(hwnd: HWND) -> Option<String> {
+        if IsClipboardFormatAvailable(CF_DIB.0 as u32).is_err() { return None; }
+        let mut opened = false;
+        for _ in 0..5 {
+            if OpenClipboard(hwnd).is_ok() { opened = true; break; }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if !opened { return None; }
+        let result = (|| {
+            if excluded() { return None; }
+            let handle = GetClipboardData(CF_DIB.0 as u32).ok()?;
+            let memory = HGLOBAL(handle.0);
+            let size = GlobalSize(memory);
+            let ptr = GlobalLock(memory) as *const u8;
+            if ptr.is_null() || size < 40 { return None; }
+            let header = std::slice::from_raw_parts(ptr, 40);
+            let width = i32::from_le_bytes([header[4], header[5], header[6], header[7]]);
+            let height = i32::from_le_bytes([header[8], header[9], header[10], header[11]]);
+            let bit_count = u16::from_le_bytes([header[14], header[15]]);
+            let palette = if bit_count <= 8 { 1usize << bit_count } else { 0 };
+            let offset = 14 + 40 + palette * 4;
+            let total = offset + size as usize;
+            let mut bmp = Vec::with_capacity(total);
+            bmp.extend_from_slice(b"BM");
+            bmp.extend_from_slice(&(total as u32).to_le_bytes());
+            bmp.extend_from_slice(&0u32.to_le_bytes());
+            bmp.extend_from_slice(&(offset as u32).to_le_bytes());
+            bmp.extend_from_slice(std::slice::from_raw_parts(ptr, size as usize));
+            let _ = GlobalUnlock(memory);
+            let dir = crate::model::config_dir().join("clipboard-images");
+            std::fs::create_dir_all(&dir).ok()?;
+            let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
+            let path = dir.join(format!("{stamp}.bmp"));
+            std::fs::write(&path, &bmp).ok()?;
+            Some(format!("[图片 {}×{}] {}", width.abs(), height.abs(), path.display()))
+        })();
+        let _ = CloseClipboard();
+        result
     }
 
     pub fn run(shared: Shared, repaint: Box<dyn Fn() + Send>, stop: &Stop) -> windows::core::Result<()> {

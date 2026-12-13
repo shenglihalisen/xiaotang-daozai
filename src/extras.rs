@@ -3385,6 +3385,23 @@ impl App {
                                     }).response
                             });
                         });
+                        settings_label(ui, crate::tr!("快捷键总览", "All Shortcuts"));
+                        settings_card(ui, |ui| {
+                            let rows = [
+                                (crate::tr!("呼出岛仔", "Open Daozai"), if self.settings.island_hotkey_enabled { self.settings.island_hotkey.clone() } else { crate::tr!("未启用", "Off").to_string() }),
+                                (crate::tr!("快捷翻译", "Translate"), "Ctrl+Shift+F".to_string()),
+                                (crate::tr!("鼠标穿透", "Click-through"), if self.mouse_passthrough_enabled { self.settings.mouse_passthrough_key.name().to_string() } else { crate::tr!("未启用", "Off").to_string() }),
+                            ];
+                            for (name, key) in rows {
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new(name).size(11.0).color(theme::GRAY));
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        ui.label(egui::RichText::new(key).size(11.5).strong());
+                                    });
+                                });
+                            }
+                            settings_hint(ui, crate::tr!("热键被占用时，可以在这里确认当前实际生效的组合键。", "If a shortcut is taken by another app, check which keys are actually active here."));
+                        });
                         settings_label(ui,crate::tr!("设置页外观", "Settings Appearance"));
                         settings_card(ui,|ui|{
                             use crate::settings_theme::SettingsTheme;

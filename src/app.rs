@@ -1176,6 +1176,10 @@ pub struct App {
     pub(crate) alert_rate: Vec<f64>,
     /// 免打扰截止时刻；0 表示没在免打扰。
     pub(crate) dnd_until: f64,
+    /// 上次网络质量告警的时间。
+    net_alert_at: f64,
+    /// 上次提示日程冲突的日期（YYYY-MM-DD）。
+    calendar_conflict_day: String,
     /// 免打扰期间被压下去的条数，结束后汇总提示一次。
     pub(crate) dnd_muted: u32,
     pub(crate) history: std::collections::VecDeque<Alert>,
@@ -1275,6 +1279,7 @@ impl App {
         }
         #[cfg(not(test))]
         crate::translation::init(ctx);
+        crate::net_quality::start();
         let clipboard_on = settings.clipboard_history;
         let (bw, bh) = if settings.minimal { (BAR_W_MIN, BAR_H_MIN) } else { (BAR_W, BAR_H) };
         let focus_seconds=settings.focus_minutes as f32*60.0;
@@ -1437,7 +1442,7 @@ impl App {
             forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), browser_at_top:false, browser_minimal_active:false, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), screen:None, horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
             listener_status: crate::tr!("尚未连接", "Not connected").into(),
             notification_bell_until: 0.0, notification_bell_at: -10.0, notice: None, hud_notice: None, hud_alpha: 0.0, notice_width:Spring::new(0.0,CLOSE.0,CLOSE.1), notice_details:false, pending_messengers:Vec::new(), messenger_scroll:0.0, alerts: Default::default(), history: Default::default(), pending: vec![],
-            alert_rate: Vec::new(), dnd_until: 0.0, dnd_muted: 0,
+            alert_rate: Vec::new(), dnd_until: 0.0, net_alert_at: -600.0, calendar_conflict_day: String::new(), dnd_muted: 0,
             #[cfg(windows)]
             plugin_notice_ui: Default::default(),
             #[cfg(windows)]
@@ -1866,6 +1871,7 @@ impl App {
                 }
                 if self.calendar.config.as_ref()!=Some(&config){return;}
                 self.calendar.events = events;
+                self.check_calendar_conflicts();
                 self.calendar.connected = true;
                 self.calendar.failures = 0;
                 self.calendar.error.clear();
@@ -2878,6 +2884,40 @@ impl App {
         { false }
     }
     /// 现在是否处于静音时段。
+    /// 同一天的日程有重叠时提醒一次。
+    fn check_calendar_conflicts(&mut self) {
+        use chrono::{Local, TimeZone};
+        let today = Local::now().format("%Y-%m-%d").to_string();
+        if self.calendar_conflict_day == today { return; }
+        let mut spans: Vec<(i64, i64)> = self.calendar.events.iter().filter_map(|event| {
+            if event.all_day { return None; }
+            let end = event.end?;
+            let day = Local.timestamp_opt(event.start, 0).single()?.format("%Y-%m-%d").to_string();
+            (day == today).then_some((event.start, end.max(event.start + 60)))
+        }).collect();
+        spans.sort_by_key(|span| span.0);
+        let conflicts = spans.windows(2).filter(|pair| pair[1].0 < pair[0].1).count();
+        if conflicts > 0 {
+            self.calendar_conflict_day = today;
+            self.alert("日程冲突", format!("今天有 {conflicts} 处日程时间重叠。").to_string(), 1, false);
+        }
+    }
+
+    /// 网络质量告警：连续失败或延迟过高时提醒，十分钟最多一次。'
+    fn check_network_quality(&mut self) {
+        if self.t - self.net_alert_at < 600.0 { return; }
+        let failures = crate::net_quality::consecutive_failures();
+        let slow = crate::net_quality::latency().is_some_and(|ms| ms > 800);
+        if failures < 3 && !slow { return; }
+        self.net_alert_at = self.t;
+        let body = if failures >= 3 {
+            "网络不可达，检查一下 Wi-Fi 或代理。"
+        } else {
+            "网络延迟偏高，邮件和额度刷新可能变慢。"
+        };
+        self.alert("网络质量", body.to_string(), 1, false);
+    }
+
     pub(crate) fn in_quiet_hours(&self) -> bool {
         if !self.settings.quiet_hours { return false; }
         use chrono::Timelike;
@@ -5793,6 +5833,7 @@ impl App {
             }
         }
         // 免打扰结束：把期间压下去的条数汇总成一句。
+        self.check_network_quality();
         if self.dnd_until > 0.0 && self.t >= self.dnd_until {
             self.dnd_until = 0.0;
             if self.dnd_muted > 0 {
@@ -6112,4 +6153,3 @@ pub(crate) fn quiet_hour_matches(start: u32, end: u32, hour: u32) -> bool {
     let (start, end, hour) = (start.min(23), end.min(23), hour.min(23));
     if start == end { false } else if start < end { hour >= start && hour < end } else { hour >= start || hour < end }
 }
-

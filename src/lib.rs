@@ -14,6 +14,7 @@ pub mod watch;
 pub mod keys;
 /// 音频输出设备：枚举与切换默认输出。
 pub mod audio_out;
+pub mod net_quality;
 pub mod mail_oauth;
 pub mod mail_send;
 pub mod mail_compose;
