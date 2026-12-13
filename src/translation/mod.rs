@@ -84,6 +84,8 @@ pub struct Ui {
     rx: Option<mpsc::Receiver<Result<Outcome, String>>>,
     /// 上次翻译用的方向，窗口标题上显示。
     last_target: Option<&'static str>,
+    /// 岛内面板是否打开（默认走岛内，不再弹独立窗口）。
+    inline: bool,
 }
 
 impl Ui {
@@ -101,18 +103,96 @@ impl Ui {
     pub fn is_open(&self) -> bool {
         self.open
     }
+    /// 岛内面板开着没有。
+    pub fn inline_open(&self) -> bool { self.inline }
+
+    /// 岛内翻译面板：输入和译文都在岛上，不再弹独立窗口。
+    pub fn inline_panel(&mut self, c: &crate::paint::Card) {
+        let rect = c.rect(12.0, 34.0, 395.0, 184.0);
+        let mut ui = egui::Ui::new(
+            c.ui.ctx().clone(),
+            egui::Id::new("translate-inline"),
+            egui::UiBuilder::new()
+                .max_rect(rect)
+                .layer_id(c.painter.layer_id())
+                .style(c.ui.style().clone()),
+        );
+        ui.set_clip_rect(rect.intersect(c.painter.clip_rect()));
+        ui.set_opacity(c.painter.opacity());
+        if !c.live { ui.disable(); }
+        ui.spacing_mut().item_spacing.y = 4.0 * c.s;
+
+        ui.horizontal(|ui| {
+            let direction = self.last_target.map(|target| direction_label(target).to_string()).unwrap_or_else(|| "方向自动".to_string());
+            ui.label(egui::RichText::new(direction).size(11.0).strong());
+            if let Some(note) = self.note.as_deref() {
+                ui.label(egui::RichText::new(note).size(10.0).weak());
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("窗口").clicked() {
+                    self.inline = false;
+                    self.open = true;
+                    self.placing = false;
+                }
+                if ui.small_button("清空").clicked() {
+                    self.source.clear();
+                    self.result = None;
+                    self.error = None;
+                    self.note = None;
+                }
+            });
+        });
+
+        ui.add(
+            egui::TextEdit::multiline(&mut self.source)
+                .hint_text("输入或粘贴，Ctrl+Enter 翻译")
+                .desired_rows(3)
+                .desired_width(f32::INFINITY)
+                .font(c.font(10.5, crate::theme::W::Regular)),
+        );
+
+        ui.horizontal(|ui| {
+            let can_go = !self.busy && !self.source.trim().is_empty();
+            let label = if self.busy { "翻译中…" } else { "翻译" };
+            if ui.add_enabled(can_go, egui::Button::new(label)).clicked() {
+                self.translate();
+            }
+            let has_result = self.result.as_deref().is_some_and(|text| !text.is_empty());
+            if ui.add_enabled(has_result, egui::Button::new("复制")).clicked() {
+                if let Some(text) = self.result.clone() {
+                    c.ui.ctx().copy_text(text);
+                    self.note = Some("已复制".to_string());
+                }
+            }
+        });
+
+        if !self.busy && c.ui.input(|input| input.modifiers.ctrl && input.key_pressed(egui::Key::Enter)) {
+            self.translate();
+        }
+
+        if let Some(error) = self.error.as_deref() {
+            ui.label(egui::RichText::new(error).size(10.5).color(egui::Color32::from_rgb(200, 90, 90)));
+        } else if let Some(text) = self.result.as_deref() {
+            egui::ScrollArea::vertical().id_salt("translate-inline-result").max_height(48.0).show(&mut ui, |ui| {
+                ui.label(egui::RichText::new(text).size(10.5));
+            });
+        }
+    }
+
 
     /// 每帧调一次。窗口没开时什么也不做。
     pub fn show(&mut self, ctx: &egui::Context, dark: bool) {
         if TOGGLE_REQUESTED.swap(false, Ordering::Relaxed) {
-            self.open = !self.open;
+            // 热键默认切岛内面板；独立窗口只在面板里点「在窗口中打开」时使用。
+            self.inline = !self.inline;
+            self.open = false;
             self.placing = false;
         }
         if !ENABLED.load(Ordering::Relaxed) && self.open {
             self.open = false;
         }
         self.poll();
-        if !self.open {
+        if self.inline || !self.open {
             return;
         }
 

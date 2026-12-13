@@ -1592,7 +1592,11 @@ impl App {
             .settings
             .settings_theme
             .dark(crate::settings_theme::system_dark(ctx));
+        let was_inline = self.translation.inline_open();
         self.translation.show(ctx, dark);
+        if !was_inline && self.translation.inline_open() {
+            self.forced_open_until = self.t + 30.0;
+        }
     }
 
     /// AI 会话一览：窗口独立，只读磁盘上的会话记录。
@@ -3030,7 +3034,7 @@ impl App {
             }
             if self.page==TODO_PAGE && self.plugins.has_card(){return PH+46.0;}
         }
-        if self.page==PERFORMANCE_PAGE {crate::performance_ui::PAGE_H}else if self.page==BLUETOOTH_PAGE {194.0}else if self.page==CALENDAR_PAGE {CALENDAR_H}else if self.page==WEATHER_PAGE {WEATHER_H}else if self.page==6{176.0}else if self.page==5&&self.mail.compose.is_some(){236.0}else if self.page==5&&self.mail.open_uid.is_some(){236.0}else{PH}
+        if self.translation.inline_open() {236.0}else if self.page==PERFORMANCE_PAGE {crate::performance_ui::PAGE_H}else if self.page==BLUETOOTH_PAGE {194.0}else if self.page==CALENDAR_PAGE {CALENDAR_H}else if self.page==WEATHER_PAGE {WEATHER_H}else if self.page==6{176.0}else if self.page==5&&self.mail.compose.is_some(){236.0}else if self.page==5&&self.mail.open_uid.is_some(){236.0}else{PH}
     }
 
     // ---------------------------------------------------------------
@@ -5593,6 +5597,10 @@ impl App {
         let actions=header.shifted(-self.right_header_shift(),0.0);
         #[cfg(any(feature="sdk-js",feature="sdk-wasm"))]
         if page==4 && crate::sdk_spike::live_card(c){return;}
+        if self.translation.inline_open() {
+            self.translation.inline_panel(c);
+            return;
+        }
         match page {
             0 => self.page_music(c, env, cmds),
             1 => self.page_focus(c, header, env),
