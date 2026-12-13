@@ -53,3 +53,8 @@
 桌面「岛仔－当前测试版」只运行 `test/acceptance` 的编译结果，快捷方式指向测试分支工作树 `D:\daozai-build\worktrees\acceptance` 里的 `target/x86_64-pc-windows-msvc/release/daozai.exe`。任何会话都不用自己的分支或 `main` 直接覆盖测试版。
 
 所有工作树的编译排队、资源门槛、就绪登记和合批交付规则见 `D:\A-TangHao\REA\Windows小工具\AGENTS.md`。从验收工作树直接开工时也先读这份规则。
+
+## 发版规则
+
+- **每次编译完必须上传 GitHub Release。** 用 `scripts/release-local.ps1 -Tag vX.Y.Z-yg.N`，它会构建、复制到部署目录、上传 exe。
+- 本项目以**本地构建**为准；云端 Actions 已删除自动发布，只保留手动触发的检查。

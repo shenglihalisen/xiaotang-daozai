@@ -9,24 +9,30 @@
 param(
     [Parameter(Mandatory)][string]$Tag,
     [string]$Target = 'x86_64-pc-windows-gnu',
-    [string]$DeployDir = 'D:\tools\daozai-dev'
+    [string]$DeployDir = 'D:\tools\daozai-dev',
+    # 跳过编译，直接上传 target 里已有的 exe。
+    [switch]$SkipBuild
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root "target\$Target\release\daozai.exe"
 
-Write-Host "==> 构建 $Tag ($Target)"
-Push-Location $root
-try {
-    cargo "+stable-$Target" build --target $Target --release --features sdk-js --bin daozai `
-        --config profile.release.lto=false `
-        --config profile.release.codegen-units=16 `
-        --config profile.release.strip=true `
-        --config profile.release.opt-level=3
-    if ($LASTEXITCODE) { throw '构建失败' }
-} finally {
-    Pop-Location
+if (-not $SkipBuild) {
+    Write-Host "==> 构建 $Tag ($Target)"
+    Push-Location $root
+    try {
+        cargo "+stable-$Target" build --target $Target --release --features sdk-js --bin daozai `
+            --config profile.release.lto=false `
+            --config profile.release.codegen-units=16 `
+            --config profile.release.strip=true `
+            --config profile.release.opt-level=3
+        if ($LASTEXITCODE) { throw '构建失败' }
+    } finally {
+        Pop-Location
+    }
+} else {
+    Write-Host "==> 跳过编译，直接上传已有产物"
 }
 
 if (-not (Test-Path -LiteralPath $exe)) { throw "找不到构建产物：$exe" }
@@ -34,8 +40,12 @@ $size = [math]::Round((Get-Item -LiteralPath $exe).Length / 1MB, 1)
 Write-Host "==> 产物 $exe ($size MB)"
 
 if (Test-Path -LiteralPath $DeployDir) {
-    Copy-Item -LiteralPath $exe -Destination (Join-Path $DeployDir 'daozai.exe') -Force
-    Write-Host "==> 已复制到 $DeployDir"
+    try {
+        Copy-Item -LiteralPath $exe -Destination (Join-Path $DeployDir 'daozai.exe') -Force
+        Write-Host "==> 已复制到 $DeployDir"
+    } catch {
+        Write-Warning "部署目录被占用（岛仔正在运行？），跳过复制：$($_.Exception.Message)"
+    }
 }
 
 Write-Host "==> 上传到 Release $Tag"
