@@ -5386,7 +5386,8 @@ impl App {
             }
         }
         // 页数较多时，底栏随当前页移动，滚轮仍可切到每一页。
-        let max_slots=if shortcuts {PAGE_NAMES.len()}else{40};
+        // 快捷图标要覆盖所有页面（含插件页）；槽宽在下面按数量自适应。
+        let max_slots=if shortcuts {PAGE_NAMES.len()+8}else{40};
         let current=all_pages.iter().position(|&page|page==self.page).unwrap_or_default();
         let start=current.saturating_sub(max_slots/2).min(all_pages.len().saturating_sub(max_slots));
         let pages=&all_pages[start..(start+max_slots).min(all_pages.len())];
@@ -5402,8 +5403,8 @@ impl App {
         // 图标和页码点共用底部一行，按可见页面的数量整体居中。
         let dots_width = pages.iter().copied().map(dot_width).sum::<f32>() * dot_scale
             + gap * (pages.len() - 1) as f32;
-        let shortcut_slot = if pages.len()>=12 {25.0}else{26.0};
-        let group_gap = if pages.len()>=12 {10.0}else{14.0};
+        let shortcut_slot = if pages.len()>=13 {22.0}else if pages.len()>=12 {25.0}else{26.0};
+        let group_gap = if pages.len()>=12 {8.0}else{14.0};
         let shortcut_width = if shortcuts { shortcut_slot * pages.len() as f32 + group_gap } else { 0.0 };
         let mut x = (PW - dots_width - shortcut_width) / 2.0;
         let mut clicked = None;
