@@ -2873,6 +2873,13 @@ impl App {
         #[cfg(not(windows))]
         { false }
     }
+    /// 现在是否处于静音时段。
+    pub(crate) fn in_quiet_hours(&self) -> bool {
+        if !self.settings.quiet_hours { return false; }
+        use chrono::Timelike;
+        quiet_hour_matches(self.settings.quiet_start, self.settings.quiet_end, chrono::Local::now().hour())
+    }
+
     pub(crate) fn pet_enabled(&self)->bool {self.settings.pet && !self.effective_minimal() && !self.side()}
     pub(crate) fn pet_space(&self)->f32 {if self.pet_enabled(){44.0}else{0.0}}
     fn lyric_focus_space(&self)->f32 {if self.pomo.running{crate::focus_bar::LYRIC_WIDTH+10.0}else{0.0}}
@@ -6090,4 +6097,11 @@ fn passthrough_held() -> bool { false }
 /// 测试用的穿透键状态覆盖（Windows 的 GetAsyncKeyState 在测试里按不出来）。
 #[cfg(test)]
 pub(crate) static TEST_PASSTHROUGH_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+
+/// 静音时段是否覆盖某个小时。支持跨午夜（23 → 8）。
+pub(crate) fn quiet_hour_matches(start: u32, end: u32, hour: u32) -> bool {
+    let (start, end, hour) = (start.min(23), end.min(23), hour.min(23));
+    if start == end { false } else if start < end { hour >= start && hour < end } else { hour >= start || hour < end }
+}
 

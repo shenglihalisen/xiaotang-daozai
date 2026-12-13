@@ -14087,3 +14087,17 @@ fn island_expands_again_after_passthrough_released(){
     h.hover(Pos2::new(WIN_W/2.0,12.0),1.5);
     assert!(h.app.open,"松开穿透键后应能再次展开");
 }
+
+#[test]
+fn quiet_hours_cover_overnight_windows(){
+    assert!(crate::app::quiet_hour_matches(23, 8, 23));
+    assert!(crate::app::quiet_hour_matches(23, 8, 0));
+    assert!(crate::app::quiet_hour_matches(23, 8, 7));
+    assert!(!crate::app::quiet_hour_matches(23, 8, 8));
+    assert!(!crate::app::quiet_hour_matches(23, 8, 12));
+    // 同一天内的窗口
+    assert!(crate::app::quiet_hour_matches(9, 12, 10));
+    assert!(!crate::app::quiet_hour_matches(9, 12, 12));
+    // start == end 视为关闭
+    assert!(!crate::app::quiet_hour_matches(9, 9, 9));
+}

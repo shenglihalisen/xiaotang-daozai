@@ -626,6 +626,12 @@ impl App {
             // 蓝牙连接这些系统 HUD 和插件自己的提示不算「消息太多」，否则调个
             // 音量就能把自己静音。
             let storm_sensitive = matches!(a.source, AlertSource::External(_) | AlertSource::MailCode(..));
+            // 静音时段：到点只记铃铛，不弹卡片、不发系统通知。
+            if storm_sensitive && self.in_quiet_hours() {
+                self.history.push_front(Alert { source: AlertSource::Internal, ..a.clone() });
+                self.history.truncate(50);
+                return;
+            }
             if self.settings.notification_dnd && storm_sensitive {
                 if self.t < self.dnd_until {
                     self.dnd_muted = self.dnd_muted.saturating_add(1);
@@ -3885,6 +3891,14 @@ impl App {
                                 ui.add_enabled_ui(self.settings.notification_dnd,|ui|{
                                     setting_number(ui,crate::tr!("触发条数", "Threshold"),&mut self.settings.notification_dnd_count,3,50,crate::tr!(" 条/分钟", " / min"),1.0);
                                     setting_number(ui,crate::tr!("静音时长", "Mute for"),&mut self.settings.notification_dnd_minutes,1,60,crate::tr!(" 分钟", " min"),1.0);
+                                });
+                            });
+                            ui.separator();
+                            ui.add_enabled_ui(self.settings.notifications,|ui|{
+                                setting_row(ui,crate::tr!("静音时段", "Quiet Hours"),crate::tr!("按时间表自动免打扰：这段时间里聊天和验证码提醒只记进铃铛列表，不弹卡片、不发系统通知。", "Automatically go quiet during this window: chat and code alerts still land in the bell list, but no card and no system toast."),&mut self.settings.quiet_hours);
+                                ui.add_enabled_ui(self.settings.quiet_hours,|ui|{
+                                    setting_number(ui,crate::tr!("开始", "From"),&mut self.settings.quiet_start,0,23,crate::tr!(" 点", ":00"),1.0);
+                                    setting_number(ui,crate::tr!("结束", "To"),&mut self.settings.quiet_end,0,23,crate::tr!(" 点", ":00"),1.0);
                                 });
                             });
                             // 提醒方式由系统通知和提示音两个设置共同决定。
