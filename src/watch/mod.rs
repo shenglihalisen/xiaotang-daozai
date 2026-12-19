@@ -99,7 +99,7 @@ pub fn start(media: crate::smtc::Shared) -> Result<u16, String> {
         return Ok(PORT);
     }
     let service = Arc::new(Service {
-        token: random_token(),
+        token: load_or_create_token(),
         // 测试/联调用：DAOZAI_WATCH_CODE 指定初始配对码，省得对着屏幕抄。
         code: Mutex::new(std::env::var("DAOZAI_WATCH_CODE").ok().filter(|code| code.len() >= 4).unwrap_or_else(new_code)),
         // 开发用：显式给了配对码就顺便开 30 分钟窗口，省得每次点按钮。
@@ -261,6 +261,23 @@ fn random_token() -> String {
     // 拿不到系统随机源时退到「时间 + pid」，够配对用，但不适合当长期凭据。
     let seed = now_ms() ^ (std::process::id() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
     format!("{seed:016x}{:016x}", seed.rotate_left(32) ^ 0xA5A5_A5A5_A5A5_A5A5)
+}
+
+/// 令牌持久化：存在 config_dir/watch-token.txt，重启后继续沿用。
+///
+/// 以前每次启动都换随机令牌，重启一次手表就会被 401，要重新配对。
+fn load_or_create_token() -> String {
+    let path = crate::model::config_dir().join("watch-token.txt");
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        let token = text.trim();
+        if token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return token.to_string();
+        }
+    }
+    let token = random_token();
+    let _ = std::fs::create_dir_all(crate::model::config_dir());
+    let _ = std::fs::write(&path, &token);
+    token
 }
 
 fn new_code() -> String {
