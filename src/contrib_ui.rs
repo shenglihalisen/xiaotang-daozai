@@ -206,8 +206,12 @@ fn shade_amount(dx: f32, dy: f32, pitch: f32, level: u8, breathe: f32) -> f32 {
 /// 朝白插值会把 5px 的小色块洗白；按比例放大只提亮度，色相和饱和度都在，
 /// 所以扫过去是「绿格子变亮了」，不是「蒙了一层白」。
 fn lighten(color: Color32, amount: f32) -> Color32 {
-    let gain = 1.0 + amount.clamp(0.0, 1.0) * 1.10;
-    let channel = |v: u8| (v as f32 * gain).round().clamp(0.0, 255.0) as u8;
+    // 按最亮通道的余量来放大：绿色先撞到 255 之后不会继续加导致发白，
+    // 只把颜色顶到「同色相的亮绿」，色相和饱和度都保住。
+    let max = color.r().max(color.g()).max(color.b()).max(1) as f32;
+    let room = 255.0 / max;
+    let a = amount.clamp(0.0, 1.0);
+    let channel = |v: u8| (v as f32 * (1.0 + (room - 1.0) * a)).round().clamp(0.0, 255.0) as u8;
     Color32::from_rgb(channel(color.r()), channel(color.g()), channel(color.b()))
 }
 
