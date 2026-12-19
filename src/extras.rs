@@ -3910,14 +3910,6 @@ impl App {
                                     setting_number(ui,crate::tr!("静音时长", "Mute for"),&mut self.settings.notification_dnd_minutes,1,60,crate::tr!(" 分钟", " min"),1.0);
                                 });
                             });
-                            ui.separator();
-                            ui.add_enabled_ui(self.settings.notifications,|ui|{
-                                setting_row(ui,crate::tr!("静音时段", "Quiet Hours"),crate::tr!("按时间表自动免打扰：这段时间里聊天和验证码提醒只记进铃铛列表，不弹卡片、不发系统通知。", "Automatically go quiet during this window: chat and code alerts still land in the bell list, but no card and no system toast."),&mut self.settings.quiet_hours);
-                                ui.add_enabled_ui(self.settings.quiet_hours,|ui|{
-                                    setting_number(ui,crate::tr!("开始", "From"),&mut self.settings.quiet_start,0,23,crate::tr!(" 点", ":00"),1.0);
-                                    setting_number(ui,crate::tr!("结束", "To"),&mut self.settings.quiet_end,0,23,crate::tr!(" 点", ":00"),1.0);
-                                });
-                            });
                             // 提醒方式由系统通知和提示音两个设置共同决定。
                             ui.separator();
                             ui.add_enabled_ui(self.settings.notifications,|ui|{
@@ -4034,6 +4026,14 @@ impl App {
                         }
                         #[cfg(windows)]
                         self.plugin_notice_settings(ui);
+                            ui.separator();
+                            ui.add_enabled_ui(self.settings.notifications,|ui|{
+                                setting_row(ui,crate::tr!("静音时段", "Quiet Hours"),crate::tr!("按时间表自动免打扰：这段时间里聊天和验证码提醒只记进铃铛列表，不弹卡片、不发系统通知。", "Automatically go quiet during this window: chat and code alerts still land in the bell list, but no card and no system toast."),&mut self.settings.quiet_hours);
+                                ui.add_enabled_ui(self.settings.quiet_hours,|ui|{
+                                    setting_number(ui,crate::tr!("开始", "From"),&mut self.settings.quiet_start,0,23,crate::tr!(" 点", ":00"),1.0);
+                                    setting_number(ui,crate::tr!("结束", "To"),&mut self.settings.quiet_end,0,23,crate::tr!(" 点", ":00"),1.0);
+                                });
+                            });
                     }
                     7=>{
                         let mut add_mail=false;

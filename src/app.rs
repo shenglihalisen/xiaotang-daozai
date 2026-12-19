@@ -2883,7 +2883,6 @@ impl App {
         #[cfg(not(windows))]
         { false }
     }
-    /// 现在是否处于静音时段。
     /// 同一天的日程有重叠时提醒一次。
     fn check_calendar_conflicts(&mut self) {
         use chrono::{Local, TimeZone};
@@ -2918,6 +2917,7 @@ impl App {
         self.alert("网络质量", body.to_string(), 1, false);
     }
 
+    /// 现在是否处于静音时段。
     pub(crate) fn in_quiet_hours(&self) -> bool {
         if !self.settings.quiet_hours { return false; }
         use chrono::Timelike;
