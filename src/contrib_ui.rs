@@ -185,8 +185,8 @@ fn light_amount(dx: f32, dy: f32, pitch: f32, level: u8, breathe: f32) -> f32 {
     let sigma = pitch * LIGHT_RADIUS * 0.5;
     let falloff = falloff((dx * dx + dy * dy) / (2.0 * sigma * sigma));
     // 反照率压低：上一版把格子照成白块了，现在只提亮一点，保留绿色。
-    let albedo = 0.10 + 0.34 * (level.min(4) as f32) / 4.0;
-    (falloff * albedo * breathe).clamp(0.0, 0.50)
+    let albedo = 0.14 + 0.46 * (level.min(4) as f32) / 4.0;
+    (falloff * albedo * breathe).clamp(0.0, 0.68)
 }
 
 /// 远离光源的地方压暗一点，形成明暗对比。
@@ -206,7 +206,7 @@ fn shade_amount(dx: f32, dy: f32, pitch: f32, level: u8, breathe: f32) -> f32 {
 /// 朝白插值会把 5px 的小色块洗白；按比例放大只提亮度，色相和饱和度都在，
 /// 所以扫过去是「绿格子变亮了」，不是「蒙了一层白」。
 fn lighten(color: Color32, amount: f32) -> Color32 {
-    let gain = 1.0 + amount.clamp(0.0, 1.0) * 0.80;
+    let gain = 1.0 + amount.clamp(0.0, 1.0) * 1.10;
     let channel = |v: u8| (v as f32 * gain).round().clamp(0.0, 255.0) as u8;
     Color32::from_rgb(channel(color.r()), channel(color.g()), channel(color.b()))
 }
