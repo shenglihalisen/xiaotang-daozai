@@ -185,8 +185,8 @@ fn light_amount(dx: f32, dy: f32, pitch: f32, level: u8, breathe: f32) -> f32 {
     let sigma = pitch * LIGHT_RADIUS * 0.5;
     let falloff = falloff((dx * dx + dy * dy) / (2.0 * sigma * sigma));
     // 反照率压低：上一版把格子照成白块了，现在只提亮一点，保留绿色。
-    let albedo = 0.16 + 0.52 * (level.min(4) as f32) / 4.0;
-    (falloff * albedo * breathe).clamp(0.0, 0.75)
+    let albedo = 0.22 + 0.70 * (level.min(4) as f32) / 4.0;
+    (falloff * albedo * breathe).clamp(0.0, 1.0)
 }
 
 /// 远离光源的地方压暗一点，形成明暗对比。
