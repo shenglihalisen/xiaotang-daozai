@@ -110,8 +110,8 @@ const LEAVE_DELAY: f64 = 0.12;
 const PAGE_EDGE_OVERLAP: f32 = 8.0;
 const SWELL: (f32, f32) = (1.075, 1.13);
 // 展开：欠阻尼，末段约 5% 过冲后回落；高度略软于宽度，像「垂落」下来。
-const OPEN_W: (f32, f32) = (330.0, 0.70);
-const OPEN_H: (f32, f32) = (290.0, 0.74);
+const OPEN_W: (f32, f32) = (330.0, 0.78);
+const OPEN_H: (f32, f32) = (290.0, 0.82);
 // 收起：临界阻尼，约 0.25 s 收回，比原来慢一点，看着不那么「啪」一下。
 const CLOSE: (f32, f32) = (260.0, 1.0);
 const SWELL_K: (f32, f32) = (420.0, 0.8);

@@ -529,8 +529,8 @@ impl State {
         if show_card && !card_lines.is_empty() {
             draw_info_card(c, card_anchor, &card_lines, x0, y0, grid_w, grid_h);
         }
-        // 波光要连续动，但没必要跑满帧率：30fps 足够顺，也能让出 GPU。
-        c.ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        // 波光要连续动，但没必要跑满帧率：20fps 对这条 22 秒的慢扫已足够顺。
+        c.ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
 
         // 图例 + 更新时间
         let legend_y = y0 + 7.0 * pitch + 8.0;

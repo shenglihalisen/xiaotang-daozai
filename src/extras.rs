@@ -3396,7 +3396,7 @@ impl App {
                                 ui.horizontal(|ui| {
                                     ui.label(egui::RichText::new(name).size(11.0).color(theme::GRAY));
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        ui.label(egui::RichText::new(key).size(11.5).strong());
+                                        egui::Frame::new().fill(theme::BTN).corner_radius(5.0).inner_margin(egui::Margin::symmetric(6, 2)).show(ui, |ui| { ui.label(egui::RichText::new(key).size(10.5).strong().monospace()); });
                                     });
                                 });
                             }
