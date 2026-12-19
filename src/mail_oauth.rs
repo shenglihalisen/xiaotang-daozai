@@ -135,7 +135,7 @@ pub fn exchange(
         url_encode(&pkce.verifier),
         url_encode(SCOPES),
     );
-    post_token(body, proxy)
+    post_token(body, proxy, None)
 }
 
 /// 用 refresh_token 续期。微软会同时下发新的 refresh_token，调用方必须把两个都存回去。
@@ -146,10 +146,10 @@ pub fn refresh(client_id: &str, refresh_token: &str, proxy: Option<&str>) -> Res
         url_encode(refresh_token),
         url_encode(SCOPES),
     );
-    post_token(body, proxy)
+    post_token(body, proxy, Some(refresh_token))
 }
 
-fn post_token(body: String, proxy: Option<&str>) -> Result<Tokens, String> {
+fn post_token(body: String, proxy: Option<&str>, previous_refresh: Option<&str>) -> Result<Tokens, String> {
     let mut builder = ureq::AgentBuilder::new().timeout(Duration::from_secs(20));
     if let Some(proxy) = proxy.and_then(|value| ureq::Proxy::new(value).ok()) {
         builder = builder.proxy(proxy);
@@ -177,7 +177,8 @@ fn post_token(body: String, proxy: Option<&str>) -> Result<Tokens, String> {
         });
     }
     let access = json.get("access_token").and_then(|v| v.as_str()).ok_or("响应里没有 access_token")?;
-    let refresh = json.get("refresh_token").and_then(|v| v.as_str()).unwrap_or_default();
+    // 微软有时续期不回新 refresh_token：不能把旧的丢了，否则下一次续期必挂。
+    let refresh = json.get("refresh_token").and_then(|v| v.as_str()).filter(|value| !value.is_empty()).or(previous_refresh).unwrap_or_default();
     let expires_in = json.get("expires_in").and_then(|v| v.as_u64()).unwrap_or(3600);
     Ok(Tokens {
         access: access.to_string(),

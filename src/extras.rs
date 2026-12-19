@@ -4186,6 +4186,28 @@ impl App {
                             let (label,url)=self.mail.form.provider.setup_link();
                             if !url.is_empty() && ui.link(label).clicked(){self.pending.push(Cmd::OpenUrl(url.into()));}
                             ui.add_space(8.0);
+                            if microsoft {
+                                let input_width=(ui.available_width()-56.0-48.0-2.0*ui.spacing().item_spacing.x).max(100.0);
+                                settings_control_row(ui,crate::tr!("邮箱", "Email"),56.0,|ui|{
+                                    ui.add_sized([input_width,30.0],egui::TextEdit::singleline(&mut self.mail.form.email).vertical_align(egui::Align::Center).hint_text(crate::tr!("输入 Outlook 邮箱地址", "Enter Outlook email address")))
+                                });
+                                let busy = self.mail.outlook_login.is_some();
+                                let label = if busy { crate::tr!("等待浏览器授权…", "Waiting for the browser…") } else { crate::tr!("用 Microsoft 账号登录", "Sign in with Microsoft") };
+                                if ui.add_enabled(!busy, egui::Button::new(label)).clicked() {
+                                    let email = self.mail.form.email.trim().to_string();
+                                    if email.is_empty() {
+                                        self.say(crate::tr!("先填 Outlook 邮箱地址", "Enter your Outlook address first"));
+                                    } else {
+                                        let (tx, rx) = std::sync::mpsc::channel();
+                                        let proxy = crate::quota::system_proxy();
+                                        let cid = self.settings.outlook_client_id.trim().to_string();
+                                        std::thread::spawn(move || { let _ = tx.send(crate::mail_oauth::authorize(&cid, proxy.as_deref())); });
+                                        self.mail.outlook_login = Some((rx, email));
+                                        self.say(crate::tr!("浏览器已打开，完成授权后会自动添加账号", "Browser opened. The account is added once you finish signing in."));
+                                    }
+                                }
+                                settings_hint(ui, crate::tr!("点上面的按钮会打开浏览器完成微软授权；成功后自动添加账号。", "The button opens your browser for Microsoft sign-in; the account is added automatically."));
+                            }
                             if self.mail.form.provider==crate::mail::Provider::Custom {
                                 settings_control_row(ui,crate::tr!("IMAP 主机", "IMAP Host"),80.0,|ui|{ui.text_edit_singleline(&mut self.mail.form.custom.host)});
                                 settings_control_row(ui,crate::tr!("TLS 端口", "TLS Port"),80.0,|ui|{ui.add(egui::DragValue::new(&mut self.mail.form.custom.port).range(1..=65535))});
