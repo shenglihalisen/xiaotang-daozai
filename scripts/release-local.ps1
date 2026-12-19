@@ -57,7 +57,7 @@ $proxies = @('http://127.0.0.1:7890', 'http://192.168.5.15:7890')
 
 function Invoke-GitHub([string]$method, [string]$url, [string]$bodyFile, [string]$contentType, [string]$outFile) {
     foreach ($proxy in $proxies) {
-        $args = @('-s', '-w', '%{http_code}', '-x', $proxy, '--max-time', '900', '-X', $method,
+        $args = @('-s', '--ssl-no-revoke', '-w', '%{http_code}', '-x', $proxy, '--max-time', '900', '-X', $method,
             '-H', "Authorization: token $token", '-H', 'User-Agent: daozai',
             '-H', 'Accept: application/vnd.github+json')
         if ($contentType) { $args += @('-H', "Content-Type: $contentType") }

@@ -86,6 +86,8 @@ pub struct Ui {
     last_target: Option<&'static str>,
     /// 岛内面板是否打开（默认走岛内，不再弹独立窗口）。
     inline: bool,
+    /// 打开后第一帧把焦点给输入框。
+    focus_pending: bool,
 }
 
 impl Ui {
@@ -120,6 +122,14 @@ impl Ui {
         ui.set_clip_rect(rect.intersect(c.painter.clip_rect()));
         ui.set_opacity(c.painter.opacity());
         if !c.live { ui.disable(); }
+        if self.focus_pending {
+            self.focus_pending = false;
+            ui.memory_mut(|memory| memory.request_focus(egui::Id::new("translate-inline-input")));
+        }
+        if c.ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+            self.inline = false;
+            return;
+        }
         ui.spacing_mut().item_spacing.y = 4.0 * c.s;
 
         ui.horizontal(|ui| {
@@ -145,6 +155,7 @@ impl Ui {
 
         ui.add(
             egui::TextEdit::multiline(&mut self.source)
+                .id(egui::Id::new("translate-inline-input"))
                 .hint_text("输入或粘贴，Ctrl+Enter 翻译")
                 .desired_rows(3)
                 .desired_width(f32::INFINITY)
@@ -187,6 +198,7 @@ impl Ui {
             self.inline = !self.inline;
             self.open = false;
             self.placing = false;
+            if self.inline { self.focus_pending = true; }
         }
         if !ENABLED.load(Ordering::Relaxed) && self.open {
             self.open = false;
