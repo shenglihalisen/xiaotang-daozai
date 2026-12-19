@@ -154,7 +154,7 @@ fn proxy() -> Option<String> {
 /// 低于这个速度就当静止处理（像素/秒）。
 /// 光照半径（格）。半径大、权重低，落在格子上是一团很软的光，
 /// 而不是一块有硬边的光斑。
-const LIGHT_RADIUS: f32 = 5.2;
+const LIGHT_RADIUS: f32 = 5.6;
 
 /// 某一格被光扫到时的提亮量（0..1）。
 ///
@@ -209,7 +209,7 @@ fn lighten(color: Color32, amount: f32) -> Color32 {
     // 按最亮通道的余量来放大：绿色先撞到 255 之后不会继续加导致发白，
     // 只把颜色顶到「同色相的亮绿」，色相和饱和度都保住。
     let max = color.r().max(color.g()).max(color.b()).max(1) as f32;
-    let room = (255.0 / max).min(1.5);
+    let room = (255.0 / max).min(2.2);
     let a = amount.clamp(0.0, 1.0);
     let channel = |v: u8| (v as f32 * (1.0 + (room - 1.0) * a)).round().clamp(0.0, 255.0) as u8;
     Color32::from_rgb(channel(color.r()), channel(color.g()), channel(color.b()))
