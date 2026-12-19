@@ -185,8 +185,8 @@ fn light_amount(dx: f32, dy: f32, pitch: f32, level: u8, breathe: f32) -> f32 {
     let sigma = pitch * LIGHT_RADIUS * 0.5;
     let falloff = falloff((dx * dx + dy * dy) / (2.0 * sigma * sigma));
     // 反照率压低：上一版把格子照成白块了，现在只提亮一点，保留绿色。
-    let albedo = 0.22 + 0.70 * (level.min(4) as f32) / 4.0;
-    (falloff * albedo * breathe).clamp(0.0, 1.0)
+    let albedo = 0.16 + 0.52 * (level.min(4) as f32) / 4.0;
+    (falloff * albedo * breathe).clamp(0.0, 0.75)
 }
 
 /// 远离光源的地方压暗一点，形成明暗对比。
@@ -209,7 +209,7 @@ fn lighten(color: Color32, amount: f32) -> Color32 {
     // 按最亮通道的余量来放大：绿色先撞到 255 之后不会继续加导致发白，
     // 只把颜色顶到「同色相的亮绿」，色相和饱和度都保住。
     let max = color.r().max(color.g()).max(color.b()).max(1) as f32;
-    let room = 255.0 / max;
+    let room = (255.0 / max).min(1.5);
     let a = amount.clamp(0.0, 1.0);
     let channel = |v: u8| (v as f32 * (1.0 + (room - 1.0) * a)).round().clamp(0.0, 255.0) as u8;
     Color32::from_rgb(channel(color.r()), channel(color.g()), channel(color.b()))
