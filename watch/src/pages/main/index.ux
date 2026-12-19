@@ -49,20 +49,20 @@
 
     <!-- ============ 已配对：三页左右滑 ============ -->
     <div class="main" if="{{paired}}">
-      <div class="topbar">
+      <div class="topbar" if="{{!detailOpen}}">
         <div class="dot {{pending ? 'dot-warn' : 'dot-idle'}}"></div>
         <text class="topbar-text">{{pending ? pendingTitle : '没有待处理'}}</text>
         <text class="topbar-online {{online ? 'online' : 'offline'}}">{{online ? '在线' : '离线'}}</text>
       </div>
 
       <!-- 验证码：最近两分钟内有效，点一下让电脑复制 -->
-      <div class="otp" if="{{code}}" onclick="tapCopyCode">
+      <div class="otp" if="{{!detailOpen && code}}" onclick="tapCopyCode">
         <text class="otp-code">{{code.value}}</text>
         <text class="otp-from">{{code.from}}</text>
         <text class="otp-hint">点一下复制</text>
       </div>
 
-      <swiper class="slides" index="{{page}}" indicator="{{true}}" loop="{{false}}" onchange="onPageChange">
+      <swiper class="slides" if="{{!detailOpen}}" index="{{page}}" indicator="{{true}}" loop="{{false}}" onchange="onPageChange">
 
         <!-- 第一页：审批 / 提问 -->
         <div class="slide">
@@ -73,6 +73,7 @@
 
           <div class="card" if="{{pending}}">
             <text class="card-kind">{{pending.kind === 'question' ? '提问' : '审批'}}</text>
+            <text class="card-more" onclick="tapDetail">看详情 ›</text>
             <text class="card-title">{{pending.title}}</text>
             <text class="card-command" if="{{pending.command}}">{{pending.command}}</text>
 
@@ -193,6 +194,21 @@
         </div>
 
       </swiper>
+
+      <!-- 审批/提问详情：点卡片上的「看详情」进来，看完整内容 -->
+      <div class="detail" if="{{detailOpen && pending}}">
+        <div class="detail-bar">
+          <text class="detail-back" onclick="tapDetailClose">‹ 返回</text>
+          <text class="detail-kind">{{pending.kind === 'question' ? '提问' : '审批'}} · {{pending.agent}}</text>
+        </div>
+        <text class="detail-title">{{pending.title}}</text>
+        <text class="detail-meta" if="{{pending.tool}}">工具：{{pending.tool}}</text>
+        <text class="detail-meta" if="{{pending.cwd}}">目录：{{pending.cwd}}</text>
+        <text class="detail-body" if="{{pending.command}}">{{pending.command}}</text>
+        <text class="detail-q" if="{{detailQuestion}}">{{detailQuestion}}</text>
+        <text class="detail-opt" if="{{detailOptions}}">{{detailOptions}}</text>
+        <text class="detail-null" if="{{!pending.command && !detailQuestion}}">这条没有更多内容</text>
+      </div>
     </div>
   </div>
 </template>
@@ -312,10 +328,10 @@
   flex-direction: column;
 }
 .topbar {
-  height: 52px;
+  height: 44px;
   flex-direction: row;
   align-items: center;
-  padding: 0 26px 0 26px;
+  padding: 0 16px 0 16px;
 }
 .dot {
   width: 10px;
@@ -331,14 +347,14 @@
 }
 .topbar-text {
   color: #d6d9dd;
-  font-size: 18px;
-  width: 300px;
+  font-size: 20px;
+  width: 316px;
   lines: 1;
   text-overflow: ellipsis;
 }
 .topbar-online {
-  font-size: 14px;
-  width: 40px;
+  font-size: 15px;
+  width: 44px;
   text-align: right;
 }
 .online {
@@ -349,15 +365,14 @@
 }
 .slides {
   width: 432px;
-  height: 462px;
+  height: 470px;
 }
 .slide {
   width: 432px;
-  height: 462px;
+  height: 470px;
   flex-direction: column;
   align-items: center;
-  /* 左右 26 是圆角出血线：卡片不贴边 */
-  padding: 8px 26px 26px 26px;
+  padding: 2px 14px 10px 14px;
 }
 
 /* 空状态 */
@@ -370,37 +385,37 @@
 }
 .empty-title {
   color: #5d6169;
-  font-size: 24px;
+  font-size: 28px;
 }
 .empty-hint {
   color: #43464c;
-  font-size: 16px;
+  font-size: 18px;
   margin-top: 6px;
 }
 
 /* 审批卡 */
 .card {
-  width: 380px;
+  width: 404px;
   flex-direction: column;
-  padding: 16px 18px 18px 18px;
+  padding: 12px 14px 14px 14px;
   background-color: #17181d;
   border-radius: 18px;
 }
 .card-kind {
   color: #e9a63c;
-  font-size: 14px;
+  font-size: 16px;
 }
 .card-title {
   color: #f0f1f3;
-  font-size: 22px;
+  font-size: 26px;
   lines: 2;
   text-overflow: ellipsis;
   margin-top: 4px;
 }
 .card-command {
   color: #a8adb5;
-  font-size: 15px;
-  lines: 3;
+  font-size: 18px;
+  lines: 4;
   text-overflow: ellipsis;
   margin-top: 8px;
   padding: 8px 10px 8px 10px;
@@ -413,10 +428,10 @@
 }
 .act {
   flex: 1;
-  height: 72px;
+  height: 80px;
   margin: 0 5px 0 5px;
   border-radius: 16px;
-  font-size: 22px;
+  font-size: 26px;
 }
 .act-deny {
   background-color: #24262c;
@@ -438,8 +453,8 @@
   margin-top: 10px;
 }
 .option {
-  width: 344px;
-  height: 56px;
+  width: 356px;
+  height: 64px;
   flex-direction: row;
   align-items: center;
   margin-bottom: 6px;
@@ -451,19 +466,19 @@
   background-color: #2c3340;
 }
 .option-index {
-  width: 26px;
-  height: 26px;
+  width: 30px;
+  height: 30px;
   background-color: #2b2f37;
   border-radius: 6px;
   color: #9aa0a8;
-  font-size: 15px;
+  font-size: 18px;
   text-align: center;
   margin-right: 8px;
 }
 .option-label {
   color: #e7e9ec;
-  font-size: 19px;
-  width: 296px;
+  font-size: 22px;
+  width: 306px;
   lines: 1;
   text-overflow: ellipsis;
 }
@@ -474,15 +489,15 @@
 
 /* 媒体 */
 .media {
-  width: 380px;
+  width: 404px;
   height: 300px;
   flex-direction: column;
   align-items: center;
-  margin-top: 10px;
+  margin-top: 2px;
 }
 .media-title {
   color: #f0f1f3;
-  font-size: 24px;
+  font-size: 28px;
   width: 360px;
   lines: 2;
   text-overflow: ellipsis;
@@ -490,7 +505,7 @@
 }
 .media-artist {
   color: #8b9098;
-  font-size: 17px;
+  font-size: 20px;
   width: 360px;
   lines: 1;
   text-overflow: ellipsis;
@@ -506,37 +521,37 @@
 }
 .media-time {
   color: #6f747b;
-  font-size: 14px;
+  font-size: 16px;
   margin-top: 6px;
 }
 .media-keys {
   flex-direction: row;
-  margin-top: 22px;
+  margin-top: 14px;
 }
 .media-key {
-  width: 116px;
-  height: 80px;
+  width: 122px;
+  height: 86px;
   margin: 0 5px 0 5px;
   background-color: #1e2027;
   color: #d6d9dd;
-  font-size: 19px;
+  font-size: 23px;
   border-radius: 18px;
 }
 .media-key-main {
   background-color: #f0f1f3;
   color: #14151a;
-  font-size: 22px;
+  font-size: 26px;
 }
 
 /* 音量 */
 .vol-label {
   color: #8b9098;
-  font-size: 17px;
-  margin-top: 16px;
+  font-size: 20px;
+  margin-top: 4px;
 }
 .vol-value {
   color: #f0f1f3;
-  font-size: 84px;
+  font-size: 100px;
   font-weight: bold;
   margin-top: 2px;
 }
@@ -549,31 +564,31 @@
 }
 .vol-keys {
   flex-direction: row;
-  margin-top: 26px;
+  margin-top: 16px;
 }
 .vol-key {
   width: 144px;
-  height: 92px;
+  height: 96px;
   margin: 0 8px 0 8px;
   background-color: #1e2027;
   color: #eceef1;
-  font-size: 40px;
+  font-size: 46px;
   border-radius: 20px;
 }
 .vol-mute {
   width: 288px;
   height: 64px;
-  margin-top: 20px;
+  margin-top: 14px;
   background-color: #24262c;
   color: #d6d9dd;
-  font-size: 19px;
+  font-size: 22px;
   border-radius: 16px;
 }
 
 /* 验证码卡片：最近两分钟有效，点一下让电脑复制 */
 .otp {
-  width: 380px;
-  height: 76px;
+  width: 404px;
+  height: 84px;
   margin: 0 0 6px 0;
   padding: 0 12px 0 12px;
   background-color: #1c2a20;
@@ -583,13 +598,13 @@
 }
 .otp-code {
   color: #7df29b;
-  font-size: 34px;
+  font-size: 40px;
   font-weight: bold;
   width: 190px;
 }
 .otp-from {
   color: #c9cfd6;
-  font-size: 14px;
+  font-size: 16px;
   width: 120px;
   lines: 1;
   text-overflow: ellipsis;
@@ -604,7 +619,7 @@
 /* 翻页器 */
 .pad-target {
   color: #6b727a;
-  font-size: 13px;
+  font-size: 16px;
   width: 380px;
   height: 22px;
   lines: 1;
@@ -616,15 +631,15 @@
   width: 340px;
   flex-direction: row;
   flex-wrap: wrap;
-  margin-top: 10px;
+  margin-top: 4px;
 }
 .pad-key {
   width: 162px;
-  height: 92px;
+  height: 96px;
   margin: 5px 4px 5px 4px;
   background-color: #1f2127;
   color: #f2f3f5;
-  font-size: 22px;
+  font-size: 26px;
   border-radius: 18px;
 }
 .pad-key-wide {
@@ -648,13 +663,13 @@
 }
 .day-head {
   color: #8f959d;
-  font-size: 14px;
+  font-size: 17px;
   height: 20px;
   margin-bottom: 2px;
 }
 .day-row {
-  width: 380px;
-  height: 46px;
+  width: 404px;
+  height: 54px;
   flex-direction: row;
   align-items: center;
   background-color: #191b20;
@@ -664,25 +679,95 @@
 }
 .day-check {
   color: #e9a63c;
-  font-size: 20px;
+  font-size: 24px;
   width: 26px;
 }
 .day-text {
   color: #e7e9ec;
-  font-size: 16px;
-  width: 268px;
+  font-size: 20px;
+  width: 286px;
   lines: 1;
   text-overflow: ellipsis;
 }
 .day-time {
   color: #7d838b;
-  font-size: 13px;
+  font-size: 15px;
   width: 66px;
   text-align: right;
 }
 .day-time-left {
   text-align: left;
   width: 66px;
+}
+/* 审批详情页 */
+.card-more {
+  color: #e9a63c;
+  font-size: 18px;
+  margin-top: 6px;
+  text-align: right;
+}
+.detail {
+  width: 432px;
+  height: 514px;
+  flex-direction: column;
+  padding: 12px 18px 12px 18px;
+  background-color: #0c0d10;
+}
+.detail-bar {
+  flex-direction: row;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.detail-back {
+  color: #e9a63c;
+  font-size: 22px;
+  width: 110px;
+}
+.detail-kind {
+  color: #9aa0a8;
+  font-size: 18px;
+  width: 280px;
+  text-align: right;
+}
+.detail-title {
+  color: #f0f1f3;
+  font-size: 30px;
+  lines: 2;
+  text-overflow: ellipsis;
+}
+.detail-meta {
+  color: #8b9098;
+  font-size: 18px;
+  margin-top: 4px;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.detail-body {
+  color: #d6d9dd;
+  font-size: 22px;
+  lines: 6;
+  text-overflow: ellipsis;
+  margin-top: 8px;
+  padding: 8px 10px 8px 10px;
+  background-color: #17181d;
+  border-radius: 10px;
+}
+.detail-q {
+  color: #f0f1f3;
+  font-size: 24px;
+  lines: 2;
+  margin-top: 8px;
+}
+.detail-opt {
+  color: #a8adb5;
+  font-size: 20px;
+  lines: 4;
+  margin-top: 4px;
+}
+.detail-null {
+  color: #6f747b;
+  font-size: 18px;
+  margin-top: 12px;
 }
 </style>
 
@@ -711,6 +796,9 @@ export default {
     page: 0,
     online: false,
     pending: null,
+    detailOpen: false,
+    detailQuestion: '',
+    detailOptions: '',
     pendingTitle: '',
     options: [],
     confirmAllow: false,
@@ -914,10 +1002,17 @@ export default {
       this.pendingTitle = ''
       this.options = []
       this.confirmAllow = false
+      this.detailOpen = false
+      this.detailQuestion = ''
+      this.detailOptions = ''
     } else {
       this.pendingTitle = pending.kind === 'question' ? '有提问等你回答' : '有审批等你决定'
       this.options = this.buildOptions(pending)
+      const q = pending.questions && pending.questions[0]
+      this.detailQuestion = q ? (q.question || '') : ''
+      this.detailOptions = q ? (q.options || []).map((o, i) => (i + 1) + '. ' + o.label + (o.description ? '：' + o.description : '')).join('\n') : ''
       if (fresh) {
+        this.detailOpen = false
         // 新请求：轻轻震一下，并把第一页亮出来。
         vibrator.vibrate({ mode: 'short' })
         this.page = 0
@@ -969,6 +1064,16 @@ export default {
   },
 
   // ── 审批 ───────────────────────────────
+  tapDetail() {
+    if (!this.pending) return
+    this.detailOpen = true
+    vibrator.vibrate({ mode: 'short' })
+  },
+
+  tapDetailClose() {
+    this.detailOpen = false
+  },
+
   tapDeny() {
     if (!this.pending) return
     const id = this.pending.id

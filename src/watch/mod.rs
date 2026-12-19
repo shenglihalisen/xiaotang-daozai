@@ -662,6 +662,8 @@ fn state(service: &Service) -> Value {
             "id": request.id,
             "kind": if is_question { "question" } else { "permission" },
             "agent": request.agent.label(),
+            "tool": request.tool_name.clone(),
+            "cwd": request.cwd.clone().unwrap_or_default(),
             "title": preview.note.clone().or(request.summary.clone()).unwrap_or_else(|| request.tool_name.clone()),
             "command": preview.text,
             "summary": request.summary,
