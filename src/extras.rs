@@ -2397,6 +2397,7 @@ pub(crate) const SETTINGS_TAB_POSITION: usize = 14;
 pub(crate) const SETTINGS_TAB_PAGES: usize = 10;
 /// GitHub 贡献绿格设置页。
 pub(crate) const SETTINGS_TAB_CONTRIB: usize = 20;
+pub(crate) const SETTINGS_TAB_WATCH: usize = 21;
 pub(crate) const SETTINGS_TAB_WIRELESS: usize = 16;
 #[cfg_attr(not(feature="sdk-js"),allow(dead_code))]
 pub(crate) const SETTINGS_TAB_PLUGINS: usize = 17;
@@ -2406,12 +2407,13 @@ pub(crate) const SETTINGS_TAB_TIME_ISLAND: usize = 19;
 /// 侧栏：一项就是一页，不再有页内子标签。专注与健康（2、3）、待办与置物（4、5）各合成一页；
 /// 插件和关于固定在左下角，上方一条细线和功能页分开。
 /// 第四列是这一项之前的分组标题。
-fn settings_groups()->[(&'static str,usize,usize,&'static str);17 + cfg!(feature="sdk-js") as usize] {
+fn settings_groups()->[(&'static str,usize,usize,&'static str);18 + cfg!(feature="sdk-js") as usize] {
     [
         (crate::tr!("通用", "General"),0,0,crate::tr!("岛仔", "Daozai")),
         (crate::tr!("外观", "Appearance"),SETTINGS_TAB_APPEARANCE,SETTINGS_TAB_APPEARANCE,""),
         (crate::tr!("位置", "Position"),SETTINGS_TAB_POSITION,SETTINGS_TAB_POSITION,""),
         (crate::tr!("页面管理", "Pages"),SETTINGS_TAB_PAGES,SETTINGS_TAB_PAGES,""),
+        (crate::tr!("手表通道", "Watch Bridge"),SETTINGS_TAB_WATCH,SETTINGS_TAB_WATCH,""),
         (crate::tr!("音乐", "Music"),1,1,crate::tr!("功能", "Features")),
         (crate::tr!("专注与健康", "Focus & Health"),2,3,""),
         (crate::tr!("待办与置物", "Tasks & Shelf"),4,5,""),
@@ -2733,6 +2735,7 @@ impl App {
     ) {
         let icon = match start {
             SETTINGS_TAB_WIRELESS=>egui::include_image!("../assets/device-icons/bluetooth-linear.svg"),
+            SETTINGS_TAB_WATCH=>egui::include_image!("../assets/device-icons/watch.svg"),
             0=>egui::include_image!("../assets/settings-icons/system/general.svg"),
             11=>egui::include_image!("../assets/settings-icons/system/quota.svg"),
             10=>egui::include_image!("../assets/settings-icons/system/pages.svg"),
@@ -2899,7 +2902,7 @@ impl App {
                 let row_h=(per-6.0).clamp(20.0,32.0);
                 let row_gap=(per-3.0-row_h).clamp(0.0,3.0);
                 let (main, bottom) = groups.split_at(groups.len()-SETTINGS_BOTTOM_ROWS);
-                let (general, features) = main.split_at(4);
+                let (general, features) = main.split_at(5);
                 let builtin_order = self.settings.page_order;
                 let plugin_order = self.settings.plugin_page_order.clone();
                 let order = crate::model::ordered_pages(&builtin_order, &plugin_order, plugin_pages.iter().map(|(id, _)| id.as_str()));
@@ -3311,6 +3314,44 @@ impl App {
                             }
                         });
                     }
+                    SETTINGS_TAB_WATCH=>{
+                        settings_label(ui,"手表通道");
+                        settings_card(ui,|ui|{
+                                // 手表通道：给 Redmi Watch 6 上的快应用用，只接局域网。
+                                let watch_before = self.settings.watch_bridge;
+                                setting_row(ui,"手表通道","让手表看审批、控媒体与音量；只接局域网，配对码一次一换",&mut self.settings.watch_bridge);
+                                if self.settings.watch_bridge != watch_before {
+                                    crate::watch::set_enabled(self.settings.watch_bridge);
+                                    ui.ctx().request_repaint();
+                                }
+                                if self.settings.watch_bridge {
+                                    // 配对窗口：默认关着，点一下才开 60 秒。
+                                    // 码不再长期挂在界面上，局域网里蹲守也等不到。
+                                    let left = crate::watch::pairing_seconds_left();
+                                    ui.horizontal(|ui|{
+                                        if left == 0 {
+                                            if ui.button("允许配对 60 秒").clicked() {
+                                                crate::watch::open_pairing_window(60);
+                                                ui.ctx().request_repaint();
+                                            }
+                                            ui.label(egui::RichText::new("平时关闭，配对时才打开").size(12.0));
+                                        } else {
+                                            let code = crate::watch::current_code();
+                                            ui.label(egui::RichText::new(format!("配对码 {code}")).size(15.0).strong());
+                                            ui.label(egui::RichText::new(format!("剩 {left} 秒")).size(12.0));
+                                            if ui.button("换一个").clicked() {
+                                                crate::watch::renew_code();
+                                                ui.ctx().request_repaint();
+                                            }
+                                        }
+                                    });
+                                    settings_hint(ui,&format!("端口 {} · 令牌尾号 {}",crate::watch::PORT,crate::watch::token_tail()));
+                                    settings_hint(ui,"点「允许配对」后 60 秒内手表才能配；配对成功窗口立刻关闭，码也换掉");
+                                } else {
+                                    settings_hint(ui,"打开后手表才能连；关掉即完全停止接受外部请求");
+                                }
+                        });
+                    }
                     0=>{
                         settings_card(ui,|ui|{
                             use crate::locale::Language;
@@ -3541,39 +3582,6 @@ impl App {
                                 }
                             });
                             settings_hint(ui,"窗口里按 Ctrl+Enter 翻译，可一键复制译文");
-                            // 手表通道：给 Redmi Watch 6 上的快应用用，只接局域网。
-                            let watch_before = self.settings.watch_bridge;
-                            setting_row(ui,"手表通道","让手表看审批、控媒体与音量；只接局域网，配对码一次一换",&mut self.settings.watch_bridge);
-                            if self.settings.watch_bridge != watch_before {
-                                crate::watch::set_enabled(self.settings.watch_bridge);
-                                ui.ctx().request_repaint();
-                            }
-                            if self.settings.watch_bridge {
-                                // 配对窗口：默认关着，点一下才开 60 秒。
-                                // 码不再长期挂在界面上，局域网里蹲守也等不到。
-                                let left = crate::watch::pairing_seconds_left();
-                                ui.horizontal(|ui|{
-                                    if left == 0 {
-                                        if ui.button("允许配对 60 秒").clicked() {
-                                            crate::watch::open_pairing_window(60);
-                                            ui.ctx().request_repaint();
-                                        }
-                                        ui.label(egui::RichText::new("平时关闭，配对时才打开").size(12.0));
-                                    } else {
-                                        let code = crate::watch::current_code();
-                                        ui.label(egui::RichText::new(format!("配对码 {code}")).size(15.0).strong());
-                                        ui.label(egui::RichText::new(format!("剩 {left} 秒")).size(12.0));
-                                        if ui.button("换一个").clicked() {
-                                            crate::watch::renew_code();
-                                            ui.ctx().request_repaint();
-                                        }
-                                    }
-                                });
-                                settings_hint(ui,&format!("端口 {} · 令牌尾号 {}",crate::watch::PORT,crate::watch::token_tail()));
-                                settings_hint(ui,"点「允许配对」后 60 秒内手表才能配；配对成功窗口立刻关闭，码也换掉");
-                            } else {
-                                settings_hint(ui,"打开后手表才能连；关掉即完全停止接受外部请求");
-                            }
                             // 快捷写信：直接在岛上写，不弹独立窗口。
                             let compose_before = self.settings.mail_compose;
                             setting_row(ui,"快捷写信","热键直接在岛上打开写信面板；收件人、主题、正文，用已配好的邮箱账号发出",&mut self.settings.mail_compose);
