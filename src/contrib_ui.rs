@@ -283,10 +283,10 @@ fn level_color(level: u8, dark: bool) -> Color32 {
         // 第 0 档用近乎纯黑的 #0a0a0a：比背景高一档，能看出网格边界，
         // 又不会像 #161b22 那样把整片搅浑。
         (0, true) => 0x0a0a0a,
-        (1, true) => 0x0a3a20,
-        (2, true) => 0x0f5730,
-        (3, true) => 0x157039,
-        (4, true) => 0x1f9247,
+        (1, true) => 0x0e4d2a,
+        (2, true) => 0x17683c,
+        (3, true) => 0x1f8545,
+        (4, true) => 0x2aa858,
         (0, false) => 0xebedf0,
         (1, false) => 0x9be9a8,
         (2, false) => 0x40c463,
