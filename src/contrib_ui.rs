@@ -154,7 +154,7 @@ fn proxy() -> Option<String> {
 /// 低于这个速度就当静止处理（像素/秒）。
 /// 光照半径（格）。半径大、权重低，落在格子上是一团很软的光，
 /// 而不是一块有硬边的光斑。
-const LIGHT_RADIUS: f32 = 7.5;
+const LIGHT_RADIUS: f32 = 8.0;
 
 /// 某一格被光扫到时的提亮量（0..1）。
 ///
@@ -185,7 +185,7 @@ fn light_amount(dx: f32, dy: f32, pitch: f32, level: u8, breathe: f32) -> f32 {
     let sigma = pitch * LIGHT_RADIUS * 0.5;
     let falloff = falloff((dx * dx + dy * dy) / (2.0 * sigma * sigma));
     // 反照率压低：上一版把格子照成白块了，现在只提亮一点，保留绿色。
-    let albedo = 0.45 + 1.00 * (level.min(4) as f32) / 4.0;
+    let albedo = 0.50 + 1.00 * (level.min(4) as f32) / 4.0;
     (falloff * albedo * breathe).clamp(0.0, 1.5)
 }
 
@@ -210,7 +210,7 @@ fn lighten(color: Color32, amount: f32) -> Color32 {
     // 只把颜色顶到「同色相的亮绿」，色相和饱和度都保住。
     // amount 超过 1 的部分允许往白色漂一点，让光心「很亮」。
     let max = color.r().max(color.g()).max(color.b()).max(1) as f32;
-    let room = (255.0 / max).min(4.0);
+    let room = (255.0 / max).min(6.0);
     let a = amount.clamp(0.0, 1.0);
     let over = (amount - 1.0).clamp(0.0, 1.0) * 0.8;
     let channel = |v: u8| {
@@ -619,7 +619,7 @@ mod tests {
         let far = light_amount(pitch * 8.0, 0.0, pitch, 4, 1.0);
         assert!(center > near, "中心应比近处亮：{center} vs {near}");
         assert!(near > far, "近处应比远处亮：{near} vs {far}");
-        assert!(far < 0.15, "八格之外应基本没有光：{far}");
+        assert!(far < 0.25, "八格之外应基本没有光：{far}");
         // 没有硬边：不会在某个半径突然截断。
         let edge = light_amount(pitch * LIGHT_RADIUS * 0.5, 0.0, pitch, 4, 1.0);
         assert!(edge > 0.0 && edge < center * 0.7, "边缘应是渐隐而不是硬切：{edge}");
