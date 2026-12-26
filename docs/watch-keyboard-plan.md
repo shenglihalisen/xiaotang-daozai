@@ -136,3 +136,29 @@ kbOut      已上屏的文字（候选字 + 英文）
 - 键盘页占满下半屏时要留 28px 底部安全边距（圆角屏）。
 - 没做候选词时，用户要么直接发拼音（AI 能懂）、要么点短语。
 - iPhone 上打字不必，这个只服务手表。
+
+## 9. GitHub 现成方案（2026-12-26 搜）
+
+### kllss/watchmate — 完全对口（REDMI Watch 6，MIT）
+<https://github.com/kllss/watchmate>（72 KB，2026-10-26 建，0 star）：「REDMI Watch 6（Vela RPK）上的 AI 助手：**自绘中文键盘**、三种运行模式、零依赖桥接服务」。
+就是把我上面设想的方案做出来了：
+
+- `src/pages/Compose/index.ux`：QWERTY 三行（q-p / a-l / z-?）+ 4 个候选条 + **常用短语板**（4 页×12 句，分页）+ 123 符号页 +
+  空格/⌫/发送（`send` 64×44）+ 清空；`designWidth: 432`；字数上限 220。
+  键位：key 38×44（中排 42 宽）、fkey 58/46、候选 96×34、输入框 96 高 —— 跟我的草稿几乎一样。
+- `src/core/ime.js + ime-data.js`：**不是完整输入法**，是「尾部拼音 → 词表前缀匹配」：`jt → 今天`、`jintian → 今天`
+  也命中；词表约 270 条 `词|全拼|首字母`（pinyin-pro 校音）；`commit` 用候选替换尾部的拼音串；
+  `candidates()` 4 个；没有声调/分词/长句联想。另有 4 页常用短语板（帮总结/翻译/待办清单/…）。
+- `src/core/boot.js`：Vela 编译器坑 —— 本地 `.js` 模块**不能写 export**（`exports is not defined` 黑屏），
+  改用副作用模块挂 `globalThis.__wm`；Vela 不渲染 emoji，图标用 PNG。
+- 其余：Home/Ask/Settings 页、demo/direct/bridge 三模式（OpenAI 兼容直连或本地 Node 桥接 `bridge/server.mjs`）、build.mjs（调 aiot-toolkit）、
+  `docs/真机验收清单.md`（未勾，看着是待验收）。MIT License。
+- **可抄**：`ime.js`+`ime-data.js` 可以直接拿（MIT，注出处）；Compose 的键盘布局和键尺寸当参考；也可整个 fork。
+  它的 `globalThis.__wm` 模块写法要避免 —— 我们现有页面用的是普通 `import` 的 CommonJS 风格，兼容。
+
+### FDQWERT/xiaomi-band-dict — 小米手环 8 Pro（非 W6），可参考键位
+<https://github.com/FDQWERT/xiaomi-band-dict>：手环 8 Pro 的离线词典快应用，自带 26 小写字母键盘（字母序 5 键一行 ×6 行，
+键位 58×56，键盘区 scroll 200px，删除/清空固定底部）。两条经验：`div` 默认 flex-direction 是 row（竖排容器必须显式 column）；
+把键做大（58×56）比密排 QWERTY 更适合手表。它不是 Watch 6 的包，不能直接装，只能借思路。
+
+（搜索词：watch6 keyboard / redmi watch 6 keyboard / REDMI Watch 6 键盘 / vela 键盘 / watchmate … 只有 watchmate 对得上。）
