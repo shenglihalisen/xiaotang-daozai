@@ -18,7 +18,8 @@
 
 **P0 结论（官方文档，2026-12-26）**：`@system.record` 的支持明细表里 **REDMI Watch 6 = 不支持**
 （该表只有 Xiaomi Watch S5 支持）。所以「手表录音 → 电脑转写」在 RW6 上按官方文档走不通。
-手表语音页仍保留：拿不到录音 API 时会显示「这台手表不支持录音」。要真机确认是否真的没有，只能装 0.1.13 rpk 试。
+手表语音页仍保留：拿不到录音 API 时会显示「这台手表不支持录音」。
+\watch/src/common/recorder.js\ 已按官方文档的真实签名重写：ecord.start({duration, sampleRate, numberOfChannels, encodeBitRate, format:'wav', success(data.uri), fail}) + ecord.stop() + ile.readArrayBuffer({uri, success(buffer)})（manifest 另加 system.file）。要真机确认是否真的没有，只能装 0.1.14 rpk 试。
 
 **已接好的外围**：岛仔「本机通知来源」已授权 `daozai.deepseek-harness`（`%APPDATA%\Daozai\plugin-notices\sources.json`，凭据 `daozai.deepseek-harness.json` 已生成）；
 DSH 桌面 profile 的 package.json 已加 `@daozai/deepseek-harness`（link 到 `~/.dsh/daozai-harness-adapter`）并加入 bundles；

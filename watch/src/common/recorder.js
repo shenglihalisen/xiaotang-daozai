@@ -1,60 +1,55 @@
 /**
- * 录音适配层。
+ * 录音适配层 —— 按 Vela 官方文档的 @system.record / @system.file 接口写：
+ *   record.start({duration, sampleRate, numberOfChannels, encodeBitRate, format, success(uri), fail})
+ *   record.stop()
+ *   file.readArrayBuffer({uri, success(data.buffer), fail})
+ * 文档：https://iot.mi.com/vela/quickapp/zh/features/system/record.html
+ *       https://iot.mi.com/vela/quickapp/zh/features/data/file.html
  *
- * Vela 交接文档（D:\vela_docs）里没有收录录音接口，@system.record 在 Redmi Watch 6 上
- * 是否可用还没在真机上验证（见 docs/watch-voice-plan.md 的 P0）。所以这里做能力探测：
- * 拿不到就 supported() = false，语音页显示「这台手表不支持录音」，不影响其它页面。
- *
- * 约定：start() 开始录；stop() 返回 Promise<ArrayBuffer|null>；数据统一成字节，
- * 页面负责补 WAV 头、base64 分块上传。
+ * 注意：官方支持明细表里 REDMI Watch 6「不支持」录音（只有 Xiaomi Watch S5 支持）。
+ * 所以真机上拿不到 record 时 supported()=false，语音页会显示「这台手表不支持录音」。
  */
-let api = null
+let record = null
+let file = null
 try {
   // eslint-disable-next-line global-require
-  api = require('@system.record')
+  record = require('@system.record')
 } catch (error) {
-  api = null
+  record = null
+}
+try {
+  // eslint-disable-next-line global-require
+  file = require('@system.file')
+} catch (error) {
+  file = null
 }
 
 let session = null
 
 export function supported() {
-  return !!(api && typeof api.start === 'function')
+  return !!(record && typeof record.start === 'function' && file && typeof file.readArrayBuffer === 'function')
 }
 
-function bytesOf(value) {
-  if (!value) return null
-  if (value instanceof ArrayBuffer) return value
-  if (typeof ArrayBuffer !== 'undefined' && ArrayBuffer.isView && ArrayBuffer.isView(value)) {
-    return value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength)
-  }
-  if (value.data) return bytesOf(value.data)
-  if (value.result) return bytesOf(value.result)
-  if (value.buffer) return bytesOf(value.buffer)
-  if (value.audio) return bytesOf(value.audio)
-  return null
-}
-
-/** 开始录音。返回 false 表示这台设备不支持或启动失败。 */
-export function start(onData, onError) {
+/** 开始录音。返回 false：不支持 / 启动异常 / 正在录音（205）。 */
+export function start() {
   if (!supported()) return false
-  session = { data: null, error: '', onData, onError }
+  if (session) return false
+  session = { uri: '', error: '', timer: null }
   try {
-    api.start({
+    record.start({
       duration: 30000,
       sampleRate: 16000,
-      sample_rate: 16000,
-      channels: 1,
-      channel: 1,
+      numberOfChannels: 1,
+      encodeBitRate: 256000,
       format: 'wav',
       success(data) {
         if (!session) return
-        session.data = bytesOf(data)
+        session.uri = data && typeof data.uri === 'string' ? data.uri : ''
       },
       fail(data, code) {
         if (!session) return
+        session.uri = ''
         session.error = (typeof data === 'string' && data) || ('录音失败（' + code + '）')
-        if (typeof session.onError === 'function') session.onError(session.error)
       }
     })
   } catch (error) {
@@ -64,49 +59,75 @@ export function start(onData, onError) {
   return true
 }
 
-/** 停止录音，取回字节。没有数据时 resolve(null)。 */
-export function stop() {
+function readBytes(uri) {
   return new Promise((resolve) => {
-    const pending = session
-    if (!api || !pending) {
-      session = null
+    if (!file || typeof file.readArrayBuffer !== 'function' || !uri) {
       resolve(null)
       return
     }
-    let settled = false
-    const finish = (value) => {
-      if (settled) return
-      settled = true
-      session = null
-      resolve(bytesOf(value) || pending.data || null)
-    }
     try {
-      const returned = typeof api.stop === 'function' ? api.stop() : null
-      if (returned && typeof returned.then === 'function') {
-        returned.then(finish, () => finish(null))
-        return
-      }
-      if (returned && bytesOf(returned)) {
-        finish(returned)
-        return
-      }
-      // 有些实现是 stop 之后由 start 的 success 回调给数据，给一点时间。
-      setTimeout(() => finish(pending.data), 900)
+      file.readArrayBuffer({
+        uri,
+        success(data) {
+          const buf = data && data.buffer ? data.buffer : null
+          if (!buf) { resolve(null); return }
+          try { resolve(new Uint8Array(buf).buffer) } catch (error) { resolve(null) }
+        },
+        fail() { resolve(null) }
+      })
     } catch (error) {
-      finish(null)
+      resolve(null)
+    }
+  })
+}
+
+/**
+ * 停止录音并把文件读成 ArrayBuffer（WAV 文件字节，头部由 recorder 生成）。
+ * 取不到时 resolve(null)。
+ */
+export function stop() {
+  return new Promise((resolve) => {
+    const pending = session
+    if (!record || !pending) {
+      resolve(null)
+      return
+    }
+    const started = Date.now()
+    const check = () => {
+      if (session !== pending) {
+        clearInterval(pending.timer)
+        resolve(null)
+        return
+      }
+      if (pending.uri) {
+        session = null
+        clearInterval(pending.timer)
+        readBytes(pending.uri).then(resolve)
+        return
+      }
+      if (pending.error || Date.now() - started > 4000) {
+        session = null
+        clearInterval(pending.timer)
+        resolve(null)
+      }
+    }
+    pending.timer = setInterval(check, 80)
+    try {
+      record.stop()
+    } catch (error) {
+      // 忽略：success 回调仍可能带回 uri
     }
   })
 }
 
 /** 取消录音（切页 / 离开时用）。 */
 export function cancel() {
+  const pending = session
   session = null
+  if (pending && pending.timer) clearInterval(pending.timer)
   try {
-    if (api && typeof api.stop === 'function') {
-      const returned = api.stop()
-      if (returned && typeof returned.catch === 'function') returned.catch(() => {})
-    }
+    if (record && typeof record.stop === 'function') record.stop()
   } catch (error) {
-    // 忽略：取消失败不影响页面
+    // 忽略
   }
 }
