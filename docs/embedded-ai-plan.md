@@ -1,6 +1,6 @@
 # 岛仔内嵌最小 AI（MCP 工具代理）· 技术方案
 
-> 状态：草案 v1（2026-12-26），先写文档、待确认后再写代码。
+> 状态：草案 v1（2026-12-26）。**已由 [embedded-ai-plan-v2.md](./embedded-ai-plan-v2.md) 取代（功能完善版）**，本文保留基础架构参考。
 > 依据：现有 `src/mcp.rs`（MCP server）、`src/model.rs`（`settings.mcp`）、`src/extras.rs`（「设置 → 通用 → MCP 接入」）、`docs/plugins/notice-provider-v1.md`、`docs/watch-voice-plan.md`。
 
 ## 0. 一句话
