@@ -1,4 +1,4 @@
-//! 工作台的五个分栏。每个分栏都带上原功能页的全部操作，日程直接使用原页面。
+//! 工作台的六个分栏。每个分栏都带上原功能页的全部操作，日程直接使用原页面。
 use super::drag::{Cargo, Message};
 use super::*;
 
@@ -48,6 +48,7 @@ impl Tab {
         match self {
             Self::Today => Color32::from_rgb(255, 196, 92), Self::Tasks => Color32::from_rgb(104, 211, 145), Self::Calendar => theme::LINK_SOFT,
             Self::Shelf => Color32::from_rgb(255, 156, 96), Self::Clips => Color32::from_rgb(184, 156, 255),
+            Self::Ai => Color32::from_rgb(122, 137, 255),
         }
     }
 
@@ -60,6 +61,12 @@ impl Tab {
             Self::Clips => {
                 c.stroke(x - 4.6, y - 4.4, 9.2, 10.0, 2.0, 1.15, color);
                 c.fill(x - 2.4, y - 5.8, 4.8, 2.8, 1.2, color);
+            }
+            Self::Ai => {
+                c.fill(x - 4.0, y - 1.0, 8.0, 2.0, 1.0, color);
+                c.fill(x - 1.0, y - 4.0, 2.0, 8.0, 1.0, color);
+                c.circle(x - 4.2, y - 4.2, 1.2, color);
+                c.circle(x + 4.2, y + 4.2, 1.2, color);
             }
         }
     }
@@ -966,4 +973,71 @@ impl App {
         #[cfg(any(not(windows), test))]
         cmds.push(Cmd::Copy(text.to_owned()));
     }
+
+    // ================= AI 助手 =================
+    /// AI 助手分栏（UI v2）：agent 选择横排在上面，下面统一对话框的界面骨架。
+    pub(super) fn draw_ai(&mut self, c: &Card, body: Rect, _cmds: &mut Vec<Cmd>) {
+        let names = ["小 agent", "Claude", "Codex", "Pi", "DSH", "OpenCode"];
+        let (x0, y0, right) = (body.left(), body.top(), body.right());
+        let mut x = x0;
+        let mut chosen = None;
+        for (i, name) in names.iter().enumerate() {
+            let on = self.office.ai_agent == i;
+            let w = c.text_w(name, 13.0, if on { W::Semibold } else { W::Regular }) + 30.0;
+            let hit = c.hit(x, y0, w, 28.0, ("office-ai-agent", i)).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let (hover, _) = c.hover_t(&hit);
+            let bg = if on { Color32::from_rgb(52, 45, 26) } else if hover > 0.5 { theme::BTN_HOVER } else { theme::BTN };
+            c.fill(x, y0, w, 28.0, 14.0, bg);
+            c.stroke(x, y0, w, 28.0, 14.0, 0.8, if on { theme::LINK_SOFT } else { Color32::from_white_alpha(24) });
+            c.centered_text(x + w / 2.0, y0 + 14.0, name, 13.0, if on { W::Semibold } else { W::Regular },
+                            if on { theme::WHITE } else { theme::GRAY }, H::Center);
+            if hit.clicked() { chosen = Some(i); }
+            x += w + 6.0;
+        }
+        if let Some(i) = chosen { self.office.ai_agent = i; }
+        c.centered_text(right, y0 + 14.0, "＋ 新对话", 12.0, W::Semibold, theme::LINK_SOFT, H::Right);
+        c.stroke(x0, y0 + 34.0, right - x0, 0.6, 0.0, 0.6, Color32::from_white_alpha(20));
+
+        let mut y = y0 + 46.0;
+        if self.office.ai_agent == 0 {
+            let text = "明天下午3点提醒我开会";
+            let w = c.text_w(text, 15.0, W::Regular) + 24.0;
+            c.fill(right - w, y, w, 30.0, 13.0, Color32::from_rgb(37, 63, 109));
+            c.centered_text(right - 12.0, y + 15.0, text, 15.0, W::Regular, theme::WHITE, H::Right);
+            y += 36.0;
+            let reply = "已添加待办：开会 · 2026-12-27 15:00 提醒";
+            let w2 = c.text_w(reply, 15.0, W::Regular) + 24.0;
+            c.fill(x0, y, w2, 30.0, 13.0, theme::CARD);
+            c.centered_text(x0 + 12.0, y + 15.0, reply, 15.0, W::Regular, theme::WHITE, H::Left);
+            y += 36.0;
+            c.fill(x0 + 4.0, y, 84.0, 20.0, 8.0, Color32::from_rgb(24, 43, 34));
+            c.centered_text(x0 + 46.0, y + 10.0, "√ add_todo", 11.0, W::Semibold, Color32::from_rgb(88, 194, 125), H::Center);
+        } else {
+            let name = names[self.office.ai_agent.min(5)];
+            c.fill(x0, y0 + 46.0, right - x0, body.bottom() - y0 - 146.0, 14.0, theme::CARD);
+            c.centered_text(x0 + 16.0, y0 + 74.0, &crate::tr!("开始新的 {name} 对话", "Start a new {name} chat"; name = name), 18.0, W::Semibold, theme::WHITE, H::Left);
+            c.centered_text(x0 + 16.0, y0 + 102.0, "选一个工作区（这个目录就是它的 cwd）", 13.0, W::Regular, theme::GRAY, H::Left);
+            c.fill(x0 + 16.0, y0 + 116.0, (right - x0 - 32.0).min(360.0), 28.0, 9.0, theme::BTN);
+            c.centered_text(x0 + 26.0, y0 + 130.0, "目录  …\\daozai        [选择文件夹]", 12.0, W::Regular, theme::WHITE, H::Left);
+        }
+
+        let cy = body.bottom() - 86.0;
+        c.fill(x0, cy, right - x0, 86.0, 18.0, theme::CARD);
+        c.stroke(x0, cy, right - x0, 86.0, 18.0, 0.8, Color32::from_white_alpha(24));
+        let placeholder = if self.office.ai_agent == 0 { "给小 agent 发消息…" } else { "给这个 agent 发消息…" };
+        c.centered_text(x0 + 14.0, cy + 18.0, placeholder, 16.0, W::Regular, theme::GRAY, H::Left);
+        let by = cy + 52.0;
+        c.circle(x0 + 18.0, by + 14.0, 14.0, theme::BTN);
+        c.centered_text(x0 + 18.0, by + 14.0, "＋", 20.0, W::Regular, theme::WHITE, H::Center);
+        c.fill(x0 + 38.0, by, 54.0, 28.0, 8.0, theme::BTN);
+        c.centered_text(x0 + 65.0, by + 14.0, "技能 ▼", 12.0, W::Regular, theme::GRAY, H::Center);
+        c.fill(x0 + 98.0, by, 116.0, 28.0, 8.0, theme::BTN);
+        c.centered_text(x0 + 156.0, by + 14.0, "权限 完全权限 ▼", 12.0, W::Regular, theme::LINK_SOFT, H::Center);
+        c.fill(x0 + 300.0, by, 186.0, 28.0, 8.0, theme::BTN);
+        c.centered_text(x0 + 393.0, by + 14.0, "模型 DeepSeek V4.1 Flash ▼", 12.0, W::Regular, theme::GRAY, H::Center);
+        c.centered_text(right - 38.0, by + 14.0, "语音", 14.0, W::Regular, theme::GRAY, H::Center);
+        c.circle(right - 14.0, by + 14.0, 15.0, theme::LINK_SOFT);
+        c.centered_text(right - 14.0, by + 14.0, "↑", 20.0, W::Semibold, theme::WHITE, H::Center);
+    }
+
 }

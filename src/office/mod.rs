@@ -57,7 +57,7 @@ impl Size {
 pub(crate) enum View { Wrap, Recap }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(crate) enum Tab { #[default] Today, Tasks, Calendar, Shelf, Clips }
+pub(crate) enum Tab { #[default] Today, Tasks, Calendar, Shelf, Clips, Ai }
 
 #[derive(Clone, Debug)]
 pub(crate) struct Missed { pub title: String, pub body: String, pub at: String, external_preview: bool }
@@ -102,6 +102,8 @@ pub(crate) struct State {
     aim: Option<drag::Aim>,
     /// 聊天未读和演示回顾没有固定编号，只在本批消息还在时复用待办。
     message_tasks: std::collections::HashMap<drag::Message, u128>,
+    /// AI 助手分栏：上方横排里选中的 agent（0 = 小 agent）。
+    pub ai_agent: usize,
 }
 
 fn private_message(alert: &Alert) -> bool {
@@ -392,6 +394,7 @@ impl App {
             (Tab::Today, crate::tr!("今天", "Today"), true), (Tab::Tasks, crate::tr!("待办", "Tasks"), self.module_on(TODO_PAGE)),
             (Tab::Calendar, crate::tr!("日程", "Events"), self.module_on(CALENDAR_PAGE)), (Tab::Shelf, crate::tr!("置物架", "Shelf"), shelf),
             (Tab::Clips, crate::tr!("剪贴板", "Clips"), shelf),
+            (Tab::Ai, crate::tr!("AI 助手", "AI"), true),
         ].into_iter().filter(|(.., on)| *on).map(|(tab, label, _)| (tab, label)).collect()
     }
 
@@ -417,6 +420,7 @@ impl App {
             Tab::Calendar => self.draw_events(c, env, body),
             Tab::Shelf => self.draw_shelf(c, env, body, cmds),
             Tab::Clips => self.draw_clips(c, body, cmds),
+            Tab::Ai => self.draw_ai(c, body, cmds),
         }
     }
 
