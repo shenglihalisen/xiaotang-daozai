@@ -25,6 +25,11 @@
 DSH 桌面 profile 的 package.json 已加 `@daozai/deepseek-harness`（link 到 `~/.dsh/daozai-harness-adapter`）并加入 bundles；
 **需要重开 DSH 客户端**才生效。
 
+**端到端实测（2026-12-26 18:29，PC 侧）**：Windows TTS 生成 3.5 秒 16k 单声道 WAV → 签名 `POST /w/voice` 分两块上传
+→ 插件 `poll_voice` → DSH SenseVoice 转写 → `confirm`（「明天下午3点提醒我开会。」）→ `POST /w/voice-commit(send=true)`
+→ 插件 `agent.followup` → `voice_ack` → `sent`。全链路通过。岛仔入口已接受非规范 fmt 块（如 SAPI 的 18 字节）并规范成 44 字节 WAV 头。
+真机录音仍未验证（RW6 官方支持表为不支持）。
+
 已实现（尚未真机验证）：
 
 - 岛仔：`/w/voice`（分块上传 + WAV 校验 + 临时文件）、`/w/voice-commit`、`/w/voice-target`；

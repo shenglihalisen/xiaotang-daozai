@@ -1028,31 +1028,53 @@ pub(crate) fn set_voice_confirm_required(value: bool) {
 }
 
 /// 校验 16 kHz / 16 bit / 单声道 / 规范 WAV 头，返回时长（秒）。DSH 侧还会再校验一次。
-fn canonical_wav(bytes: &[u8]) -> Result<f32, &'static str> {
-    let n = bytes.len();
-    if n < 46 || n > VOICE_MAX_BYTES { return Err("bad_audio"); }
-    if &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" || &bytes[12..16] != b"fmt " { return Err("bad_audio"); }
-    let u16le = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]) as u32;
-    let u32le = |at: usize| u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
-    if u32le(4) as usize != n - 8
-        || u32le(16) != 16
-        || u16le(20) != 1
-        || u16le(22) != 1
-        || u32le(24) != 16000
-        || u32le(28) != 32000
-        || u16le(32) != 2
-        || u16le(34) != 16
-        || &bytes[36..40] != b"data"
-        || u32le(40) as usize != n - 44
-        || (n - 44) % 2 != 0
-    {
-        return Err("bad_audio");
+/// 把 RIFF/WAVE 拆出 fmt 与 data，检查 16 kHz / 单声道 / PCM16，再拼成规范的 44 字节头。
+/// SAPI 等来源的 fmt 块可能是 18 字节或带额外块，这里只认字段、不要求字节布局完全一样。
+fn normalize_wav(bytes: &[u8]) -> Result<(Vec<u8>, f32), &'static str> {
+    if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" { return Err("bad_audio"); }
+    let mut fmt: Option<(u16, u16, u32, u16)> = None;
+    let mut pcm: Option<&[u8]> = None;
+    let mut at = 12usize;
+    while at + 8 <= bytes.len() {
+        let id = &bytes[at..at + 4];
+        let size = u32::from_le_bytes([bytes[at + 4], bytes[at + 5], bytes[at + 6], bytes[at + 7]]) as usize;
+        let body = at + 8;
+        if size > bytes.len() - body { break; }
+        if id == b"fmt " && size >= 16 {
+            fmt = Some((
+                u16::from_le_bytes([bytes[body], bytes[body + 1]]),
+                u16::from_le_bytes([bytes[body + 2], bytes[body + 3]]),
+                u32::from_le_bytes([bytes[body + 4], bytes[body + 5], bytes[body + 6], bytes[body + 7]]),
+                u16::from_le_bytes([bytes[body + 14], bytes[body + 15]]),
+            ));
+        } else if id == b"data" {
+            pcm = Some(&bytes[body..body + size]);
+            break;
+        }
+        at = body + size + (size & 1);
     }
-    let seconds = (n - 44) as f32 / 32000.0;
+    let Some((format, channels, rate, bits)) = fmt else { return Err("bad_audio"); };
+    let Some(pcm) = pcm else { return Err("bad_audio"); };
+    if format != 1 || channels != 1 || rate != 16000 || bits != 16 || pcm.len() % 2 != 0 { return Err("bad_audio"); }
+    if pcm.len() + 44 > VOICE_MAX_BYTES { return Err("too_large"); }
+    let seconds = pcm.len() as f32 / 32000.0;
     if !(0.05..=30.0).contains(&seconds) { return Err("bad_audio"); }
-    Ok(seconds)
+    let mut out = Vec::with_capacity(44 + pcm.len());
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36u32 + pcm.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&16000u32.to_le_bytes());
+    out.extend_from_slice(&32000u32.to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+    out.extend_from_slice(pcm);
+    Ok((out, seconds))
 }
-
 fn voice_upload(body: &Value, service: &Service) -> (u16, Value) {
     use base64::Engine as _;
     let Some(id) = body.get("id").and_then(Value::as_str).filter(|id| voice_valid_id(id)) else {
@@ -1100,7 +1122,7 @@ fn voice_upload(body: &Value, service: &Service) -> (u16, Value) {
         let added = bytes.len();
         job.chunks[seq] = Some(bytes);
         job.received += added;
-        if job.received > VOICE_MAX_BYTES {
+        if job.received > VOICE_MAX_BYTES + 4096 {
             voice_end(job, VoicePhase::Error, "too_large");
             return (400, json!({"ok": false, "error": "too_large"}));
         }
@@ -1109,11 +1131,11 @@ fn voice_upload(body: &Value, service: &Service) -> (u16, Value) {
     if complete {
         let mut all = Vec::with_capacity(job.received);
         for chunk in job.chunks.iter().flatten() { all.extend_from_slice(chunk); }
-        match canonical_wav(&all) {
-            Ok(seconds) => {
+        match normalize_wav(&all) {
+            Ok((canonical, seconds)) => {
                 let dir = voice_dir();
                 let path = dir.join(format!("{id}.wav"));
-                let written = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, &all));
+                let written = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, &canonical));
                 if written.is_ok() { job.path = Some(path); job.seconds = seconds; }
                 else { voice_end(job, VoicePhase::Error, "voice_failed"); }
             }
