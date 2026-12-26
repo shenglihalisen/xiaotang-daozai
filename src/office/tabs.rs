@@ -1041,6 +1041,8 @@ impl App {
         let cy = body.bottom() - 86.0;
         c.fill(x0, cy, right - x0, 86.0, 18.0, theme::CARD);
         c.stroke(x0, cy, right - x0, 86.0, 18.0, 0.8, Color32::from_white_alpha(24));
+        let input_hit = c.hit(x0 + 4.0, cy + 2.0, right - x0 - 70.0, 36.0, "office-ai-focus").on_hover_cursor(egui::CursorIcon::Text);
+        if input_hit.clicked() { self.office_start_typing(); }
         let placeholder = if self.office.ai_agent == 0 { "给小 agent 发消息…" } else { "给这个 agent 发消息…" };
         if self.ai.input.is_empty() {
             c.centered_text(x0 + 14.0, cy + 18.0, placeholder, 16.0, W::Regular, theme::GRAY, H::Left);

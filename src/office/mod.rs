@@ -485,7 +485,7 @@ impl App {
         let body = self.settings.office_size.body();
         let (x, y, w, mid) = (body.left(), BAR_Y, body.width(), BAR_Y + BAR_H / 2.0);
         let bar = Rect::from_min_size(egui::pos2(x, y), Vec2::new(w, BAR_H));
-        if self.office.typing {
+        if self.office.typing && self.office.tab != Tab::Ai {
             paint::input_plate(c, bar, 10.0, self.office_clear(), 0.0);
             c.stroke(x, y, w, BAR_H, 10.0, 1.2, paint::alpha(theme::BLUE, 0.75));
             // 清空并回到原来的分栏。
