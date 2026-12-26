@@ -44,6 +44,7 @@ pub mod oled_shift;
 pub mod app;
 #[cfg(windows)]
 pub mod mcp;
+pub mod ai;
 pub mod messenger;
 mod message_light;
 pub mod child_process;

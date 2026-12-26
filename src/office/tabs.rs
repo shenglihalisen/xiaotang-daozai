@@ -975,9 +975,10 @@ impl App {
     }
 
     // ================= AI 助手 =================
-    /// AI 助手分栏（UI v2）：agent 选择横排在上面，下面统一对话框的界面骨架。
+    /// AI 助手分栏（UI v2）：agent 横排在上面，下面是统一对话框（已接会话状态）。
     pub(super) fn draw_ai(&mut self, c: &Card, body: Rect, _cmds: &mut Vec<Cmd>) {
-        let names = ["小 agent", "Claude", "Codex", "Pi", "DSH", "OpenCode"];
+        self.ai.poll();
+        let names = crate::ai::AGENT_NAMES;
         let (x0, y0, right) = (body.left(), body.top(), body.right());
         let mut x = x0;
         let mut chosen = None;
@@ -995,47 +996,80 @@ impl App {
             x += w + 6.0;
         }
         if let Some(i) = chosen { self.office.ai_agent = i; }
+        let new_hit = c.hit(right - 76.0, y0, 76.0, 28.0, "office-ai-new").on_hover_cursor(egui::CursorIcon::PointingHand);
+        if new_hit.clicked() { self.ai.new_chat(); }
         c.centered_text(right, y0 + 14.0, "＋ 新对话", 12.0, W::Semibold, theme::LINK_SOFT, H::Right);
         c.stroke(x0, y0 + 34.0, right - x0, 0.6, 0.0, 0.6, Color32::from_white_alpha(20));
 
         let mut y = y0 + 46.0;
-        if self.office.ai_agent == 0 {
-            let text = "明天下午3点提醒我开会";
-            let w = c.text_w(text, 15.0, W::Regular) + 24.0;
-            c.fill(right - w, y, w, 30.0, 13.0, Color32::from_rgb(37, 63, 109));
-            c.centered_text(right - 12.0, y + 15.0, text, 15.0, W::Regular, theme::WHITE, H::Right);
+        let bottom_limit = body.bottom() - 94.0;
+        if self.ai.messages.is_empty() && !self.ai.busy {
+            if self.office.ai_agent == 0 {
+                c.centered_text(x0 + 4.0, y + 8.0, "试试：明天下午3点提醒我开会，或者 找一下 watch 的方案", 13.0, W::Regular, theme::GRAY, H::Left);
+            } else {
+                let name = names[self.office.ai_agent.min(5)];
+                c.fill(x0, y, right - x0, 92.0, 14.0, theme::CARD);
+                c.centered_text(x0 + 16.0, y + 26.0, &crate::tr!("开始新的 {name} 对话", "Start a new {name} chat"; name = name), 18.0, W::Semibold, theme::WHITE, H::Left);
+                c.centered_text(x0 + 16.0, y + 54.0, "在下面输入第一句，就在岛内开聊；结果只留在本机。", 13.0, W::Regular, theme::GRAY, H::Left);
+                c.centered_text(x0 + 16.0, y + 74.0, "工作区：默认当前目录；模型：跟随 CLI 自己的配置", 12.0, W::Regular, theme::GRAY, H::Left);
+            }
+        }
+        for m in &self.ai.messages {
+            if y + 30.0 > bottom_limit { break; }
+            let line = crate::ai::one_line(&m.text, 52);
+            let (bg, ink) = match m.role {
+                crate::ai::Role::User => (Color32::from_rgb(37, 63, 109), theme::WHITE),
+                crate::ai::Role::Assistant => (theme::CARD, theme::WHITE),
+                crate::ai::Role::Error => (Color32::from_rgb(70, 32, 36), Color32::from_rgb(255, 170, 165)),
+            };
+            let w = (c.text_w(&line, 15.0, W::Regular) + 24.0).min(right - x0);
+            let bx = if m.role == crate::ai::Role::User { right - w } else { x0 };
+            c.fill(bx, y, w, 30.0, 13.0, bg);
+            if m.role == crate::ai::Role::User {
+                c.centered_text(right - 12.0, y + 15.0, &line, 15.0, W::Regular, ink, H::Right);
+            } else {
+                c.centered_text(x0 + 12.0, y + 15.0, &line, 15.0, W::Regular, ink, H::Left);
+            }
             y += 36.0;
-            let reply = "已添加待办：开会 · 2026-12-27 15:00 提醒";
-            let w2 = c.text_w(reply, 15.0, W::Regular) + 24.0;
-            c.fill(x0, y, w2, 30.0, 13.0, theme::CARD);
-            c.centered_text(x0 + 12.0, y + 15.0, reply, 15.0, W::Regular, theme::WHITE, H::Left);
-            y += 36.0;
-            c.fill(x0 + 4.0, y, 84.0, 20.0, 8.0, Color32::from_rgb(24, 43, 34));
-            c.centered_text(x0 + 46.0, y + 10.0, "√ add_todo", 11.0, W::Semibold, Color32::from_rgb(88, 194, 125), H::Center);
-        } else {
-            let name = names[self.office.ai_agent.min(5)];
-            c.fill(x0, y0 + 46.0, right - x0, body.bottom() - y0 - 146.0, 14.0, theme::CARD);
-            c.centered_text(x0 + 16.0, y0 + 74.0, &crate::tr!("开始新的 {name} 对话", "Start a new {name} chat"; name = name), 18.0, W::Semibold, theme::WHITE, H::Left);
-            c.centered_text(x0 + 16.0, y0 + 102.0, "选一个工作区（这个目录就是它的 cwd）", 13.0, W::Regular, theme::GRAY, H::Left);
-            c.fill(x0 + 16.0, y0 + 116.0, (right - x0 - 32.0).min(360.0), 28.0, 9.0, theme::BTN);
-            c.centered_text(x0 + 26.0, y0 + 130.0, "目录  …\\daozai        [选择文件夹]", 12.0, W::Regular, theme::WHITE, H::Left);
+        }
+        if self.ai.busy {
+            c.centered_text(x0 + 4.0, (y + 10.0).min(bottom_limit), "… 正在想 / 调用中", 12.0, W::Regular, theme::GRAY, H::Left);
         }
 
         let cy = body.bottom() - 86.0;
         c.fill(x0, cy, right - x0, 86.0, 18.0, theme::CARD);
         c.stroke(x0, cy, right - x0, 86.0, 18.0, 0.8, Color32::from_white_alpha(24));
         let placeholder = if self.office.ai_agent == 0 { "给小 agent 发消息…" } else { "给这个 agent 发消息…" };
-        c.centered_text(x0 + 14.0, cy + 18.0, placeholder, 16.0, W::Regular, theme::GRAY, H::Left);
+        if self.ai.input.is_empty() {
+            c.centered_text(x0 + 14.0, cy + 18.0, placeholder, 16.0, W::Regular, theme::GRAY, H::Left);
+        }
         let by = cy + 52.0;
+        // ＋ 附件：点一下挂一张示例附件 / 再点清掉（真实选文件下一步接）
+        let plus_hit = c.hit(x0 + 4.0, by, 28.0, 28.0, "office-ai-plus").on_hover_cursor(egui::CursorIcon::PointingHand);
+        if plus_hit.clicked() {
+            if self.ai.attach.is_empty() { self.ai.attach.push("截图.png".into()); self.ai.attach.push("方案.md".into()); }
+            else { self.ai.attach.clear(); }
+        }
         c.circle(x0 + 18.0, by + 14.0, 14.0, theme::BTN);
         c.centered_text(x0 + 18.0, by + 14.0, "＋", 20.0, W::Regular, theme::WHITE, H::Center);
+        if !self.ai.attach.is_empty() {
+            c.centered_text(x0 + 40.0, cy + 40.0, &format!("附件：{}", self.ai.attach.join("、")), 11.0, W::Regular, theme::GRAY, H::Left);
+        }
+        let skill_hit = c.hit(x0 + 38.0, by, 54.0, 28.0, "office-ai-skill").on_hover_cursor(egui::CursorIcon::PointingHand);
+        if skill_hit.clicked() { self.ai.skill_on = !self.ai.skill_on; }
         c.fill(x0 + 38.0, by, 54.0, 28.0, 8.0, theme::BTN);
-        c.centered_text(x0 + 65.0, by + 14.0, "技能 ▼", 12.0, W::Regular, theme::GRAY, H::Center);
+        c.centered_text(x0 + 65.0, by + 14.0, if self.ai.skill_on { "技能 ✓" } else { "技能 ▼" }, 12.0, W::Regular, if self.ai.skill_on { theme::LINK_SOFT } else { theme::GRAY }, H::Center);
+        let perm_hit = c.hit(x0 + 98.0, by, 116.0, 28.0, "office-ai-perm").on_hover_cursor(egui::CursorIcon::PointingHand);
+        if perm_hit.clicked() { self.ai.permission = (self.ai.permission + 1) % crate::ai::PERMISSION_NAMES.len(); }
         c.fill(x0 + 98.0, by, 116.0, 28.0, 8.0, theme::BTN);
-        c.centered_text(x0 + 156.0, by + 14.0, "权限 完全权限 ▼", 12.0, W::Regular, theme::LINK_SOFT, H::Center);
+        c.centered_text(x0 + 156.0, by + 14.0, &format!("权限 {} ▼", crate::ai::PERMISSION_NAMES[self.ai.permission % 3]), 12.0, W::Regular, theme::LINK_SOFT, H::Center);
+        let model_hit = c.hit(x0 + 300.0, by, 186.0, 28.0, "office-ai-model").on_hover_cursor(egui::CursorIcon::PointingHand);
+        if model_hit.clicked() { self.ai.model_idx = (self.ai.model_idx + 1) % crate::ai::MODEL_NAMES.len(); }
         c.fill(x0 + 300.0, by, 186.0, 28.0, 8.0, theme::BTN);
-        c.centered_text(x0 + 393.0, by + 14.0, "模型 DeepSeek V4.1 Flash ▼", 12.0, W::Regular, theme::GRAY, H::Center);
+        c.centered_text(x0 + 393.0, by + 14.0, &format!("模型 {} ▼", crate::ai::MODEL_NAMES[self.ai.model_idx % 3]), 12.0, W::Regular, theme::GRAY, H::Center);
         c.centered_text(right - 38.0, by + 14.0, "语音", 14.0, W::Regular, theme::GRAY, H::Center);
+        let send_hit = c.hit(right - 32.0, by - 2.0, 32.0, 32.0, "office-ai-send").on_hover_cursor(egui::CursorIcon::PointingHand);
+        if send_hit.clicked() { self.ai.send(self.office.ai_agent); }
         c.circle(right - 14.0, by + 14.0, 15.0, theme::LINK_SOFT);
         c.centered_text(right - 14.0, by + 14.0, "↑", 20.0, W::Semibold, theme::WHITE, H::Center);
     }

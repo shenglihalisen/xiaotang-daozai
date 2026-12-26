@@ -1342,6 +1342,8 @@ pub struct App {
     /// 天气页的当前数据与后台拉取状态。
     pub(crate) weather: crate::weather::State,
     pub(crate) office: crate::office::State,
+    /// 工作台「AI 助手」分栏的会话状态（小 agent / 本地 agent）。
+    pub(crate) ai: crate::ai::State,
     pub(crate) time_island: crate::time_island::State,
     pub(crate) weather_source: crate::weather_source_ui::State,
     pub(crate) updates: crate::updates::State,
@@ -1526,6 +1528,7 @@ impl App {
             last_reminder: 0.0,
             health_pending: model::load_health_pending(),
             office: Default::default(),
+        ai: Default::default(),
             fullscreen_hidden: false,
             sit_start: 0.0,
             sit_t: Spring::new(1.0, 400.0, 0.8),
