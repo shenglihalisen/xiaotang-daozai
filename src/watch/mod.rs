@@ -39,60 +39,47 @@ const STATE_PER_MINUTE: usize = 120;
 const ACTION_PER_MINUTE: usize = 20;
 /// 翻页键的上限：连翻 PDF 时一秒能按好几次，给得宽松一点（每分钟 240 = 4 次/秒）。
 const KEY_PER_MINUTE: usize = 240;
-/// 手表语音的请求体上限：64 KiB 原始音频的 base64 块（约 87 KB）+ JSON 外壳。
-const VOICE_MAX_BODY: usize = 128 * 1024;
-/// 语音原始字节上限：30 秒 16 kHz/16 bit/单声道 WAV = 960 000 B。
-const VOICE_MAX_BYTES: usize = 960_000;
-/// 单块解码后的上限。
-const VOICE_CHUNK_LIMIT: usize = 64 * 1024;
-/// 语音相关请求的频率上限（每分钟每 IP；30 秒录音要分 15 块上传）。
-const VOICE_PER_MINUTE: usize = 30;
-const VOICE_CONFIRM_TIMEOUT: Duration = Duration::from_secs(120);
-const VOICE_QUEUE_TIMEOUT: Duration = Duration::from_secs(300);
-const VOICE_SEND_TIMEOUT: Duration = Duration::from_secs(120);
-const VOICE_SESSIONS_MAX: usize = 20;
-const VOICE_TEXT_MAX: usize = 2000;
+/// 键盘文字请求的频率上限（每分钟每 IP）。
+const INPUT_PER_MINUTE: usize = 30;
+/// 发出去之后等 DSH 插件回执的时限。
+const INPUT_SEND_TIMEOUT: Duration = Duration::from_secs(120);
+/// 给手表选的会话列表上限。
+const INPUT_SESSIONS_MAX: usize = 20;
+/// 一句话最长字数。
+const INPUT_TEXT_MAX: usize = 2000;
 
-/// 语音任务的状态。
+/// 键盘文字任务的阶段：sending（等插件取走/回执）→ sent / error。
 #[derive(Clone, Copy, PartialEq)]
-enum VoicePhase { Queued, Working, Confirm, Sending, Sent, Error }
+enum InputPhase { Sending, Sent, Error }
 
-impl VoicePhase {
+impl InputPhase {
     fn key(self) -> &'static str {
-        match self {
-            Self::Queued => "queued", Self::Working => "working", Self::Confirm => "confirm",
-            Self::Sending => "sending", Self::Sent => "sent", Self::Error => "error",
-        }
+        match self { Self::Sending => "sending", Self::Sent => "sent", Self::Error => "error" }
     }
 }
 
-/// 一次语音输入：从手表分块上传、等 DSH 插件转写、可能等用户确认、再提交给 AI。
-struct VoiceJob {
+/// 一次键盘文字输入：等 DSH 插件取走交给 AI，再回报结果。
+struct InputJob {
     id: String,
-    phase: VoicePhase,
-    total: usize,
-    chunks: Vec<Option<Vec<u8>>>,
-    received: usize,
-    path: Option<PathBuf>,
-    seconds: f32,
+    phase: InputPhase,
     target: Option<String>,
     text: String,
     error: String,
     started_ms: u64,
     phase_at: Instant,
-    confirm_until: Option<Instant>,
     commit_issued: bool,
 }
 
 #[derive(Clone)]
-struct VoiceSession { id: String, title: String, active: bool }
+struct InputSession { id: String, title: String, active: bool }
 
 #[derive(Default)]
-struct VoiceState {
-    job: Option<VoiceJob>,
-    sessions: Vec<VoiceSession>,
+struct InputState {
+    job: Option<InputJob>,
+    sessions: Vec<InputSession>,
     target: Option<String>,
 }
+
 struct Service {
     /// 配对成功后手表用它做后续请求的凭据。
     token: String,
@@ -116,10 +103,8 @@ struct Service {
     pending_copy: Mutex<Option<String>>,
     /// 今天要看的待办与日程快照（App 每 5 秒同步一次）。
     snapshot: Mutex<Value>,
-    /// 手表语音任务与会话列表。
-    voice: Mutex<VoiceState>,
-    /// 「发送前确认」开关（设置页同步）。
-    voice_confirm: AtomicBool,
+    /// 键盘文字任务与会话列表。
+    input: Mutex<InputState>,
 }
 
 /// 同时处理的连接上限。一个连接一个线程，不设上限的话局域网里随便
@@ -156,10 +141,6 @@ pub fn start(media: crate::smtc::Shared) -> Result<u16, String> {
     if service().is_some() {
         return Ok(PORT);
     }
-    // 启动时清空上次遗留的语音临时文件。
-    if let Ok(entries) = std::fs::read_dir(voice_dir()) {
-        for entry in entries.flatten() { let _ = std::fs::remove_file(entry.path()); }
-    }
     let service = Arc::new(Service {
         token: load_or_create_token(),
         // 测试/联调用：DAOZAI_WATCH_CODE 指定初始配对码，省得对着屏幕抄。
@@ -175,8 +156,7 @@ pub fn start(media: crate::smtc::Shared) -> Result<u16, String> {
         code_item: Mutex::new(None),
         pending_copy: Mutex::new(None),
         snapshot: Mutex::new(json!({"todos": [], "events": []})),
-        voice: Mutex::new(VoiceState::default()),
-        voice_confirm: AtomicBool::new(false),
+        input: Mutex::new(InputState::default()),
     });
     let listener = TcpListener::bind(("0.0.0.0", PORT)).map_err(|error| format!("端口 {PORT} 绑不上：{error}"))?;
     let accept = service.clone();
@@ -430,8 +410,7 @@ fn serve(mut stream: TcpStream, service: &Service) -> std::io::Result<()> {
             _ => {}
         }
     }
-    let body_limit = if path == "/w/voice" { VOICE_MAX_BODY } else { MAX_BODY };
-    if length > body_limit {
+    if length > MAX_BODY {
         return respond(&mut stream, 413, &json!({"ok":false,"error":"请求体太大"}));
     }
     let mut body = buffer[head_end + 4..].to_vec();
@@ -524,7 +503,7 @@ fn handle(request: &Request, service: &Service) -> (u16, Value) {
     }
     let limit = match request.path.as_str() {
         "/w/key" => KEY_PER_MINUTE,
-        "/w/voice" | "/w/voice-commit" | "/w/voice-target" | "/w/input" => VOICE_PER_MINUTE,
+        "/w/input" | "/w/input-target" => INPUT_PER_MINUTE,
         "/w/decide" | "/w/answer" | "/w/media" | "/w/volume" | "/w/copy" | "/w/todo" => ACTION_PER_MINUTE,
         _ => STATE_PER_MINUTE,
     };
@@ -543,10 +522,8 @@ fn handle(request: &Request, service: &Service) -> (u16, Value) {
         "/w/copy" => copy(&body, service),
         "/w/todo" => todo(&body, service),
         "/w/report" => report(&body, service),
-        "/w/voice" => voice_upload(&body, service),
-        "/w/voice-commit" => voice_commit(&body, service),
-        "/w/voice-target" => voice_target(&body, service),
-        "/w/input" => voice_input(&body, service),
+        "/w/input" => input_text(&body, service),
+        "/w/input-target" => input_target(&body, service),
         _ => (404, json!({"ok": false, "error": "没有这条路由"})),
     }
 }
@@ -757,9 +734,9 @@ fn state(service: &Service) -> Value {
     };
     let volume = crate::system::volume().map(|(level, muted)| json!({"level": level, "muted": muted})).unwrap_or(Value::Null);
     let snapshot = lock(&service.snapshot).clone();
-    let (voice, sessions, target) = {
-        let mut state = lock(&service.voice);
-        voice_expire(&mut state);
+    let (input, sessions, target) = {
+        let mut state = lock(&service.input);
+        input_expire(&mut state);
         let job = state.job.as_ref().map(|job| json!({
             "id": job.id, "phase": job.phase.key(), "text": job.text, "error": job.error,
             "at": job.started_ms / 1000,
@@ -782,11 +759,10 @@ fn state(service: &Service) -> Value {
         // 今天：待办（最多 6 条）+ 日程（最多 6 条）。
         "todos": snapshot.get("todos").cloned().unwrap_or_else(|| json!([])),
         "events": snapshot.get("events").cloned().unwrap_or_else(|| json!([])),
-        // 手表语音：当前任务 / 可选会话 / 上次选择 / 是否要确认。
-        "voice": voice,
-        "voice_sessions": sessions,
-        "voice_target": target,
-        "voice_confirm_required": service.voice_confirm.load(Ordering::Relaxed),
+        // 手表键盘：当前文字任务 / 可选会话 / 上次选择。
+        "input": input,
+        "input_sessions": sessions,
+        "input_target": target,
     })
 }
 
@@ -973,208 +949,52 @@ fn audit(event: &str, detail: &str) {
     let _ = path;
 }
 
-// ── 手表语音：分块上传、状态机、给 DSH 插件取的队列 ──────────────────────
+// ── 手表键盘文字输入：等 DSH 插件取走交给 AI，再回报结果 ──────────────────
 
-fn voice_dir() -> PathBuf {
-    crate::model::config_dir().join("voice").join("pending")
-}
-
-fn voice_valid_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 64
-        && id.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
-}
-
-fn voice_normalize_error(error: &str) -> &'static str {
-    match error {
-        "voice_unsupported" => "voice_unsupported",
-        "voice_not_ready" => "voice_not_ready",
-        "voice_empty" => "voice_empty",
-        "voice_no_session" => "voice_no_session",
-        "voice_send_failed" => "voice_send_failed",
-        "voice_timeout" => "voice_timeout",
-        _ => "voice_failed",
-    }
-}
-
-fn voice_end(job: &mut VoiceJob, phase: VoicePhase, error: &str) {
-    if let Some(path) = job.path.take() {
-        let _ = std::fs::remove_file(path);
-    }
-    job.phase = phase;
-    job.error = error.to_string();
-    job.phase_at = Instant::now();
-    job.confirm_until = None;
-    job.commit_issued = false;
-}
-
-fn voice_expire(state: &mut VoiceState) {
+fn input_expire(state: &mut InputState) {
     let Some(job) = state.job.as_mut() else { return };
-    let (expired, error) = match job.phase {
-        VoicePhase::Queued => (job.phase_at.elapsed() > VOICE_QUEUE_TIMEOUT, "voice_timeout"),
-        VoicePhase::Working => (job.phase_at.elapsed() > VOICE_SEND_TIMEOUT, "voice_timeout"),
-        VoicePhase::Confirm => (job.confirm_until.is_some_and(|until| Instant::now() > until), "voice_confirm_timeout"),
-        VoicePhase::Sending => (job.phase_at.elapsed() > VOICE_SEND_TIMEOUT, "voice_timeout"),
-        _ => (false, ""),
-    };
-    if expired {
-        voice_end(job, VoicePhase::Error, error);
+    if job.phase == InputPhase::Sending && job.phase_at.elapsed() > INPUT_SEND_TIMEOUT {
+        job.phase = InputPhase::Error;
+        job.error = "input_timeout".into();
+        job.phase_at = Instant::now();
+        job.commit_issued = false;
     }
 }
 
-/// 设置页的「发送前确认」开关（App 每帧同步一次，只有一个原子写）。
-pub(crate) fn set_voice_confirm_required(value: bool) {
-    if let Some(service) = service() {
-        service.voice_confirm.store(value, Ordering::Relaxed);
+fn input_normalize_error(error: &str) -> &'static str {
+    match error {
+        "input_no_session" => "input_no_session",
+        "input_timeout" => "input_timeout",
+        "input_failed" => "input_failed",
+        _ => "input_send_failed",
     }
 }
 
-/// 校验 16 kHz / 16 bit / 单声道 / 规范 WAV 头，返回时长（秒）。DSH 侧还会再校验一次。
-/// 把 RIFF/WAVE 拆出 fmt 与 data，检查 16 kHz / 单声道 / PCM16，再拼成规范的 44 字节头。
-/// SAPI 等来源的 fmt 块可能是 18 字节或带额外块，这里只认字段、不要求字节布局完全一样。
-fn normalize_wav(bytes: &[u8]) -> Result<(Vec<u8>, f32), &'static str> {
-    if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" { return Err("bad_audio"); }
-    let mut fmt: Option<(u16, u16, u32, u16)> = None;
-    let mut pcm: Option<&[u8]> = None;
-    let mut at = 12usize;
-    while at + 8 <= bytes.len() {
-        let id = &bytes[at..at + 4];
-        let size = u32::from_le_bytes([bytes[at + 4], bytes[at + 5], bytes[at + 6], bytes[at + 7]]) as usize;
-        let body = at + 8;
-        if size > bytes.len() - body { break; }
-        if id == b"fmt " && size >= 16 {
-            fmt = Some((
-                u16::from_le_bytes([bytes[body], bytes[body + 1]]),
-                u16::from_le_bytes([bytes[body + 2], bytes[body + 3]]),
-                u32::from_le_bytes([bytes[body + 4], bytes[body + 5], bytes[body + 6], bytes[body + 7]]),
-                u16::from_le_bytes([bytes[body + 14], bytes[body + 15]]),
-            ));
-        } else if id == b"data" {
-            pcm = Some(&bytes[body..body + size]);
-            break;
-        }
-        at = body + size + (size & 1);
-    }
-    let Some((format, channels, rate, bits)) = fmt else { return Err("bad_audio"); };
-    let Some(pcm) = pcm else { return Err("bad_audio"); };
-    if format != 1 || channels != 1 || rate != 16000 || bits != 16 || pcm.len() % 2 != 0 { return Err("bad_audio"); }
-    if pcm.len() + 44 > VOICE_MAX_BYTES { return Err("too_large"); }
-    let seconds = pcm.len() as f32 / 32000.0;
-    if !(0.05..=30.0).contains(&seconds) { return Err("bad_audio"); }
-    let mut out = Vec::with_capacity(44 + pcm.len());
-    out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&(36u32 + pcm.len() as u32).to_le_bytes());
-    out.extend_from_slice(b"WAVEfmt ");
-    out.extend_from_slice(&16u32.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&16000u32.to_le_bytes());
-    out.extend_from_slice(&32000u32.to_le_bytes());
-    out.extend_from_slice(&2u16.to_le_bytes());
-    out.extend_from_slice(&16u16.to_le_bytes());
-    out.extend_from_slice(b"data");
-    out.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
-    out.extend_from_slice(pcm);
-    Ok((out, seconds))
-}
-fn voice_upload(body: &Value, service: &Service) -> (u16, Value) {
-    use base64::Engine as _;
-    let Some(id) = body.get("id").and_then(Value::as_str).filter(|id| voice_valid_id(id)) else {
+/// 手表键盘发来的一句话。
+fn input_text(body: &Value, service: &Service) -> (u16, Value) {
+    let text = body.get("text").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    if text.is_empty() || text.chars().count() > INPUT_TEXT_MAX {
         return (400, json!({"ok": false, "error": "bad_request"}));
-    };
-    let seq = body.get("seq").and_then(Value::as_u64).unwrap_or(0) as usize;
-    let total = body.get("total").and_then(Value::as_u64).unwrap_or(1) as usize;
-    if total == 0 || total > 32 || seq >= total {
-        return (400, json!({"ok": false, "error": "bad_audio"}));
     }
-    let data = body.get("data").and_then(Value::as_str).unwrap_or("");
-    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data) else {
-        return (400, json!({"ok": false, "error": "bad_audio"}));
-    };
-    if bytes.is_empty() { return (400, json!({"ok": false, "error": "bad_audio"})); }
-    if bytes.len() > VOICE_CHUNK_LIMIT { return (400, json!({"ok": false, "error": "too_large"})); }
+    let mut state = lock(&service.input);
+    input_expire(&mut state);
+    if state.job.as_ref().is_some_and(|job| job.phase == InputPhase::Sending) {
+        return (409, json!({"ok": false, "error": "busy"}));
+    }
     let requested_target = body.get("target").and_then(Value::as_str)
         .filter(|value| !value.is_empty()).map(str::to_owned);
-    let mut state = lock(&service.voice);
-    voice_expire(&mut state);
-    let replace = match state.job.as_ref() {
-        Some(job) if job.id == id => {
-            if matches!(job.phase, VoicePhase::Sent | VoicePhase::Error) {
-                1
-            } else if job.total != total {
-                return (400, json!({"ok": false, "error": "bad_audio"}));
-            } else {
-                0
-            }
-        }
-        Some(job) if matches!(job.phase, VoicePhase::Sent | VoicePhase::Error) => 1,
-        Some(_) => return (409, json!({"ok": false, "error": "busy"})),
-        None => 1,
-    };
-    if replace == 1 {
-        let target = requested_target.or_else(|| state.target.clone());
-        state.job = Some(VoiceJob {
-            id: id.to_string(), phase: VoicePhase::Queued, total, chunks: vec![None; total],
-            received: 0, path: None, seconds: 0.0, target, text: String::new(), error: String::new(),
-            started_ms: now_ms(), phase_at: Instant::now(), confirm_until: None, commit_issued: false,
-        });
-    }
-    let job = state.job.as_mut().expect("voice job");
-    if job.chunks[seq].is_none() {
-        let added = bytes.len();
-        job.chunks[seq] = Some(bytes);
-        job.received += added;
-        if job.received > VOICE_MAX_BYTES + 4096 {
-            voice_end(job, VoicePhase::Error, "too_large");
-            return (400, json!({"ok": false, "error": "too_large"}));
-        }
-    }
-    let complete = job.path.is_none() && job.chunks.iter().all(Option::is_some);
-    if complete {
-        let mut all = Vec::with_capacity(job.received);
-        for chunk in job.chunks.iter().flatten() { all.extend_from_slice(chunk); }
-        match normalize_wav(&all) {
-            Ok((canonical, seconds)) => {
-                let dir = voice_dir();
-                let path = dir.join(format!("{id}.wav"));
-                let written = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, &canonical));
-                if written.is_ok() { job.path = Some(path); job.seconds = seconds; }
-                else { voice_end(job, VoicePhase::Error, "voice_failed"); }
-            }
-            Err(code) => voice_end(job, VoicePhase::Error, code),
-        }
-    }
-    if job.phase == VoicePhase::Error {
-        let error = job.error.clone();
-        audit("语音上传被拒", &format!("id={id} error={error}"));
-        return (400, json!({"ok": false, "id": id, "error": error}));
-    }
-    (200, json!({"ok": true, "id": id, "phase": job.phase.key()}))
+    let target = requested_target.or_else(|| state.target.clone());
+    let id = format!("k{}-{}", now_ms(), std::process::id());
+    state.job = Some(InputJob {
+        id: id.clone(), phase: InputPhase::Sending, target, text,
+        error: String::new(), started_ms: now_ms(), phase_at: Instant::now(), commit_issued: false,
+    });
+    (200, json!({"ok": true, "id": id, "phase": "sending"}))
 }
 
-fn voice_commit(body: &Value, service: &Service) -> (u16, Value) {
-    let Some(id) = body.get("id").and_then(Value::as_str).filter(|id| voice_valid_id(id)) else {
-        return (400, json!({"ok": false, "error": "bad_request"}));
-    };
-    let send = body.get("send").and_then(Value::as_bool).unwrap_or(false);
-    let mut state = lock(&service.voice);
-    voice_expire(&mut state);
-    let Some(job) = state.job.as_mut() else { return (409, json!({"ok": false, "error": "stale"})); };
-    if job.id != id || job.phase != VoicePhase::Confirm {
-        return (409, json!({"ok": false, "error": "stale"}));
-    }
-    if send {
-        job.phase = VoicePhase::Sending;
-        job.phase_at = Instant::now();
-        job.confirm_until = None;
-        job.commit_issued = false;
-    } else {
-        voice_end(job, VoicePhase::Error, "voice_cancelled");
-    }
-    (200, json!({"ok": true}))
-}
-
-fn voice_target(body: &Value, service: &Service) -> (u16, Value) {
-    let mut state = lock(&service.voice);
+/// 选择这句话发给哪个 DSH 会话（空 = 自动选最近活跃会话）。
+fn input_target(body: &Value, service: &Service) -> (u16, Value) {
+    let mut state = lock(&service.input);
     let target = match body.get("id") {
         None | Some(Value::Null) => None,
         Some(Value::String(id)) if id.is_empty() => None,
@@ -1188,120 +1008,36 @@ fn voice_target(body: &Value, service: &Service) -> (u16, Value) {
     (200, json!({"ok": true, "target": target}))
 }
 
-/// 手表自绘键盘直接送来的文字（不经转写）：和语音识别结果走同一条提交/确认/送达链路。
-fn voice_input(body: &Value, service: &Service) -> (u16, Value) {
-    let text = body.get("text").and_then(Value::as_str).unwrap_or("").trim().to_string();
-    if text.is_empty() || text.chars().count() > VOICE_TEXT_MAX {
-        return (400, json!({"ok": false, "error": "bad_request"}));
-    }
-    let mut state = lock(&service.voice);
-    voice_expire(&mut state);
-    if let Some(job) = state.job.as_ref() {
-        if matches!(job.phase, VoicePhase::Queued | VoicePhase::Working | VoicePhase::Confirm | VoicePhase::Sending) {
-            return (409, json!({"ok": false, "error": "busy"}));
-        }
-    }
-    let requested_target = body.get("target").and_then(Value::as_str)
-        .filter(|value| !value.is_empty()).map(str::to_owned);
-    let target = requested_target.or_else(|| state.target.clone());
-    let id = format!("k{}-{}", now_ms(), std::process::id());
-    let confirm = service.voice_confirm.load(Ordering::Relaxed);
-    state.job = Some(VoiceJob {
-        id: id.clone(),
-        phase: if confirm { VoicePhase::Confirm } else { VoicePhase::Sending },
-        total: 0, chunks: Vec::new(), received: 0, path: None, seconds: 0.0, target, text,
-        error: String::new(), started_ms: now_ms(), phase_at: Instant::now(),
-        confirm_until: if confirm { Some(Instant::now() + VOICE_CONFIRM_TIMEOUT) } else { None },
-        commit_issued: false,
-    });
-    let phase = state.job.as_ref().map(|job| job.phase.key()).unwrap_or("");
-    (200, json!({"ok": true, "id": id, "phase": phase}))
-}
-
 /// DSH 插件上报 root 会话列表（最多 20 条，标题截 40 字）。
-pub(crate) fn voice_sessions_from_plugin(sessions: Vec<(String, String, bool)>) {
-    if let Some(service) = service() { voice_sessions_for(service, sessions); }
+pub(crate) fn input_sessions_from_plugin(sessions: Vec<(String, String, bool)>) {
+    if let Some(service) = service() { input_sessions_for(service, sessions); }
 }
 
-fn voice_sessions_for(service: &Service, sessions: Vec<(String, String, bool)>) {
-    let list: Vec<VoiceSession> = sessions.into_iter().take(VOICE_SESSIONS_MAX).filter_map(|(id, title, active)| {
+fn input_sessions_for(service: &Service, sessions: Vec<(String, String, bool)>) {
+    let list: Vec<InputSession> = sessions.into_iter().take(INPUT_SESSIONS_MAX).filter_map(|(id, title, active)| {
         let id = id.trim().to_string();
         if id.is_empty() || id.len() > 128 || id.chars().any(char::is_control) { return None; }
         let title: String = title.trim().chars().filter(|ch| !ch.is_control()).take(40).collect();
         let title = if title.is_empty() { id.chars().take(12).collect() } else { title };
-        Some(VoiceSession { id, title, active })
+        Some(InputSession { id, title, active })
     }).collect();
-    let mut state = lock(&service.voice);
+    let mut state = lock(&service.input);
     if state.target.as_ref().is_some_and(|target| !list.iter().any(|session| &session.id == target)) {
         state.target = None;
     }
     state.sessions = list;
 }
 
-/// 插件取一个待转写的任务（queued → working）。
-pub(crate) fn voice_poll() -> Value {
-    match service() { Some(service) => voice_poll_for(service), None => json!({"ok": true, "voice": null}) }
+/// 插件取一条要交给 AI 的文字（sending → commit_issued 一次）。
+pub(crate) fn input_poll_commit() -> Value {
+    match service() { Some(service) => input_poll_commit_for(service), None => json!({"ok": true, "commit": null}) }
 }
 
-fn voice_poll_for(service: &Service) -> Value {
-    let mut state = lock(&service.voice);
-    voice_expire(&mut state);
-    let Some(job) = state.job.as_mut() else { return json!({"ok": true, "voice": null}); };
-    if job.phase != VoicePhase::Queued { return json!({"ok": true, "voice": null}); }
-    let Some(path) = job.path.clone() else { return json!({"ok": true, "voice": null}); };
-    job.phase = VoicePhase::Working;
-    job.phase_at = Instant::now();
-    json!({"ok": true, "voice": {
-        "id": job.id, "path": path.to_string_lossy(), "seconds": job.seconds,
-        "language": "zh", "target": job.target,
-    }})
-}
-
-/// 插件写回转写结果。
-pub(crate) fn voice_result(id: &str, text: Option<String>, error: Option<String>) -> Value {
-    match service() { Some(service) => voice_result_for(service, id, text, error), None => json!({"ok": false, "error": "watch_disabled"}) }
-}
-
-fn voice_result_for(service: &Service, id: &str, text: Option<String>, error: Option<String>) -> Value {
-    let mut state = lock(&service.voice);
-    voice_expire(&mut state);
-    let Some(job) = state.job.as_mut() else { return json!({"ok": false, "error": "stale"}); };
-    if job.id != id || job.phase != VoicePhase::Working {
-        return json!({"ok": false, "error": "stale"});
-    }
-    if let Some(error) = error.as_deref().filter(|error| !error.is_empty()) {
-        voice_end(job, VoicePhase::Error, voice_normalize_error(error));
-        return json!({"ok": true});
-    }
-    let text: String = text.unwrap_or_default().chars()
-        .filter(|ch| !ch.is_control() || *ch == '\n' || *ch == '\t')
-        .take(VOICE_TEXT_MAX).collect();
-    if text.trim().is_empty() {
-        voice_end(job, VoicePhase::Error, "voice_empty");
-        return json!({"ok": true});
-    }
-    job.text = text.trim().to_string();
-    if service.voice_confirm.load(Ordering::Relaxed) {
-        job.phase = VoicePhase::Confirm;
-        job.confirm_until = Some(Instant::now() + VOICE_CONFIRM_TIMEOUT);
-    } else {
-        job.phase = VoicePhase::Sending;
-    }
-    job.phase_at = Instant::now();
-    job.commit_issued = false;
-    json!({"ok": true})
-}
-
-/// 插件取要提交给 AI 的文本（sending → commit_issued 一次）。
-pub(crate) fn voice_poll_commit() -> Value {
-    match service() { Some(service) => voice_poll_commit_for(service), None => json!({"ok": true, "commit": null}) }
-}
-
-fn voice_poll_commit_for(service: &Service) -> Value {
-    let mut state = lock(&service.voice);
-    voice_expire(&mut state);
+fn input_poll_commit_for(service: &Service) -> Value {
+    let mut state = lock(&service.input);
+    input_expire(&mut state);
     let Some(job) = state.job.as_mut() else { return json!({"ok": true, "commit": null}); };
-    if job.phase != VoicePhase::Sending || job.commit_issued {
+    if job.phase != InputPhase::Sending || job.commit_issued {
         return json!({"ok": true, "commit": null});
     }
     job.commit_issued = true;
@@ -1309,26 +1045,26 @@ fn voice_poll_commit_for(service: &Service) -> Value {
     json!({"ok": true, "commit": {"id": job.id, "text": job.text, "target": job.target}})
 }
 
-/// 插件回报提交结果。
-pub(crate) fn voice_ack(id: &str, sent: bool, error: Option<String>) -> Value {
-    match service() { Some(service) => voice_ack_for(service, id, sent, error), None => json!({"ok": false, "error": "watch_disabled"}) }
+/// 插件回报交给 AI 的结果。
+pub(crate) fn input_ack(id: &str, sent: bool, error: Option<String>) -> Value {
+    match service() { Some(service) => input_ack_for(service, id, sent, error), None => json!({"ok": false, "error": "watch_disabled"}) }
 }
 
-fn voice_ack_for(service: &Service, id: &str, sent: bool, error: Option<String>) -> Value {
-    let mut state = lock(&service.voice);
+fn input_ack_for(service: &Service, id: &str, sent: bool, error: Option<String>) -> Value {
+    let mut state = lock(&service.input);
     let Some(job) = state.job.as_mut() else { return json!({"ok": false, "error": "stale"}); };
-    if job.id != id || job.phase != VoicePhase::Sending {
+    if job.id != id || job.phase != InputPhase::Sending {
         return json!({"ok": false, "error": "stale"});
     }
     if sent {
-        if let Some(path) = job.path.take() { let _ = std::fs::remove_file(path); }
         job.error.clear();
-        job.phase = VoicePhase::Sent;
-        job.phase_at = Instant::now();
+        job.phase = InputPhase::Sent;
     } else {
-        let code = error.as_deref().filter(|value| !value.is_empty()).unwrap_or("voice_send_failed");
-        voice_end(job, VoicePhase::Error, voice_normalize_error(code));
+        let code = error.as_deref().filter(|value| !value.is_empty()).unwrap_or("input_send_failed");
+        job.error = input_normalize_error(code).to_string();
+        job.phase = InputPhase::Error;
     }
+    job.phase_at = Instant::now();
     json!({"ok": true})
 }
 
@@ -1375,8 +1111,7 @@ mod tests {
             code_item: Mutex::new(None),
             pending_copy: Mutex::new(None),
             snapshot: Mutex::new(json!({"todos": [], "events": []})),
-            voice: Mutex::new(VoiceState::default()),
-            voice_confirm: AtomicBool::new(false),
+            input: Mutex::new(InputState::default()),
         })
     }
 
@@ -1586,136 +1321,53 @@ mod tests {
         assert_eq!(take_pending_todo(), None, "取过一次就空了");
     }
 
-    fn wav_bytes(samples: usize) -> Vec<u8> {
-        let data = vec![0u8; samples * 2];
-        let mut out = Vec::with_capacity(44 + data.len());
-        out.extend_from_slice(b"RIFF");
-        out.extend_from_slice(&(36u32 + data.len() as u32).to_le_bytes());
-        out.extend_from_slice(b"WAVEfmt ");
-        out.extend_from_slice(&16u32.to_le_bytes());
-        out.extend_from_slice(&1u16.to_le_bytes());
-        out.extend_from_slice(&1u16.to_le_bytes());
-        out.extend_from_slice(&16000u32.to_le_bytes());
-        out.extend_from_slice(&32000u32.to_le_bytes());
-        out.extend_from_slice(&2u16.to_le_bytes());
-        out.extend_from_slice(&16u16.to_le_bytes());
-        out.extend_from_slice(b"data");
-        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        out.extend(data);
-        out
+    #[test]
+    fn keyboard_text_goes_straight_to_send_and_ack() {
+        let service = test_service("secret-token", true);
+        let (status, body) = input_text(&json!({"text": "明天下午3点提醒我开会"}), &service);
+        assert_eq!(status, 200);
+        assert_eq!(body["phase"], "sending");
+        let id = body["id"].as_str().unwrap().to_string();
+        assert_eq!(input_text(&json!({"text": "再来一条"}), &service).0, 409, "在途时再发应 busy");
+        let commit = input_poll_commit_for(&service);
+        assert_eq!(commit["commit"]["text"], "明天下午3点提醒我开会");
+        assert_eq!(input_poll_commit_for(&service)["commit"], Value::Null, "提交只能取一次");
+        assert_eq!(input_ack_for(&service, &id, true, None)["ok"], true);
+        assert_eq!(state(&service)["input"]["phase"], "sent");
+        assert_eq!(input_text(&json!({"text": "   "}), &service).0, 400, "空文本应拒");
+        assert_eq!(input_text(&json!({"text": "你好"}), &service).0, 200, "上一条结束后可再发");
     }
 
-    fn voice_body(id: &str, seq: usize, total: usize, bytes: &[u8]) -> Value {
-        use base64::Engine as _;
-        json!({"id": id, "seq": seq, "total": total, "data": base64::engine::general_purpose::STANDARD.encode(bytes)})
-    }
-
-    fn with_voice_dir<T>(f: impl FnOnce() -> T) -> T {
-        let _g = crate::ui_tests::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = std::env::temp_dir().join(format!("daozai-voice-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let previous = std::env::var_os("DAOZAI_DATA_DIR");
-        std::env::set_var("DAOZAI_DATA_DIR", &dir);
-        let result = f();
-        match previous {
-            Some(path) => std::env::set_var("DAOZAI_DATA_DIR", path),
-            None => std::env::remove_var("DAOZAI_DATA_DIR"),
+    #[test]
+    fn keyboard_text_failure_and_timeout() {
+        let service = test_service("secret-token", true);
+        let (_, body) = input_text(&json!({"text": "你好"}), &service);
+        let id = body["id"].as_str().unwrap().to_string();
+        let _ = input_poll_commit_for(&service);
+        assert_eq!(input_ack_for(&service, &id, false, Some("input_no_session".into()))["ok"], true);
+        assert_eq!(state(&service)["input"]["error"], "input_no_session");
+        let (_, body) = input_text(&json!({"text": "你好"}), &service);
+        assert_eq!(body["phase"], "sending");
+        {
+            let mut st = lock(&service.input);
+            st.job.as_mut().unwrap().phase_at = Instant::now() - Duration::from_secs(500);
         }
-        let _ = std::fs::remove_dir_all(&dir);
-        result
+        assert_eq!(state(&service)["input"]["error"], "input_timeout");
     }
 
     #[test]
-    fn voice_flows_through_queue_confirm_and_send() {
-        with_voice_dir(|| {
-            let service = test_service("secret-token", true);
-            let wav = wav_bytes(16000);
-            let half = wav.len() / 2;
-            assert_eq!(voice_upload(&voice_body("v-one", 0, 2, &wav[..half]), &service).0, 200);
-            assert_eq!(voice_upload(&voice_body("v-one", 1, 2, &wav[half..]), &service).0, 200);
-            assert_eq!(state(&service)["voice"]["phase"], "queued");
-            let polled = voice_poll_for(&service);
-            assert_eq!(polled["voice"]["id"], "v-one");
-            assert_eq!(voice_poll_for(&service)["voice"], Value::Null, "同一个任务只能取一次");
-            assert_eq!(voice_result_for(&service, "v-one", Some("你好 世界".into()), None)["ok"], true);
-            assert_eq!(state(&service)["voice"]["phase"], "sending", "确认开关关：直接进入待发送");
-            let commit = voice_poll_commit_for(&service);
-            assert_eq!(commit["commit"]["text"], "你好 世界");
-            assert_eq!(voice_poll_commit_for(&service)["commit"], Value::Null, "提交只能取一次");
-            assert_eq!(voice_ack_for(&service, "v-one", true, None)["ok"], true);
-            assert_eq!(state(&service)["voice"]["phase"], "sent");
-        });
-    }
-
-    #[test]
-    fn voice_confirm_toggle_waits_for_commit() {
-        with_voice_dir(|| {
-            let service = test_service("secret-token", true);
-            service.voice_confirm.store(true, Ordering::Relaxed);
-            let wav = wav_bytes(16000);
-            assert_eq!(voice_upload(&voice_body("v-two", 0, 1, &wav), &service).0, 200);
-            let polled = voice_poll_for(&service);
-            assert_eq!(polled["voice"]["id"], "v-two");
-            assert_eq!(voice_result_for(&service, "v-two", Some("确认一下".into()), None)["ok"], true);
-            assert_eq!(state(&service)["voice"]["phase"], "confirm");
-            assert_eq!(voice_poll_commit_for(&service)["commit"], Value::Null, "确认前不能提交");
-            assert_eq!(voice_commit(&json!({"id": "v-two", "send": true}), &service).0, 200);
-            assert_eq!(voice_poll_commit_for(&service)["commit"]["text"], "确认一下");
-            assert_eq!(voice_ack_for(&service, "v-two", false, Some("voice_no_session".into()))["ok"], true);
-            assert_eq!(state(&service)["voice"]["error"], "voice_no_session");
-        });
-    }
-
-    #[test]
-    fn voice_rejects_bad_and_oversized_audio() {
-        with_voice_dir(|| {
-            let service = test_service("secret-token", true);
-            // 不是 WAV：拼完就报 bad_audio
-            let bad = vec![1u8; 3200];
-            let (status, body) = voice_upload(&voice_body("v-bad", 0, 1, &bad), &service);
-            assert_eq!(status, 400);
-            assert_eq!(body["error"], "bad_audio");
-            // 单块超过 64 KiB 直接拒
-            let big = vec![0u8; VOICE_CHUNK_LIMIT + 1];
-            assert_eq!(voice_upload(&voice_body("v-big", 0, 1, &big), &service).0, 400);
-            // 合法 WAV 的第二个任务会把上一个 error 的任务换掉
-            let wav = wav_bytes(16000);
-            assert_eq!(voice_upload(&voice_body("v-ok", 0, 1, &wav), &service).0, 200);
-            assert_eq!(state(&service)["voice"]["phase"], "queued");
-        });
-    }
-
-    #[test]
-    fn voice_sessions_and_target_validation() {
-        with_voice_dir(|| {
-            let service = test_service("secret-token", true);
-            voice_sessions_for(&service, vec![("ses_a".into(), "会话 A".into(), true), ("ses_b".into(), "会话 B".into(), false)]);
-            let st = state(&service);
-            assert_eq!(st["voice_sessions"][0]["title"], "会话 A");
-            assert_eq!(voice_target(&json!({"id": "ses_b"}), &service).0, 200);
-            assert_eq!(state(&service)["voice_target"], "ses_b");
-            assert_eq!(voice_target(&json!({"id": "ses_x"}), &service).0, 400);
-        });
-    }
-
-
-    #[test]
-    fn voice_text_input_goes_straight_to_send() {
-        with_voice_dir(|| {
-            let service = test_service("secret-token", true);
-            let (status, body) = voice_input(&json!({"text": "明天下午3点提醒我开会"}), &service);
-            assert_eq!(status, 200);
-            assert_eq!(body["phase"], "sending");
-            let commit = voice_poll_commit_for(&service);
-            assert_eq!(commit["commit"]["text"], "明天下午3点提醒我开会");
-            let id = body["id"].as_str().unwrap().to_string();
-            assert_eq!(voice_ack_for(&service, &id, true, None)["ok"], true);
-            assert_eq!(state(&service)["voice"]["phase"], "sent");
-            // 空文本被拒
-            let (bad, _) = voice_input(&json!({"text": "   "}), &service);
-            assert_eq!(bad, 400);
-        });
+    fn keyboard_sessions_and_target_validation() {
+        let service = test_service("secret-token", true);
+        input_sessions_for(&service, vec![("ses_a".into(), "会话 A".into(), true), ("ses_b".into(), "会话 B".into(), false)]);
+        let st = state(&service);
+        assert_eq!(st["input_sessions"][0]["title"], "会话 A");
+        assert_eq!(input_target(&json!({"id": "ses_b"}), &service).0, 200);
+        assert_eq!(state(&service)["input_target"], "ses_b");
+        assert_eq!(input_target(&json!({"id": "ses_x"}), &service).0, 400);
+        let (_, body) = input_text(&json!({"text": "hi"}), &service);
+        assert_eq!(body["phase"], "sending");
+        let commit = input_poll_commit_for(&service);
+        assert_eq!(commit["commit"]["target"], "ses_b");
     }
 
 }

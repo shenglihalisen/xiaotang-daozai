@@ -168,3 +168,7 @@ kbOut      已上屏的文字（候选字 + 英文）
 已实现（0.1.15）：第 6 页由语音页改为键盘页（QWERTY 三行 + 4 候选条 + 123 符号页 + 4 页×12 常用短语 + 空格/⌫/发送/确认条）；
 
 watch/src/common/ime.js + ime-data.js 取自 kllss/watchmate（MIT）；watch/src/common/api.js 加 input(text,target) → POST /w/input；src/watch/mod.rs 加 oice_input：把文字直接塞进同一 voice 状态机（confirm→sending→poll_voice_commit→voice_ack→sent）。
+
+### 10.1 去掉语音后（2026-12-26）
+
+小蛋糕要求去掉手表语音链路后，输入通道不再沿用 voice_* 命名：/w/input、/w/input-target、/w/state.input / input_sessions / input_target；插件方法 poll_input_commit / input_ack / input_sessions。watch/src/common/recorder.js 已删除，manifest 去掉 system.record / system.file；设置项 watch_voice_confirm 已删。手表 0.1.16。

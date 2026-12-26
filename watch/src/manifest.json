@@ -2,8 +2,8 @@
   "package": "cn.daozai.watch",
   "name": "岛仔",
   "icon": "/common/icon.png",
-  "versionName": "0.1.15",
-  "versionCode": 16,
+  "versionName": "0.1.16",
+  "versionCode": 17,
   "minPlatformVersion": 1000,
   "deviceTypeList": [
     "watch"
@@ -23,12 +23,6 @@
     },
     {
       "name": "system.crypto"
-    },
-    {
-      "name": "system.record"
-    },
-    {
-      "name": "system.file"
     }
   ],
   "config": {

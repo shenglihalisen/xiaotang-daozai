@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { send, startNavigation } from './transport.mjs';
 
@@ -40,23 +39,17 @@ export function attach(ctx, query) {
   let waiting = false;
   let refreshing = false;
 
-  // ── 手表语音：会话列表 → DSH 语音服务转写 → 确认后提交给 AI ────────────
-  const voiceStop = new AbortController();
-  const voiceSignal = () => AbortSignal.any([shutdown.signal, voiceStop.signal]);
-  let voiceBusy = false;
+  // ── 手表键盘文字：会话列表 → 轮询 poll_input_commit → agent.followup → ack ──
+  const inputStop = new AbortController();
+  const inputSignal = () => AbortSignal.any([shutdown.signal, inputStop.signal]);
+  let inputBusy = false;
 
-  const voiceError = error => {
-    const message = typeof error === 'string' ? error : String(error?.message ?? '');
-    if (['voice_unsupported', 'voice_not_ready', 'voice_empty', 'voice_no_session'].includes(message)) return message;
-    return 'voice_failed';
-  };
+  const inputAgents = () => (ctx.get('agents')?.list() ?? []).filter(agent => rootSession(agent.session));
 
-  const voiceAgents = () => (ctx.get('agents')?.list() ?? []).filter(agent => rootSession(agent.session));
-
-  const voiceSessionList = () => {
+  const inputSessionList = () => {
     const titles = ctx.get('sessionTitle');
     const active = new Set(running.keys());
-    return voiceAgents().slice(0, 20).map(agent => {
+    return inputAgents().slice(0, 20).map(agent => {
       const session = agent.session;
       let title = '';
       try { title = titles?.get(session)?.title ?? ''; } catch { /* 标题服务缺失时只用 id */ }
@@ -65,8 +58,8 @@ export function attach(ctx, query) {
     });
   };
 
-  const pickVoiceAgent = wanted => {
-    const agents = voiceAgents();
+  const pickInputAgent = wanted => {
+    const agents = inputAgents();
     if (wanted) return agents.find(agent => agent.session.id === wanted) ?? null;
     for (const session of Array.from(running.keys()).reverse()) {
       const found = agents.find(agent => agent.session.id === session);
@@ -75,58 +68,44 @@ export function attach(ctx, query) {
     return agents[0] ?? null;
   };
 
-  const voiceTick = async () => {
-    if (voiceBusy || shutdown.signal.aborted) return;
-    voiceBusy = true;
+  const inputTick = async () => {
+    if (inputBusy || shutdown.signal.aborted) return;
+    inputBusy = true;
     try {
-      const signal = voiceSignal();
-      const polled = await query({ method: 'poll_voice' }, signal);
-      const job = polled?.voice;
-      if (job && typeof job.id === 'string' && typeof job.path === 'string') {
-        try {
-          const speech = ctx.get('speechToText');
-          if (!speech) throw new Error('voice_unsupported');
-          const wav = await readFile(job.path);
-          const spec = speech.resolve({ audio: new Uint8Array(wav), language: job.language || 'zh' });
-          const result = await speech.transcribe(spec, signal);
-          const text = typeof result?.text === 'string' ? result.text.trim() : '';
-          if (!text) throw new Error('voice_empty');
-          await query({ method: 'voice_result', id: job.id, text }, signal);
-        } catch (error) {
-          await query({ method: 'voice_result', id: job.id, error: voiceError(error) }, signal);
-        }
-      }
-      const committed = await query({ method: 'poll_voice_commit' }, signal);
-      const commit = committed?.commit;
+      const signal = inputSignal();
+      const polled = await query({ method: 'poll_input_commit' }, signal);
+      const commit = polled?.commit;
       if (commit && typeof commit.id === 'string') {
         try {
-          if (!ctx.get('agents')) throw new Error('voice_no_session');
-          const agent = pickVoiceAgent(typeof commit.target === 'string' ? commit.target : '');
-          if (!agent) throw new Error('voice_no_session');
+          if (!ctx.get('agents')) throw new Error('input_no_session');
+          const agent = pickInputAgent(typeof commit.target === 'string' ? commit.target : '');
+          if (!agent) throw new Error('input_no_session');
           agent.followup({ content: [{ type: 'text', text: String(commit.text ?? '') }], source: { kind: 'user' } });
-          await query({ method: 'voice_ack', id: commit.id, sent: true }, signal);
+          await query({ method: 'input_ack', id: commit.id, sent: true }, signal);
         } catch (error) {
-          await query({ method: 'voice_ack', id: commit.id, sent: false, error: voiceError(error) }, signal);
+          const message = typeof error === 'string' ? error : String(error?.message ?? '');
+          const code = message === 'input_no_session' ? message : 'input_send_failed';
+          await query({ method: 'input_ack', id: commit.id, sent: false, error: code }, signal);
         }
       }
     } catch { /* 岛仔没开或连接失败就跳过这一轮 */ }
-    finally { voiceBusy = false; }
+    finally { inputBusy = false; }
   };
 
   ctx.effect(() => {
     let tick = 0;
     const timer = setInterval(async () => {
-      await voiceTick();
+      await inputTick();
       tick += 1;
       if (tick % 4 === 0) {
         try {
-          await query({ method: 'voice_sessions', sessions: voiceSessionList() }, voiceSignal());
+          await query({ method: 'input_sessions', sessions: inputSessionList() }, inputSignal());
         } catch { /* 忽略 */ }
       }
     }, 400);
     timer.unref();
-    return () => { clearInterval(timer); voiceStop.abort(); };
-  }, '岛仔：手表语音');
+    return () => { clearInterval(timer); inputStop.abort(); };
+  }, '岛仔：手表键盘文字');
 
   async function decision(session, interaction, aborted) {
     if (waiting || !rootSession(session) || !interaction || shutdown.signal.aborted || aborted?.aborted) return null;

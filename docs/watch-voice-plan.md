@@ -1,3 +1,5 @@
+> ⚠️ **已废弃（2026-12-26）**：小蛋糕决定去掉「手表语音」整条链路（`/w/voice` 分块上传、WAV 处理、DSH SenseVoice 转写、`agent.followup` 语音提交、确认开关）。本文仅作历史存档，相关实现已从代码删除。手表文字输入改走键盘页的 `/w/input`，见 [watch-keyboard-plan.md](./watch-keyboard-plan.md)。
+
 # 手表语音输入 → 电脑转文字 → 交给 AI 执行 · 技术方案
 
 > 状态：草案 v3（2026-12-26），**用户已拍板**：

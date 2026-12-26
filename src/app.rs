@@ -3694,7 +3694,6 @@ impl App {
                     "at": received,
                 }))
             });
-            crate::watch::set_voice_confirm_required(self.settings.watch_voice_confirm);
             crate::watch::set_code_item(fresh_code);
             // 待办 / 日程：5 秒一次就够，不必每帧算。
             if self.t - self.watch_snapshot_at >= 5.0 {

@@ -204,8 +204,8 @@
         <!-- 第六页：键盘（自绘 QWERTY 拼音键盘 → /w/input） -->
         <div class="slide">
           <div class="kb">
-            <div class="kb-target" onclick="tapVoiceTarget">
-              <text class="kb-target-text">发给：{{voiceTargetTitle}}</text>
+            <div class="kb-target" onclick="tapInputTarget">
+              <text class="kb-target-text">发给：{{inputTargetTitle}}</text>
               <text class="kb-target-arrow">›</text>
             </div>
 
@@ -340,13 +340,7 @@
               </div>
             </div>
 
-            <div class="kb-confirm" if="{{voiceConfirm}}">
-              <text class="kb-confirm-text">{{voiceText}}</text>
-              <div class="kb-confirm-btn kb-cancel" onclick="voiceCancel"><text class="kb-confirm-t">取消</text></div>
-              <div class="kb-confirm-btn kb-ok" onclick="voiceSend"><text class="kb-confirm-t">发送</text></div>
-            </div>
-
-            <text class="kb-status">{{voiceStatus}}</text>
+            <text class="kb-status">{{inputStatus}}</text>
           </div>
         </div>
 
@@ -1141,37 +1135,6 @@
   lines: 1;
   text-overflow: ellipsis;
 }
-.kb-confirm {
-  width: 400px;
-  flex-direction: row;
-  align-items: center;
-  margin-top: 4px;
-}
-.kb-confirm-text {
-  flex: 1;
-  color: #f1f4f8;
-  font-size: 17px;
-  lines: 1;
-  text-overflow: ellipsis;
-}
-.kb-confirm-btn {
-  width: 56px;
-  height: 32px;
-  border-radius: 8px;
-  justify-content: center;
-  align-items: center;
-  margin-left: 4px;
-}
-.kb-cancel {
-  background-color: #242831;
-}
-.kb-ok {
-  background-color: #3f9f66;
-}
-.kb-confirm-t {
-  color: #ffffff;
-  font-size: 14px;
-}
 </style>
 
 <script>
@@ -1231,14 +1194,12 @@ export default {
     code4: '',
     code5: '',
     // 键盘页（自绘 QWERTY + 拼音候选 + 常用短语）
-    voiceSessions: [],
-    voiceTarget: '',
-    voiceTargetTitle: '自动（最近会话）',
-    voiceConfirm: false,
-    voiceText: '',
-    voiceStatus: '',
-    voiceActive: false,
-    voiceJobId: '',
+    inputSessions: [],
+    inputTarget: '',
+    inputTargetTitle: '自动（最近会话）',
+    inputStatus: '',
+    inputActive: false,
+    inputJobId: '',
     kbText: '',
     kbCand0: '',
     kbCand1: '',
@@ -1398,7 +1359,7 @@ export default {
           self.applyState(result.data)
         }
         self.reportBattery()
-        self.timer = setTimeout(loop, (self.pending || self.voiceActive) ? 1000 : 3000)
+        self.timer = setTimeout(loop, (self.pending || self.inputActive) ? 1000 : 3000)
       })
     }
     loop()
@@ -1454,122 +1415,76 @@ export default {
         this.confirmAllow = false
       }
     }
-    this.applyVoiceState(data)
+    this.applyInputState(data)
   },
 
-  // ── 键盘页（voice_* 状态沿用：/w/input 和语音共用提交/确认/送达） ──
-  applyVoiceState(data) {
-    const voice = data.voice || null
-    this.voiceSessions = data.voice_sessions || []
+  // ── 键盘页：/w/input 的发送状态 ─────────────────────────────
+  applyInputState(data) {
+    const input = data.input || null
+    this.inputSessions = data.input_sessions || []
     let known = false
-    for (let i = 0; i < this.voiceSessions.length; i++) {
-      if (this.voiceSessions[i].id === this.voiceTarget) known = true
+    for (let i = 0; i < this.inputSessions.length; i++) {
+      if (this.inputSessions[i].id === this.inputTarget) known = true
     }
-    if (!this.voiceTarget || !known) this.voiceTarget = data.voice_target || ''
-    this.syncVoiceTargetTitle()
-    if (!voice) {
-      this.voiceActive = false
+    if (!this.inputTarget || !known) this.inputTarget = data.input_target || ''
+    this.syncInputTargetTitle()
+    if (!input) {
+      this.inputActive = false
       return
     }
-    this.voiceJobId = voice.id || this.voiceJobId
-    const phase = voice.phase || ''
-    this.voiceActive = phase === 'queued' || phase === 'working' || phase === 'confirm' || phase === 'sending'
-    if (phase === 'confirm') {
-      this.voiceConfirm = true
-      this.voiceText = voice.text || ''
-      this.voiceStatus = '确认后发给 AI'
-    } else if (phase === 'queued') {
-      this.voiceConfirm = false
-      this.voiceStatus = '已上传，等电脑转写…'
-    } else if (phase === 'working') {
-      this.voiceConfirm = false
-      this.voiceStatus = '正在转写…'
-    } else if (phase === 'sending') {
-      this.voiceConfirm = false
-      this.voiceStatus = '正在发给 AI…'
+    this.inputJobId = input.id || this.inputJobId
+    const phase = input.phase || ''
+    this.inputActive = phase === 'sending'
+    if (phase === 'sending') {
+      this.inputStatus = '正在发给 AI…'
     } else if (phase === 'sent') {
-      this.voiceConfirm = false
-      this.voiceStatus = '已发送：' + (voice.text || '')
-    } else {
-      this.voiceConfirm = false
-      this.voiceStatus = '失败：' + this.voiceErrorText(voice.error)
+      this.inputStatus = '已发送：' + (input.text || '')
+    } else if (phase === 'error') {
+      this.inputStatus = '失败：' + this.inputErrorText(input.error)
     }
   },
 
-  voiceErrorText(code) {
+  inputErrorText(code) {
     const map = {
       bad_request: '内容为空',
       busy: '上一条还在处理',
-      voice_unsupported: '电脑未开启语音输入',
-      voice_not_ready: '电脑还没准备语音模型',
-      voice_empty: '没听清，再说一次',
-      voice_no_session: '没有可用会话，重新选',
-      voice_failed: '电脑处理失败',
-      voice_send_failed: '发送失败',
-      voice_timeout: '电脑没响应',
-      voice_confirm_timeout: '确认超时',
-      voice_cancelled: '已取消',
-      bad_audio: '录音格式不对',
-      too_large: '录音太长',
+      input_no_session: '没有可用会话，重新选',
+      input_timeout: '电脑没响应',
+      input_failed: '电脑处理失败',
+      input_send_failed: '发送失败',
       bad_target: '会话不在，重新选'
     }
     return map[code] || '未知错误'
   },
 
-  syncVoiceTargetTitle() {
-    if (!this.voiceTarget) {
-      this.voiceTargetTitle = '自动（最近会话）'
+  syncInputTargetTitle() {
+    if (!this.inputTarget) {
+      this.inputTargetTitle = '自动（最近会话）'
       return
     }
     let title = '自动（最近会话）'
-    for (let i = 0; i < this.voiceSessions.length; i++) {
-      const one = this.voiceSessions[i]
-      if (one.id === this.voiceTarget) title = one.title || one.id
+    for (let i = 0; i < this.inputSessions.length; i++) {
+      const one = this.inputSessions[i]
+      if (one.id === this.inputTarget) title = one.title || one.id
     }
-    this.voiceTargetTitle = title
+    this.inputTargetTitle = title
   },
 
-  tapVoiceTarget() {
+  tapInputTarget() {
     const options = [{ id: '', title: '自动（最近会话）' }]
-    for (let i = 0; i < this.voiceSessions.length; i++) {
-      const one = this.voiceSessions[i]
+    for (let i = 0; i < this.inputSessions.length; i++) {
+      const one = this.inputSessions[i]
       options.push({ id: one.id, title: one.title || one.id })
     }
     let index = 0
     for (let i = 0; i < options.length; i++) {
-      if (options[i].id === this.voiceTarget) index = i
+      if (options[i].id === this.inputTarget) index = i
     }
     const next = options[(index + 1) % options.length]
-    this.voiceTarget = next.id
-    this.voiceTargetTitle = next.title
+    this.inputTarget = next.id
+    this.inputTargetTitle = next.title
     vibrator.vibrate({ mode: 'short' })
-    api.voiceTarget(next.id).then(() => {})
-  },
-
-  voiceSend() {
-    if (!this.voiceJobId) return
-    const self = this
-    api.voiceCommit(this.voiceJobId, true).then((result) => {
-      if (result.ok) {
-        self.voiceConfirm = false
-        self.voiceActive = true
-        self.voiceStatus = '正在发给 AI…'
-      } else {
-        self.voiceStatus = '这条已过期'
-      }
-    })
-  },
-
-  voiceCancel() {
-    if (!this.voiceJobId) {
-      this.voiceConfirm = false
-      return
-    }
-    const self = this
-    api.voiceCommit(this.voiceJobId, false).then(() => {
-      self.voiceConfirm = false
-      self.voiceStatus = '已取消'
-    })
+    api.inputTarget(next.id).then(() => {})
   },
 
   // ── 自绘键盘：字母 / 符号 / 常用短语 / 拼音候选 ─────────────────
@@ -1657,16 +1572,16 @@ export default {
     const text = (this.kbText || '').trim()
     if (!text) return
     const self = this
-    api.input(text, this.voiceTarget).then((result) => {
+    api.input(text, this.inputTarget).then((result) => {
       if (result.ok) {
-        self.voiceJobId = result.data && result.data.id ? result.data.id : ''
-        self.voiceActive = true
+        self.inputJobId = result.data && result.data.id ? result.data.id : ''
+        self.inputActive = true
         self.kbText = ''
         self.kbChanged()
-        self.voiceStatus = '已发送，等 AI…'
+        self.inputStatus = '已发送，等 AI…'
       } else {
         const code = result.data && result.data.error ? result.data.error : ''
-        self.voiceStatus = '发送失败：' + (code ? self.voiceErrorText(code) : (result.reason || '网络错误'))
+        self.inputStatus = '发送失败：' + (code ? self.inputErrorText(code) : (result.reason || '网络错误'))
       }
     })
   },
