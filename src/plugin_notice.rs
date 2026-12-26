@@ -116,6 +116,30 @@ enum Action {
         request_id: String,
         opened: bool,
     },
+    VoiceSessions {
+        sessions: Vec<VoiceSessionInput>,
+    },
+    PollVoice,
+    VoiceResult {
+        id: String,
+        text: Option<String>,
+        error: Option<String>,
+    },
+    PollVoiceCommit,
+    VoiceAck {
+        id: String,
+        sent: bool,
+        error: Option<String>,
+    },
+}
+
+#[derive(Deserialize)]
+struct VoiceSessionInput {
+    id: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    active: bool,
 }
 
 #[derive(Deserialize)]
@@ -362,7 +386,17 @@ impl State {
         }
         let preview = self.preview;
         let name = source.name.clone();
-        if self.muted {
+        // 语音不走提醒开关：关闭提醒只停通知/状态，语音输入仍可用。
+        if self.muted
+            && !matches!(
+                &req.action,
+                Action::VoiceSessions { .. }
+                    | Action::PollVoice
+                    | Action::VoiceResult { .. }
+                    | Action::PollVoiceCommit
+                    | Action::VoiceAck { .. }
+            )
+        {
             return match req.action {
                 Action::Status | Action::Complete { .. } => json!({"ok": true, "preview": false}),
                 Action::PollOpen => json!({"ok": true, "preview": false, "open": null}),
@@ -469,6 +503,21 @@ impl State {
                     return failure("unknown_open");
                 };
                 self.resolve_open(index, opened);
+            }
+            Action::VoiceSessions { sessions } => {
+                let list: Vec<(String, String, bool)> = sessions
+                    .into_iter()
+                    .map(|session| (session.id, session.title, session.active))
+                    .collect();
+                crate::watch::voice_sessions_from_plugin(list);
+            }
+            Action::PollVoice => return crate::watch::voice_poll(),
+            Action::VoiceResult { id, text, error } => {
+                return crate::watch::voice_result(&id, text, error);
+            }
+            Action::PollVoiceCommit => return crate::watch::voice_poll_commit(),
+            Action::VoiceAck { id, sent, error } => {
+                return crate::watch::voice_ack(&id, sent, error);
             }
         }
         json!({"ok": true, "preview": preview})

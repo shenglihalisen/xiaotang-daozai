@@ -231,6 +231,26 @@ export function todo(id, done) {
   return post('/w/todo', { id, done }, true)
 }
 
+/** 语音：分块上传（base64 文本）。target 为空 = 自动选最近会话。 */
+export function voiceUpload(id, seq, total, target, data) {
+  return post('/w/voice', {
+    id, seq, total,
+    target: target || undefined,
+    format: 'wav', rate: 16000, channels: 1, bits: 16,
+    data
+  }, true)
+}
+
+/** 「发送前确认」开着时用：send=true 发给 AI，false 取消。 */
+export function voiceCommit(id, send) {
+  return post('/w/voice-commit', { id, send }, true)
+}
+
+/** 选择目标会话；空串 = 自动（最近活跃会话）。 */
+export function voiceTarget(id) {
+  return post('/w/voice-target', { id: id || null }, true)
+}
+
 // 页面里用默认导入（`import api from ...`），这里给一个聚合出口。
 export default {
   currentHost,
@@ -251,4 +271,7 @@ export default {
   copyCode,
   todo,
   report,
+  voiceUpload,
+  voiceCommit,
+  voiceTarget,
 }

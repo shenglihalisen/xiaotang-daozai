@@ -14,6 +14,20 @@
 > - `docs/plugins/notice-provider-v1.md` —— DSH 插件与岛仔的 TCP 协议
 > - DSH 安装目录里的 `dsh-experimental-speech-to-text`、`dsh-experimental-speech-to-text-sensevoice`、`dsh-experimental-voice-input-bundle`、`dsh-agent` 的 README / 类型定义
 
+## 实现状态（2026-12-26）
+
+已实现（尚未真机验证）：
+
+- 岛仔：`/w/voice`（分块上传 + WAV 校验 + 临时文件）、`/w/voice-commit`、`/w/voice-target`；
+  `/w/state` 新增 `voice` / `voice_sessions` / `voice_target` / `voice_confirm_required`。
+- 插件协议：`voice_sessions` / `poll_voice` / `voice_result` / `poll_voice_commit` / `voice_ack`（notice-provider v1 扩展）。
+- DSH 集成插件：400 ms 轮询转写（`ctx.get('speechToText')`）→ `agent.followup` 提交 → `voice_ack`；每 1.6 秒上报会话列表。
+- 设置：手表通道页「语音发送前确认」（默认关）。
+- 手表：第 6 页「语音」——会话选择（点按轮换）、按住说话（touchstart/touchend）、30 秒上限、20 秒起每秒短震、
+  64 KiB 分块 base64 上传、确认开关开着时的文字 + 发送/取消、状态显示。
+- 手表录音走 `watch/src/common/recorder.js`：`require('@system.record')`（manifest 已声明 `system.record`），
+  拿不到就显示「这台手表不支持录音」——**真机录音 API 的入参/回调还没验证（P0）**。
+
 ## 0. 一句话
 
 手表上**按住说话**（最长 30 秒），录音经现有手表通道传到电脑；电脑用 DSH 自带的**本地 SenseVoice**转成文字；

@@ -200,6 +200,33 @@
           </div>
         </div>
 
+
+        <!-- 第六页：语音（按住说话，电脑转写后发给 AI） -->
+        <div class="slide">
+          <div class="voice">
+            <div class="voice-target" onclick="tapVoiceTarget">
+              <text class="voice-target-text">发给：{{voiceTargetTitle}}</text>
+              <text class="voice-target-arrow">›</text>
+            </div>
+
+            <div class="voice-mic {{recording ? 'voice-mic-on' : ''}}" if="{{!voiceConfirm}}" ontouchstart="voiceDown" ontouchend="voiceUp" ontouchcancel="voiceCancelHold">
+              <text class="voice-seconds" if="{{recording}}">{{recordSeconds}}″</text>
+              <text class="voice-mic-text" if="{{!recording}}">{{voiceBusy ? '上传中…' : '按住说话'}}</text>
+            </div>
+
+            <div class="voice-confirm" if="{{voiceConfirm}}">
+              <text class="voice-text">{{voiceText}}</text>
+              <div class="voice-actions">
+                <input class="voice-act voice-cancel" type="button" value="取消" onclick="voiceCancel"></input>
+                <input class="voice-act voice-send" type="button" value="发送" onclick="voiceSend"></input>
+              </div>
+            </div>
+
+            <text class="voice-status">{{voiceStatus}}</text>
+            <text class="voice-hint" if="{{!voiceConfirm}}">松开发送 · 最长 30 秒 · 20 秒起每秒震动</text>
+          </div>
+        </div>
+
       </swiper>
 
       <!-- 审批/提问详情：点卡片上的「看详情」进来，看完整内容 -->
@@ -823,12 +850,116 @@
   font-size: 18px;
   margin-top: 12px;
 }
+
+/* 语音 */
+.voice {
+  width: 400px;
+  flex-direction: column;
+  align-items: center;
+}
+.voice-target {
+  width: 400px;
+  height: 44px;
+  flex-direction: row;
+  align-items: center;
+  padding: 0 18px 0 18px;
+  background-color: #1c1f27;
+  border-radius: 22px;
+  margin-top: 7px;
+}
+.voice-target-text {
+  flex: 1;
+  color: #c9cfd6;
+  font-size: 18px;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.voice-target-arrow {
+  color: #66707d;
+  font-size: 22px;
+  width: 20px;
+  text-align: right;
+}
+.voice-mic {
+  width: 160px;
+  height: 160px;
+  border-radius: 80px;
+  background-color: #f2a93b;
+  align-items: center;
+  justify-content: center;
+  margin-top: 26px;
+}
+.voice-mic-on {
+  background-color: #e2603c;
+}
+.voice-mic-text {
+  color: #16171b;
+  font-size: 26px;
+  font-weight: bold;
+}
+.voice-seconds {
+  color: #16171b;
+  font-size: 42px;
+  font-weight: bold;
+}
+.voice-confirm {
+  width: 400px;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 14px;
+}
+.voice-text {
+  width: 400px;
+  color: #f1f4f8;
+  font-size: 21px;
+  lines: 4;
+  text-overflow: ellipsis;
+  background-color: #16181e;
+  border-radius: 18px;
+  padding: 14px 16px 14px 16px;
+}
+.voice-actions {
+  flex-direction: row;
+  width: 400px;
+  margin-top: 14px;
+}
+.voice-act {
+  flex: 1;
+  height: 64px;
+  margin: 0 6px 0 6px;
+  border-radius: 20px;
+  font-size: 24px;
+  font-weight: bold;
+}
+.voice-cancel {
+  background-color: #242831;
+  color: #e6e9ee;
+}
+.voice-send {
+  background-color: #3f9f66;
+  color: #ffffff;
+}
+.voice-status {
+  color: #99a1ad;
+  font-size: 19px;
+  width: 400px;
+  text-align: center;
+  margin-top: 18px;
+  lines: 2;
+  text-overflow: ellipsis;
+}
+.voice-hint {
+  color: #66707d;
+  font-size: 15px;
+  margin-top: 8px;
+}
 </style>
 
 <script>
 import api from '../../common/api.js'
 import vibrator from '@system.vibrator'
 import battery from '@system.battery'
+import recorder from '../../common/recorder.js'
 
 /** 允许按钮的两段点按窗口：3 秒内不点第二次就取消。 */
 const CONFIRM_MS = 3000
@@ -879,7 +1010,20 @@ export default {
     code2: '',
     code3: '',
     code4: '',
-    code5: ''
+    code5: '',
+    // 语音页
+    voiceSessions: [],
+    voiceTarget: '',
+    voiceTargetTitle: '自动（最近会话）',
+    voiceConfirm: false,
+    voiceText: '',
+    voiceBusy: false,
+    voiceStatus: '',
+    voiceActive: false,
+    recording: false,
+    recordSeconds: 0,
+    voiceJobId: '',
+    voiceTimer: null
   },
 
   onInit() {
@@ -928,10 +1072,12 @@ export default {
   },
 
   onHide() {
+    this.stopVoiceRecording()
     this.stopPolling()
   },
 
   onDestroy() {
+    this.stopVoiceRecording()
     this.stopPolling()
   },
 
@@ -1017,7 +1163,7 @@ export default {
           self.applyState(result.data)
         }
         self.reportBattery()
-        self.timer = setTimeout(loop, self.pending ? 1000 : 3000)
+        self.timer = setTimeout(loop, (self.pending || self.voiceActive) ? 1000 : 3000)
       })
     }
     loop()
@@ -1073,6 +1219,279 @@ export default {
         this.confirmAllow = false
       }
     }
+    this.applyVoiceState(data)
+  },
+
+  // ── 语音 ────────────────────────────────
+  applyVoiceState(data) {
+    const voice = data.voice || null
+    this.voiceSessions = data.voice_sessions || []
+    let known = false
+    for (let i = 0; i < this.voiceSessions.length; i++) {
+      if (this.voiceSessions[i].id === this.voiceTarget) known = true
+    }
+    if (!this.voiceTarget || !known) this.voiceTarget = data.voice_target || ''
+    this.syncVoiceTargetTitle()
+    if (!voice) {
+      if (!this.voiceBusy) this.voiceActive = false
+      return
+    }
+    this.voiceJobId = voice.id || this.voiceJobId
+    const phase = voice.phase || ''
+    this.voiceActive = phase === 'queued' || phase === 'working' || phase === 'confirm' || phase === 'sending'
+    if (phase === 'confirm') {
+      this.voiceConfirm = true
+      this.voiceText = voice.text || ''
+      this.voiceStatus = '确认后发给 AI'
+    } else if (phase === 'queued') {
+      this.voiceConfirm = false
+      this.voiceStatus = '已上传，等电脑转写…'
+    } else if (phase === 'working') {
+      this.voiceConfirm = false
+      this.voiceStatus = '正在转写…'
+    } else if (phase === 'sending') {
+      this.voiceConfirm = false
+      this.voiceStatus = '正在发给 AI…'
+    } else if (phase === 'sent') {
+      this.voiceConfirm = false
+      this.voiceStatus = '已发送：' + (voice.text || '')
+    } else {
+      this.voiceConfirm = false
+      this.voiceStatus = '失败：' + this.voiceErrorText(voice.error)
+    }
+  },
+
+  voiceErrorText(code) {
+    const map = {
+      voice_unsupported: '电脑未开启语音输入',
+      voice_not_ready: '电脑还没准备语音模型',
+      voice_empty: '没听清，再说一次',
+      voice_no_session: '没有可用会话，重新选',
+      voice_failed: '电脑处理失败',
+      voice_send_failed: '发送失败',
+      voice_timeout: '电脑没响应',
+      voice_confirm_timeout: '确认超时',
+      voice_cancelled: '已取消',
+      bad_audio: '录音格式不对',
+      too_large: '录音太长',
+      bad_target: '会话不在，重新选'
+    }
+    return map[code] || '未知错误'
+  },
+
+  syncVoiceTargetTitle() {
+    if (!this.voiceTarget) {
+      this.voiceTargetTitle = '自动（最近会话）'
+      return
+    }
+    let title = '自动（最近会话）'
+    for (let i = 0; i < this.voiceSessions.length; i++) {
+      const one = this.voiceSessions[i]
+      if (one.id === this.voiceTarget) title = one.title || one.id
+    }
+    this.voiceTargetTitle = title
+  },
+
+  tapVoiceTarget() {
+    const options = [{ id: '', title: '自动（最近会话）' }]
+    for (let i = 0; i < this.voiceSessions.length; i++) {
+      const one = this.voiceSessions[i]
+      options.push({ id: one.id, title: one.title || one.id })
+    }
+    let index = 0
+    for (let i = 0; i < options.length; i++) {
+      if (options[i].id === this.voiceTarget) index = i
+    }
+    const next = options[(index + 1) % options.length]
+    this.voiceTarget = next.id
+    this.voiceTargetTitle = next.title
+    vibrator.vibrate({ mode: 'short' })
+    api.voiceTarget(next.id).then(() => {})
+  },
+
+  clearVoiceTimer() {
+    if (this.voiceTimer) {
+      clearInterval(this.voiceTimer)
+      this.voiceTimer = null
+    }
+  },
+
+  stopVoiceRecording() {
+    if (this.recording) {
+      this.recording = false
+      recorder.cancel()
+    }
+    this.clearVoiceTimer()
+  },
+
+  voiceDown() {
+    if (this.recording || this.voiceBusy || this.voiceConfirm) return
+    if (!recorder.supported()) {
+      this.voiceStatus = '这台手表不支持录音'
+      return
+    }
+    const self = this
+    const started = Date.now()
+    this.recordSeconds = 0
+    this.voiceStatus = '正在听…松开发送'
+    const ok = recorder.start(null, (error) => {
+      if (!self.recording) return
+      self.recording = false
+      self.clearVoiceTimer()
+      self.voiceStatus = error || '录音失败'
+    })
+    if (!ok) {
+      this.voiceStatus = '录音启动失败'
+      return
+    }
+    this.recording = true
+    let lastBuzz = -1
+    this.clearVoiceTimer()
+    this.voiceTimer = setInterval(() => {
+      if (!self.recording) return
+      const seconds = Math.floor((Date.now() - started) / 1000)
+      if (seconds !== self.recordSeconds) self.recordSeconds = seconds
+      if (seconds >= 20 && seconds !== lastBuzz) {
+        lastBuzz = seconds
+        vibrator.vibrate({ mode: 'short' })
+      }
+      if (seconds >= 30) self.voiceUp()
+    }, 200)
+  },
+
+  voiceUp() {
+    if (!this.recording) return
+    this.recording = false
+    this.clearVoiceTimer()
+    const seconds = this.recordSeconds
+    if (seconds < 1) {
+      recorder.cancel()
+      this.voiceStatus = '说话时间太短'
+      return
+    }
+    this.voiceBusy = true
+    this.voiceStatus = '处理录音…'
+    const self = this
+    recorder.stop().then((data) => {
+      self.uploadVoice(data)
+    })
+  },
+
+  voiceCancelHold() {
+    if (!this.recording) return
+    this.recording = false
+    this.clearVoiceTimer()
+    recorder.cancel()
+    this.voiceStatus = ''
+  },
+
+  ensureWav(bytes) {
+    const isWav = bytes.length > 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+    if (isWav) return bytes
+    // 不是 WAV：按 16 kHz / 16 bit / 单声道 PCM 补一个 44 字节头。
+    const out = new Uint8Array(44 + bytes.length)
+    const view = new DataView(out.buffer)
+    const ascii = (offset, text) => {
+      for (let i = 0; i < text.length; i++) out[offset + i] = text.charCodeAt(i)
+    }
+    ascii(0, 'RIFF')
+    view.setUint32(4, 36 + bytes.length, true)
+    ascii(8, 'WAVE')
+    ascii(12, 'fmt ')
+    view.setUint32(16, 16, true)
+    view.setUint16(20, 1, true)
+    view.setUint16(22, 1, true)
+    view.setUint32(24, 16000, true)
+    view.setUint32(28, 32000, true)
+    view.setUint16(32, 2, true)
+    view.setUint16(34, 16, true)
+    ascii(36, 'data')
+    view.setUint32(40, bytes.length, true)
+    out.set(bytes, 44)
+    return out
+  },
+
+  base64(bytes) {
+    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+    const parts = []
+    const len = bytes.length
+    let i = 0
+    while (i + 2 < len) {
+      const n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2]
+      parts.push(chars[(n >> 18) & 63] + chars[(n >> 12) & 63] + chars[(n >> 6) & 63] + chars[n & 63])
+      i += 3
+    }
+    if (i < len) {
+      const rem = len - i
+      const n = (bytes[i] << 16) | (rem === 2 ? (bytes[i + 1] << 8) : 0)
+      parts.push(chars[(n >> 18) & 63] + chars[(n >> 12) & 63] + (rem === 2 ? chars[(n >> 6) & 63] : '=') + '=')
+    }
+    return parts.join('')
+  },
+
+  uploadVoice(data) {
+    const self = this
+    let bytes = null
+    if (data) {
+      try { bytes = new Uint8Array(data) } catch (error) { bytes = null }
+    }
+    if (!bytes || bytes.length === 0) {
+      this.voiceBusy = false
+      this.voiceStatus = '录音数据读不出来'
+      return
+    }
+    const wav = this.ensureWav(bytes)
+    const chunk = 64 * 1024
+    const total = Math.ceil(wav.length / chunk)
+    const id = 'v-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1679616).toString(36)
+    this.voiceJobId = id
+    this.voiceActive = true
+    this.voiceStatus = '上传中…'
+    const send = (seq) => {
+      if (seq >= total) {
+        self.voiceBusy = false
+        self.voiceStatus = '已上传，等电脑转写…'
+        return
+      }
+      const part = wav.subarray(seq * chunk, Math.min(wav.length, (seq + 1) * chunk))
+      api.voiceUpload(id, seq, total, self.voiceTarget, self.base64(part)).then((result) => {
+        if (!result.ok) {
+          self.voiceBusy = false
+          self.voiceActive = false
+          const code = result.data && result.data.error ? result.data.error : ''
+          self.voiceStatus = '上传失败：' + (code ? self.voiceErrorText(code) : (result.reason || '网络错误'))
+          return
+        }
+        send(seq + 1)
+      })
+    }
+    send(0)
+  },
+
+  voiceSend() {
+    if (!this.voiceJobId) return
+    const self = this
+    api.voiceCommit(this.voiceJobId, true).then((result) => {
+      if (result.ok) {
+        self.voiceConfirm = false
+        self.voiceActive = true
+        self.voiceStatus = '正在发给 AI…'
+      } else {
+        self.voiceStatus = '这条已过期'
+      }
+    })
+  },
+
+  voiceCancel() {
+    if (!this.voiceJobId) {
+      this.voiceConfirm = false
+      return
+    }
+    const self = this
+    api.voiceCommit(this.voiceJobId, false).then(() => {
+      self.voiceConfirm = false
+      self.voiceStatus = '已取消'
+    })
   },
 
   buildOptions(pending) {
@@ -1115,6 +1534,7 @@ export default {
 
   onPageChange(event) {
     this.page = event.index
+    if (this.recording && event.index !== 5) this.stopVoiceRecording()
   },
 
   // ── 审批 ───────────────────────────────

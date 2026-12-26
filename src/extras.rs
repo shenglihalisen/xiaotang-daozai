@@ -4165,6 +4165,9 @@ impl App {
                                 } else {
                                     settings_hint(ui,"打开后手表才能连；关掉即完全停止接受外部请求");
                                 }
+                                ui.separator();
+                                setting_row(ui,"语音发送前确认","开启后，转写的文字先在手表显示，点「发送」才交给 AI",&mut self.settings.watch_voice_confirm);
+                                crate::watch::set_voice_confirm_required(self.settings.watch_voice_confirm);
                         });
                     }
                     0=>{
