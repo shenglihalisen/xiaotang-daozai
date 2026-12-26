@@ -235,7 +235,7 @@
   height: 514px;
   flex-direction: column;
   align-items: center;
-  padding: 10px 22px 8px 22px;
+  padding: 16px 28px 16px 28px;
 }
 .pair-title {
   color: #f2a93b;
@@ -246,7 +246,7 @@
 .pair-hint {
   color: #99a1ad;
   font-size: 16px;
-  width: 388px;
+  width: 376px;
   height: 18px;
   lines: 1;
   text-align: center;
@@ -255,7 +255,7 @@
 .pair-pc {
   color: #99a1ad;
   font-size: 15px;
-  width: 388px;
+  width: 376px;
   height: 20px;
   text-align: center;
 }
@@ -279,24 +279,24 @@
   font-size: 15px;
   margin-top: 0px;
   height: 18px;
-  width: 388px;
+  width: 376px;
   text-align: center;
 }
 /* 圆形键：3 列 × 4 行，直径 84，数字 44 */
 .keys {
   flex-direction: row;
   flex-wrap: wrap;
-  width: 276px;
-  margin-top: 6px;
+  width: 264px;
+  margin-top: 4px;
 }
 .key {
-  width: 84px;
-  height: 84px;
-  margin: 3px 4px 3px 4px;
+  width: 80px;
+  height: 80px;
+  margin: 2px 4px 2px 4px;
   background-color: #1c1f27;
   color: #f1f4f8;
-  font-size: 44px;
-  border-radius: 42px;
+  font-size: 42px;
+  border-radius: 40px;
 }
 .key-rect {
   background-color: #14161b;
@@ -306,7 +306,7 @@
 .key-go {
   background-color: #f2a93b;
   color: #16171b;
-  font-size: 26px;
+  font-size: 24px;
   font-weight: bold;
 }
 /* 找电脑：说明文字 + 重试按钮 */
@@ -314,7 +314,7 @@
   color: #66707d;
   font-size: 15px;
   margin-top: 160px;
-  width: 388px;
+  width: 376px;
   text-align: center;
 }
 .search-retry {
@@ -338,7 +338,7 @@
   height: 56px;
   flex-direction: row;
   align-items: center;
-  padding: 0 22px 0 22px;
+  padding: 0 30px 0 30px;
 }
 .dot {
   width: 12px;
@@ -355,7 +355,7 @@
 .topbar-text {
   color: #d6dae1;
   font-size: 20px;
-  width: 300px;
+  width: 296px;
   lines: 1;
   text-overflow: ellipsis;
 }
@@ -379,7 +379,7 @@
   height: 458px;
   flex-direction: column;
   align-items: center;
-  padding: 6px 16px 20px 16px;
+  padding: 6px 16px 28px 16px;
 }
 
 /* 空状态 */
@@ -478,10 +478,10 @@
 }
 .option {
   width: 360px;
-  height: 52px;
+  height: 50px;
   flex-direction: row;
   align-items: center;
-  margin-bottom: 6px;
+  margin-bottom: 5px;
   padding: 0 14px 0 14px;
   background-color: #1e2129;
   border-radius: 16px;
@@ -553,7 +553,7 @@
   lines: 2;
   text-overflow: ellipsis;
   text-align: center;
-  margin-top: 18px;
+  margin-top: 14px;
 }
 .media-artist {
   color: #99a1ad;
@@ -567,7 +567,7 @@
 .media-progress {
   width: 360px;
   height: 12px;
-  margin-top: 20px;
+  margin-top: 16px;
   color: #f2a93b;
   layer-color: #262a33;
 }
@@ -578,7 +578,7 @@
 }
 .media-keys {
   flex-direction: row;
-  margin-top: 20px;
+  margin-top: 16px;
 }
 .media-key {
   width: 116px;
@@ -600,7 +600,7 @@
 .vol-label {
   color: #99a1ad;
   font-size: 22px;
-  margin-top: 16px;
+  margin-top: 10px;
 }
 .vol-value {
   color: #f1f4f8;
@@ -611,13 +611,13 @@
 .vol-progress {
   width: 356px;
   height: 12px;
-  margin-top: 14px;
+  margin-top: 12px;
   color: #f2a93b;
   layer-color: #262a33;
 }
 .vol-keys {
   flex-direction: row;
-  margin-top: 22px;
+  margin-top: 18px;
 }
 .vol-key {
   width: 156px;
@@ -632,7 +632,7 @@
 .vol-mute {
   width: 300px;
   height: 64px;
-  margin-top: 16px;
+  margin-top: 14px;
   background-color: #242831;
   color: #d6d9dd;
   font-size: 24px;
@@ -715,23 +715,23 @@
 .day-block {
   width: 400px;
   flex-direction: column;
-  margin-bottom: 6px;
+  margin-bottom: 4px;
 }
 .day-head {
   color: #99a1ad;
   font-size: 20px;
   font-weight: bold;
   height: 26px;
-  margin-bottom: 6px;
+  margin-bottom: 4px;
 }
 .day-row {
   width: 400px;
-  height: 56px;
+  height: 54px;
   flex-direction: row;
   align-items: center;
   background-color: #16181e;
   border-radius: 18px;
-  margin-bottom: 6px;
+  margin-bottom: 4px;
   padding: 0 16px 0 16px;
 }
 .day-check {
@@ -762,7 +762,7 @@
   width: 432px;
   height: 514px;
   flex-direction: column;
-  padding: 10px 20px 14px 20px;
+  padding: 16px 28px 20px 28px;
   background-color: #0a0b0e;
 }
 .detail-bar {
@@ -784,7 +784,7 @@
 }
 .detail-title {
   color: #f1f4f8;
-  font-size: 32px;
+  font-size: 30px;
   font-weight: bold;
   lines: 2;
   text-overflow: ellipsis;
