@@ -982,15 +982,17 @@ impl App {
         let (x0, y0, right) = (body.left(), body.top(), body.right());
         let mut x = x0;
         let mut chosen = None;
+        let compact = right - x0 < 560.0;
+        let (fs, pad) = if compact { (12.0, 20.0) } else { (13.0, 30.0) };
         for (i, name) in names.iter().enumerate() {
             let on = self.office.ai_agent == i;
-            let w = c.text_w(name, 13.0, if on { W::Semibold } else { W::Regular }) + 30.0;
+            let w = c.text_w(name, fs, if on { W::Semibold } else { W::Regular }) + pad;
             let hit = c.hit(x, y0, w, 28.0, ("office-ai-agent", i)).on_hover_cursor(egui::CursorIcon::PointingHand);
             let (hover, _) = c.hover_t(&hit);
             let bg = if on { Color32::from_rgb(52, 45, 26) } else if hover > 0.5 { theme::BTN_HOVER } else { theme::BTN };
             c.fill(x, y0, w, 28.0, 14.0, bg);
             c.stroke(x, y0, w, 28.0, 14.0, 0.8, if on { theme::LINK_SOFT } else { Color32::from_white_alpha(24) });
-            c.centered_text(x + w / 2.0, y0 + 14.0, name, 13.0, if on { W::Semibold } else { W::Regular },
+            c.centered_text(x + w / 2.0, y0 + 14.0, name, fs, if on { W::Semibold } else { W::Regular },
                             if on { theme::WHITE } else { theme::GRAY }, H::Center);
             if hit.clicked() { chosen = Some(i); }
             x += w + 6.0;
@@ -1064,11 +1066,14 @@ impl App {
         if perm_hit.clicked() { self.ai.permission = (self.ai.permission + 1) % crate::ai::PERMISSION_NAMES.len(); }
         c.fill(x0 + 98.0, by, 116.0, 28.0, 8.0, theme::BTN);
         c.centered_text(x0 + 156.0, by + 14.0, &format!("权限 {} ▼", crate::ai::PERMISSION_NAMES[self.ai.permission % 3]), 12.0, W::Regular, theme::LINK_SOFT, H::Center);
-        let model_hit = c.hit(x0 + 300.0, by, 186.0, 28.0, "office-ai-model").on_hover_cursor(egui::CursorIcon::PointingHand);
+        let model_x = x0 + 300.0;
+        let model_w = (right - 66.0 - model_x).max(80.0);
+        let model_label = c.fit(&format!("模型 {} ▼", crate::ai::MODEL_NAMES[self.ai.model_idx % 3]), 12.0, W::Regular, model_w - 8.0);
+        let model_hit = c.hit(model_x, by, model_w, 28.0, "office-ai-model").on_hover_cursor(egui::CursorIcon::PointingHand);
         if model_hit.clicked() { self.ai.model_idx = (self.ai.model_idx + 1) % crate::ai::MODEL_NAMES.len(); }
-        c.fill(x0 + 300.0, by, 186.0, 28.0, 8.0, theme::BTN);
-        c.centered_text(x0 + 393.0, by + 14.0, &format!("模型 {} ▼", crate::ai::MODEL_NAMES[self.ai.model_idx % 3]), 12.0, W::Regular, theme::GRAY, H::Center);
-        c.centered_text(right - 38.0, by + 14.0, "语音", 14.0, W::Regular, theme::GRAY, H::Center);
+        c.fill(model_x, by, model_w, 28.0, 8.0, theme::BTN);
+        c.centered_text(model_x + model_w / 2.0, by + 14.0, &model_label, 12.0, W::Regular, theme::GRAY, H::Center);
+        c.centered_text(right - 42.0, by + 14.0, "语音", 14.0, W::Regular, theme::GRAY, H::Center);
         let send_hit = c.hit(right - 32.0, by - 2.0, 32.0, 32.0, "office-ai-send").on_hover_cursor(egui::CursorIcon::PointingHand);
         if send_hit.clicked() { self.ai.send(self.office.ai_agent); }
         c.circle(right - 14.0, by + 14.0, 15.0, theme::LINK_SOFT);
