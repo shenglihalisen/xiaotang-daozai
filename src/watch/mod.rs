@@ -524,7 +524,7 @@ fn handle(request: &Request, service: &Service) -> (u16, Value) {
     }
     let limit = match request.path.as_str() {
         "/w/key" => KEY_PER_MINUTE,
-        "/w/voice" | "/w/voice-commit" | "/w/voice-target" => VOICE_PER_MINUTE,
+        "/w/voice" | "/w/voice-commit" | "/w/voice-target" | "/w/input" => VOICE_PER_MINUTE,
         "/w/decide" | "/w/answer" | "/w/media" | "/w/volume" | "/w/copy" | "/w/todo" => ACTION_PER_MINUTE,
         _ => STATE_PER_MINUTE,
     };
@@ -546,6 +546,7 @@ fn handle(request: &Request, service: &Service) -> (u16, Value) {
         "/w/voice" => voice_upload(&body, service),
         "/w/voice-commit" => voice_commit(&body, service),
         "/w/voice-target" => voice_target(&body, service),
+        "/w/input" => voice_input(&body, service),
         _ => (404, json!({"ok": false, "error": "没有这条路由"})),
     }
 }
@@ -1187,6 +1188,36 @@ fn voice_target(body: &Value, service: &Service) -> (u16, Value) {
     (200, json!({"ok": true, "target": target}))
 }
 
+/// 手表自绘键盘直接送来的文字（不经转写）：和语音识别结果走同一条提交/确认/送达链路。
+fn voice_input(body: &Value, service: &Service) -> (u16, Value) {
+    let text = body.get("text").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    if text.is_empty() || text.chars().count() > VOICE_TEXT_MAX {
+        return (400, json!({"ok": false, "error": "bad_request"}));
+    }
+    let mut state = lock(&service.voice);
+    voice_expire(&mut state);
+    if let Some(job) = state.job.as_ref() {
+        if matches!(job.phase, VoicePhase::Queued | VoicePhase::Working | VoicePhase::Confirm | VoicePhase::Sending) {
+            return (409, json!({"ok": false, "error": "busy"}));
+        }
+    }
+    let requested_target = body.get("target").and_then(Value::as_str)
+        .filter(|value| !value.is_empty()).map(str::to_owned);
+    let target = requested_target.or_else(|| state.target.clone());
+    let id = format!("k{}-{}", now_ms(), std::process::id());
+    let confirm = service.voice_confirm.load(Ordering::Relaxed);
+    state.job = Some(VoiceJob {
+        id: id.clone(),
+        phase: if confirm { VoicePhase::Confirm } else { VoicePhase::Sending },
+        total: 0, chunks: Vec::new(), received: 0, path: None, seconds: 0.0, target, text,
+        error: String::new(), started_ms: now_ms(), phase_at: Instant::now(),
+        confirm_until: if confirm { Some(Instant::now() + VOICE_CONFIRM_TIMEOUT) } else { None },
+        commit_issued: false,
+    });
+    let phase = state.job.as_ref().map(|job| job.phase.key()).unwrap_or("");
+    (200, json!({"ok": true, "id": id, "phase": phase}))
+}
+
 /// DSH 插件上报 root 会话列表（最多 20 条，标题截 40 字）。
 pub(crate) fn voice_sessions_from_plugin(sessions: Vec<(String, String, bool)>) {
     if let Some(service) = service() { voice_sessions_for(service, sessions); }
@@ -1665,6 +1696,25 @@ mod tests {
             assert_eq!(voice_target(&json!({"id": "ses_b"}), &service).0, 200);
             assert_eq!(state(&service)["voice_target"], "ses_b");
             assert_eq!(voice_target(&json!({"id": "ses_x"}), &service).0, 400);
+        });
+    }
+
+
+    #[test]
+    fn voice_text_input_goes_straight_to_send() {
+        with_voice_dir(|| {
+            let service = test_service("secret-token", true);
+            let (status, body) = voice_input(&json!({"text": "明天下午3点提醒我开会"}), &service);
+            assert_eq!(status, 200);
+            assert_eq!(body["phase"], "sending");
+            let commit = voice_poll_commit_for(&service);
+            assert_eq!(commit["commit"]["text"], "明天下午3点提醒我开会");
+            let id = body["id"].as_str().unwrap().to_string();
+            assert_eq!(voice_ack_for(&service, &id, true, None)["ok"], true);
+            assert_eq!(state(&service)["voice"]["phase"], "sent");
+            // 空文本被拒
+            let (bad, _) = voice_input(&json!({"text": "   "}), &service);
+            assert_eq!(bad, 400);
         });
     }
 

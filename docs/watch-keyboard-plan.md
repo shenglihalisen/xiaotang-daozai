@@ -162,3 +162,9 @@ kbOut      已上屏的文字（候选字 + 英文）
 把键做大（58×56）比密排 QWERTY 更适合手表。它不是 Watch 6 的包，不能直接装，只能借思路。
 
 （搜索词：watch6 keyboard / redmi watch 6 keyboard / REDMI Watch 6 键盘 / vela 键盘 / watchmate … 只有 watchmate 对得上。）
+
+## 10. 实现状态（2026-12-26）
+
+已实现（0.1.15）：第 6 页由语音页改为键盘页（QWERTY 三行 + 4 候选条 + 123 符号页 + 4 页×12 常用短语 + 空格/⌫/发送/确认条）；
+
+watch/src/common/ime.js + ime-data.js 取自 kllss/watchmate（MIT）；watch/src/common/api.js 加 input(text,target) → POST /w/input；src/watch/mod.rs 加 oice_input：把文字直接塞进同一 voice 状态机（confirm→sending→poll_voice_commit→voice_ack→sent）。

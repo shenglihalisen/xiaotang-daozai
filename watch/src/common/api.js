@@ -251,6 +251,12 @@ export function voiceTarget(id) {
   return post('/w/voice-target', { id: id || null }, true)
 }
 
+
+/** 键盘送来的一句话：和语音识别结果走同一条提交链路。 */
+export function input(text, target) {
+  return post('/w/input', { text, target: target || undefined }, true)
+}
+
 // 页面里用默认导入（`import api from ...`），这里给一个聚合出口。
 export default {
   currentHost,

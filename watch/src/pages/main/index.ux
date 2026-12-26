@@ -201,29 +201,152 @@
         </div>
 
 
-        <!-- 第六页：语音（按住说话，电脑转写后发给 AI） -->
+        <!-- 第六页：键盘（自绘 QWERTY 拼音键盘 → /w/input） -->
         <div class="slide">
-          <div class="voice">
-            <div class="voice-target" onclick="tapVoiceTarget">
-              <text class="voice-target-text">发给：{{voiceTargetTitle}}</text>
-              <text class="voice-target-arrow">›</text>
+          <div class="kb">
+            <div class="kb-target" onclick="tapVoiceTarget">
+              <text class="kb-target-text">发给：{{voiceTargetTitle}}</text>
+              <text class="kb-target-arrow">›</text>
             </div>
 
-            <div class="voice-mic {{recording ? 'voice-mic-on' : ''}}" if="{{!voiceConfirm}}" ontouchstart="voiceDown" ontouchend="voiceUp" ontouchcancel="voiceCancelHold">
-              <text class="voice-seconds" if="{{recording}}">{{recordSeconds}}″</text>
-              <text class="voice-mic-text" if="{{!recording}}">{{voiceBusy ? '上传中…' : '按住说话'}}</text>
+            <div class="kb-box">
+              <text class="kb-text" if="{{kbText}}">{{kbText}}</text>
+              <text class="kb-ph" if="{{!kbText}}">打拼音，点候选；或点「常用」</text>
             </div>
 
-            <div class="voice-confirm" if="{{voiceConfirm}}">
-              <text class="voice-text">{{voiceText}}</text>
-              <div class="voice-actions">
-                <input class="voice-act voice-cancel" type="button" value="取消" onclick="voiceCancel"></input>
-                <input class="voice-act voice-send" type="button" value="发送" onclick="voiceSend"></input>
+            <div class="kb-cands" if="{{kbCand0}}">
+              <div class="kb-cand" onclick="kbPick(0)"><text class="kb-cand-t">{{kbCand0}}</text></div>
+              <div class="kb-cand" onclick="kbPick(1)"><text class="kb-cand-t">{{kbCand1}}</text></div>
+              <div class="kb-cand" onclick="kbPick(2)"><text class="kb-cand-t">{{kbCand2}}</text></div>
+              <div class="kb-cand" onclick="kbPick(3)"><text class="kb-cand-t">{{kbCand3}}</text></div>
+            </div>
+
+            <div class="kb-rows" if="{{kbMode === 'abc'}}">
+              <div class="kb-row">
+                <div class="kb-key" onclick="kbKey('q')"><text class="kb-kt">q</text></div>
+                <div class="kb-key" onclick="kbKey('w')"><text class="kb-kt">w</text></div>
+                <div class="kb-key" onclick="kbKey('e')"><text class="kb-kt">e</text></div>
+                <div class="kb-key" onclick="kbKey('r')"><text class="kb-kt">r</text></div>
+                <div class="kb-key" onclick="kbKey('t')"><text class="kb-kt">t</text></div>
+                <div class="kb-key" onclick="kbKey('y')"><text class="kb-kt">y</text></div>
+                <div class="kb-key" onclick="kbKey('u')"><text class="kb-kt">u</text></div>
+                <div class="kb-key" onclick="kbKey('i')"><text class="kb-kt">i</text></div>
+                <div class="kb-key" onclick="kbKey('o')"><text class="kb-kt">o</text></div>
+                <div class="kb-key" onclick="kbKey('p')"><text class="kb-kt">p</text></div>
+              </div>
+              <div class="kb-row kb-row-mid">
+                <div class="kb-key kb-key-w42" onclick="kbKey('a')"><text class="kb-kt">a</text></div>
+                <div class="kb-key kb-key-w42" onclick="kbKey('s')"><text class="kb-kt">s</text></div>
+                <div class="kb-key kb-key-w42" onclick="kbKey('d')"><text class="kb-kt">d</text></div>
+                <div class="kb-key kb-key-w42" onclick="kbKey('f')"><text class="kb-kt">f</text></div>
+                <div class="kb-key kb-key-w42" onclick="kbKey('g')"><text class="kb-kt">g</text></div>
+                <div class="kb-key kb-key-w42" onclick="kbKey('h')"><text class="kb-kt">h</text></div>
+                <div class="kb-key kb-key-w42" onclick="kbKey('j')"><text class="kb-kt">j</text></div>
+                <div class="kb-key kb-key-w42" onclick="kbKey('k')"><text class="kb-kt">k</text></div>
+                <div class="kb-key kb-key-w42" onclick="kbKey('l')"><text class="kb-kt">l</text></div>
+              </div>
+              <div class="kb-row">
+                <div class="kb-key" onclick="kbKey('z')"><text class="kb-kt">z</text></div>
+                <div class="kb-key" onclick="kbKey('x')"><text class="kb-kt">x</text></div>
+                <div class="kb-key" onclick="kbKey('c')"><text class="kb-kt">c</text></div>
+                <div class="kb-key" onclick="kbKey('v')"><text class="kb-kt">v</text></div>
+                <div class="kb-key" onclick="kbKey('b')"><text class="kb-kt">b</text></div>
+                <div class="kb-key" onclick="kbKey('n')"><text class="kb-kt">n</text></div>
+                <div class="kb-key" onclick="kbKey('m')"><text class="kb-kt">m</text></div>
+                <div class="kb-key" onclick="kbKey(',')"><text class="kb-kt">,</text></div>
+                <div class="kb-key" onclick="kbKey('.')"><text class="kb-kt">.</text></div>
+                <div class="kb-key" onclick="kbKey('?')"><text class="kb-kt">?</text></div>
+              </div>
+              <div class="kb-row kb-row-fn">
+                <div class="kb-fkey kb-fkey-w58" onclick="kbModeSym"><text class="kb-fk-t">123</text></div>
+                <div class="kb-fkey kb-fkey-w58" onclick="kbModePhrase"><text class="kb-fk-t">常用</text></div>
+                <div class="kb-fkey kb-fkey-space" onclick="kbSpace"><text class="kb-fk-t">空格</text></div>
+                <div class="kb-fkey kb-fkey-w46" onclick="kbDel"><text class="kb-fk-t">⌫</text></div>
+                <div class="kb-send" onclick="kbSend"><text class="kb-send-t">发送</text></div>
               </div>
             </div>
 
-            <text class="voice-status">{{voiceStatus}}</text>
-            <text class="voice-hint" if="{{!voiceConfirm}}">松开发送 · 最长 30 秒 · 20 秒起每秒震动</text>
+            <div class="kb-rows" if="{{kbMode === 'sym'}}">
+              <div class="kb-row">
+                <div class="kb-key" onclick="kbKey('1')"><text class="kb-kt">1</text></div>
+                <div class="kb-key" onclick="kbKey('2')"><text class="kb-kt">2</text></div>
+                <div class="kb-key" onclick="kbKey('3')"><text class="kb-kt">3</text></div>
+                <div class="kb-key" onclick="kbKey('4')"><text class="kb-kt">4</text></div>
+                <div class="kb-key" onclick="kbKey('5')"><text class="kb-kt">5</text></div>
+                <div class="kb-key" onclick="kbKey('6')"><text class="kb-kt">6</text></div>
+                <div class="kb-key" onclick="kbKey('7')"><text class="kb-kt">7</text></div>
+                <div class="kb-key" onclick="kbKey('8')"><text class="kb-kt">8</text></div>
+                <div class="kb-key" onclick="kbKey('9')"><text class="kb-kt">9</text></div>
+                <div class="kb-key" onclick="kbKey('0')"><text class="kb-kt">0</text></div>
+              </div>
+              <div class="kb-row">
+                <div class="kb-key" onclick="kbKey('-')"><text class="kb-kt">-</text></div>
+                <div class="kb-key" onclick="kbKey('+')"><text class="kb-kt">+</text></div>
+                <div class="kb-key" onclick="kbKey('=')"><text class="kb-kt">=</text></div>
+                <div class="kb-key" onclick="kbKey('/')"><text class="kb-kt">/</text></div>
+                <div class="kb-key" onclick="kbKey(':')"><text class="kb-kt">:</text></div>
+                <div class="kb-key" onclick="kbKey(';')"><text class="kb-kt">;</text></div>
+                <div class="kb-key" onclick="kbKey('(')"><text class="kb-kt">(</text></div>
+                <div class="kb-key" onclick="kbKey(')')"><text class="kb-kt">)</text></div>
+                <div class="kb-key" onclick="kbKey('¥')"><text class="kb-kt">¥</text></div>
+                <div class="kb-key" onclick="kbKey('@')"><text class="kb-kt">@</text></div>
+              </div>
+              <div class="kb-row">
+                <div class="kb-key" onclick="kbKey('.')"><text class="kb-kt">.</text></div>
+                <div class="kb-key" onclick="kbKey(',')"><text class="kb-kt">,</text></div>
+                <div class="kb-key" onclick="kbKey('?')"><text class="kb-kt">?</text></div>
+                <div class="kb-key" onclick="kbKey('!')"><text class="kb-kt">!</text></div>
+                <div class="kb-key" onclick="kbKey('#')"><text class="kb-kt">#</text></div>
+                <div class="kb-key" onclick="kbKey('*')"><text class="kb-kt">*</text></div>
+                <div class="kb-key" onclick="kbKey('%')"><text class="kb-kt">%</text></div>
+                <div class="kb-key" onclick="kbKey('~')"><text class="kb-kt">~</text></div>
+                <div class="kb-key" onclick="kbKey('_')"><text class="kb-kt">_</text></div>
+                <div class="kb-key" onclick="kbKey('@')"><text class="kb-kt">@</text></div>
+              </div>
+              <div class="kb-row kb-row-fn">
+                <div class="kb-fkey kb-fkey-w58" onclick="kbModeAbc"><text class="kb-fk-t">ABC</text></div>
+                <div class="kb-fkey kb-fkey-w58" onclick="kbModePhrase"><text class="kb-fk-t">常用</text></div>
+                <div class="kb-fkey kb-fkey-space" onclick="kbSpace"><text class="kb-fk-t">空格</text></div>
+                <div class="kb-fkey kb-fkey-w46" onclick="kbDel"><text class="kb-fk-t">⌫</text></div>
+                <div class="kb-send" onclick="kbSend"><text class="kb-send-t">发送</text></div>
+              </div>
+            </div>
+
+            <div class="kb-board" if="{{kbMode === 'phrase'}}">
+              <div class="kb-brow">
+                <div class="kb-bcell" if="{{kbB0}}" onclick="kbPhrase(0)"><text class="kb-bt">{{kbB0}}</text></div>
+                <div class="kb-bcell" if="{{kbB1}}" onclick="kbPhrase(1)"><text class="kb-bt">{{kbB1}}</text></div>
+                <div class="kb-bcell" if="{{kbB2}}" onclick="kbPhrase(2)"><text class="kb-bt">{{kbB2}}</text></div>
+                <div class="kb-bcell" if="{{kbB3}}" onclick="kbPhrase(3)"><text class="kb-bt">{{kbB3}}</text></div>
+              </div>
+              <div class="kb-brow">
+                <div class="kb-bcell" if="{{kbB4}}" onclick="kbPhrase(4)"><text class="kb-bt">{{kbB4}}</text></div>
+                <div class="kb-bcell" if="{{kbB5}}" onclick="kbPhrase(5)"><text class="kb-bt">{{kbB5}}</text></div>
+                <div class="kb-bcell" if="{{kbB6}}" onclick="kbPhrase(6)"><text class="kb-bt">{{kbB6}}</text></div>
+                <div class="kb-bcell" if="{{kbB7}}" onclick="kbPhrase(7)"><text class="kb-bt">{{kbB7}}</text></div>
+              </div>
+              <div class="kb-brow">
+                <div class="kb-bcell" if="{{kbB8}}" onclick="kbPhrase(8)"><text class="kb-bt">{{kbB8}}</text></div>
+                <div class="kb-bcell" if="{{kbB9}}" onclick="kbPhrase(9)"><text class="kb-bt">{{kbB9}}</text></div>
+                <div class="kb-bcell" if="{{kbB10}}" onclick="kbPhrase(10)"><text class="kb-bt">{{kbB10}}</text></div>
+                <div class="kb-bcell" if="{{kbB11}}" onclick="kbPhrase(11)"><text class="kb-bt">{{kbB11}}</text></div>
+              </div>
+              <div class="kb-row kb-row-fn">
+                <div class="kb-fkey kb-fkey-w58" onclick="kbBoardPrev"><text class="kb-fk-t">‹</text></div>
+                <div class="kb-fkey kb-fkey-w58" onclick="kbBoardNext"><text class="kb-fk-t">{{kbBoardLabel}}</text></div>
+                <div class="kb-fkey kb-fkey-space" onclick="kbBoardNext"><text class="kb-fk-t">下一组 ›</text></div>
+                <div class="kb-fkey kb-fkey-w58" onclick="kbModeAbc"><text class="kb-fk-t">ABC</text></div>
+                <div class="kb-send" onclick="kbSend"><text class="kb-send-t">发送</text></div>
+              </div>
+            </div>
+
+            <div class="kb-confirm" if="{{voiceConfirm}}">
+              <text class="kb-confirm-text">{{voiceText}}</text>
+              <div class="kb-confirm-btn kb-cancel" onclick="voiceCancel"><text class="kb-confirm-t">取消</text></div>
+              <div class="kb-confirm-btn kb-ok" onclick="voiceSend"><text class="kb-confirm-t">发送</text></div>
+            </div>
+
+            <text class="kb-status">{{voiceStatus}}</text>
           </div>
         </div>
 
@@ -851,107 +974,203 @@
   margin-top: 12px;
 }
 
-/* 语音 */
-.voice {
+/* 键盘 */
+.kb {
   width: 400px;
   flex-direction: column;
   align-items: center;
 }
-.voice-target {
+.kb-target {
   width: 400px;
-  height: 44px;
+  height: 32px;
   flex-direction: row;
   align-items: center;
-  padding: 0 18px 0 18px;
+  padding: 0 14px 0 14px;
   background-color: #1c1f27;
-  border-radius: 22px;
-  margin-top: 7px;
+  border-radius: 16px;
 }
-.voice-target-text {
+.kb-target-text {
   flex: 1;
   color: #c9cfd6;
-  font-size: 18px;
+  font-size: 16px;
   lines: 1;
   text-overflow: ellipsis;
 }
-.voice-target-arrow {
+.kb-target-arrow {
   color: #66707d;
-  font-size: 22px;
-  width: 20px;
+  font-size: 20px;
+  width: 18px;
   text-align: right;
 }
-.voice-mic {
-  width: 160px;
-  height: 160px;
-  border-radius: 80px;
-  background-color: #f2a93b;
-  align-items: center;
-  justify-content: center;
-  margin-top: 26px;
-}
-.voice-mic-on {
-  background-color: #e2603c;
-}
-.voice-mic-text {
-  color: #16171b;
-  font-size: 26px;
-  font-weight: bold;
-}
-.voice-seconds {
-  color: #16171b;
-  font-size: 42px;
-  font-weight: bold;
-}
-.voice-confirm {
+.kb-box {
   width: 400px;
+  height: 56px;
   flex-direction: column;
-  align-items: center;
-  margin-top: 14px;
-}
-.voice-text {
-  width: 400px;
-  color: #f1f4f8;
-  font-size: 21px;
-  lines: 4;
-  text-overflow: ellipsis;
+  justify-content: center;
+  padding: 0 14px 0 14px;
   background-color: #16181e;
-  border-radius: 18px;
-  padding: 14px 16px 14px 16px;
+  border-radius: 14px;
+  margin-top: 6px;
 }
-.voice-actions {
-  flex-direction: row;
-  width: 400px;
-  margin-top: 14px;
-}
-.voice-act {
-  flex: 1;
-  height: 64px;
-  margin: 0 6px 0 6px;
-  border-radius: 20px;
-  font-size: 24px;
-  font-weight: bold;
-}
-.voice-cancel {
-  background-color: #242831;
-  color: #e6e9ee;
-}
-.voice-send {
-  background-color: #3f9f66;
-  color: #ffffff;
-}
-.voice-status {
-  color: #99a1ad;
-  font-size: 19px;
-  width: 400px;
-  text-align: center;
-  margin-top: 18px;
+.kb-text {
+  color: #f1f4f8;
+  font-size: 20px;
   lines: 2;
   text-overflow: ellipsis;
 }
-.voice-hint {
-  color: #66707d;
+.kb-ph {
+  color: #5a6470;
+  font-size: 17px;
+}
+.kb-cands {
+  width: 400px;
+  height: 36px;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 4px;
+}
+.kb-cand {
+  width: 96px;
+  height: 30px;
+  border-radius: 9px;
+  background-color: #101722;
+  justify-content: center;
+  align-items: center;
+}
+.kb-cand-t {
+  color: #d7e2f1;
+  font-size: 16px;
+}
+.kb-rows {
+  width: 400px;
+  flex-direction: column;
+  margin-top: 4px;
+}
+.kb-row {
+  width: 100%;
+  flex-direction: row;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+.kb-row-mid {
+  padding: 0 2px 0 2px;
+}
+.kb-key {
+  width: 36px;
+  height: 42px;
+  border-radius: 8px;
+  background-color: #1c1f27;
+  justify-content: center;
+  align-items: center;
+}
+.kb-key-w42 {
+  width: 41px;
+}
+.kb-kt {
+  color: #dfe7f2;
+  font-size: 19px;
+}
+.kb-row-fn {
+  margin-top: 0;
+}
+.kb-fkey {
+  height: 42px;
+  border-radius: 8px;
+  background-color: #161b24;
+  justify-content: center;
+  align-items: center;
+}
+.kb-fkey-w58 {
+  width: 58px;
+}
+.kb-fkey-w46 {
+  width: 46px;
+}
+.kb-fkey-space {
+  flex: 1;
+  margin-left: 4px;
+  margin-right: 4px;
+}
+.kb-fk-t {
+  color: #aeb9ca;
+  font-size: 14px;
+}
+.kb-send {
+  width: 64px;
+  height: 42px;
+  border-radius: 8px;
+  background-color: #3f9f66;
+  justify-content: center;
+  align-items: center;
+}
+.kb-send-t {
+  color: #ffffff;
   font-size: 15px;
-  margin-top: 8px;
+  font-weight: bold;
+}
+.kb-board {
+  width: 400px;
+  flex-direction: column;
+  margin-top: 4px;
+}
+.kb-brow {
+  width: 100%;
+  flex-direction: row;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+.kb-bcell {
+  width: 97px;
+  height: 36px;
+  border-radius: 8px;
+  background-color: #101722;
+  justify-content: center;
+  align-items: center;
+}
+.kb-bt {
+  color: #d7e2f1;
+  font-size: 13px;
+}
+.kb-status {
+  color: #99a1ad;
+  font-size: 16px;
+  width: 400px;
+  text-align: center;
+  margin-top: 4px;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.kb-confirm {
+  width: 400px;
+  flex-direction: row;
+  align-items: center;
+  margin-top: 4px;
+}
+.kb-confirm-text {
+  flex: 1;
+  color: #f1f4f8;
+  font-size: 17px;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.kb-confirm-btn {
+  width: 56px;
+  height: 32px;
+  border-radius: 8px;
+  justify-content: center;
+  align-items: center;
+  margin-left: 4px;
+}
+.kb-cancel {
+  background-color: #242831;
+}
+.kb-ok {
+  background-color: #3f9f66;
+}
+.kb-confirm-t {
+  color: #ffffff;
+  font-size: 14px;
 }
 </style>
 
@@ -959,7 +1178,7 @@
 import api from '../../common/api.js'
 import vibrator from '@system.vibrator'
 import battery from '@system.battery'
-import recorder from '../../common/recorder.js'
+import * as ime from '../../common/ime.js'
 
 /** 允许按钮的两段点按窗口：3 秒内不点第二次就取消。 */
 const CONFIRM_MS = 3000
@@ -1011,23 +1230,41 @@ export default {
     code3: '',
     code4: '',
     code5: '',
-    // 语音页
+    // 键盘页（自绘 QWERTY + 拼音候选 + 常用短语）
     voiceSessions: [],
     voiceTarget: '',
     voiceTargetTitle: '自动（最近会话）',
     voiceConfirm: false,
     voiceText: '',
-    voiceBusy: false,
     voiceStatus: '',
     voiceActive: false,
-    recording: false,
-    recordSeconds: 0,
     voiceJobId: '',
-    voiceTimer: null
+    kbText: '',
+    kbCand0: '',
+    kbCand1: '',
+    kbCand2: '',
+    kbCand3: '',
+    kbMode: 'abc',
+    kbBoardIndex: 0,
+    kbBoardLabel: '1/4',
+    kbB0: '',
+    kbB1: '',
+    kbB2: '',
+    kbB3: '',
+    kbB4: '',
+    kbB5: '',
+    kbB6: '',
+    kbB7: '',
+    kbB8: '',
+    kbB9: '',
+    kbB10: '',
+    kbB11: ''
   },
 
   onInit() {
     this.syncCodeCells()
+    this.kbChanged()
+    this.kbFillBoard()
     this.startDiscovery()
   },
 
@@ -1072,12 +1309,10 @@ export default {
   },
 
   onHide() {
-    this.stopVoiceRecording()
     this.stopPolling()
   },
 
   onDestroy() {
-    this.stopVoiceRecording()
     this.stopPolling()
   },
 
@@ -1222,7 +1457,7 @@ export default {
     this.applyVoiceState(data)
   },
 
-  // ── 语音 ────────────────────────────────
+  // ── 键盘页（voice_* 状态沿用：/w/input 和语音共用提交/确认/送达） ──
   applyVoiceState(data) {
     const voice = data.voice || null
     this.voiceSessions = data.voice_sessions || []
@@ -1233,7 +1468,7 @@ export default {
     if (!this.voiceTarget || !known) this.voiceTarget = data.voice_target || ''
     this.syncVoiceTargetTitle()
     if (!voice) {
-      if (!this.voiceBusy) this.voiceActive = false
+      this.voiceActive = false
       return
     }
     this.voiceJobId = voice.id || this.voiceJobId
@@ -1263,6 +1498,8 @@ export default {
 
   voiceErrorText(code) {
     const map = {
+      bad_request: '内容为空',
+      busy: '上一条还在处理',
       voice_unsupported: '电脑未开启语音输入',
       voice_not_ready: '电脑还没准备语音模型',
       voice_empty: '没听清，再说一次',
@@ -1309,165 +1546,6 @@ export default {
     api.voiceTarget(next.id).then(() => {})
   },
 
-  clearVoiceTimer() {
-    if (this.voiceTimer) {
-      clearInterval(this.voiceTimer)
-      this.voiceTimer = null
-    }
-  },
-
-  stopVoiceRecording() {
-    if (this.recording) {
-      this.recording = false
-      recorder.cancel()
-    }
-    this.clearVoiceTimer()
-  },
-
-  voiceDown() {
-    if (this.recording || this.voiceBusy || this.voiceConfirm) return
-    if (!recorder.supported()) {
-      this.voiceStatus = '这台手表不支持录音'
-      return
-    }
-    const self = this
-    const started = Date.now()
-    this.recordSeconds = 0
-    this.voiceStatus = '正在听…松开发送'
-    const ok = recorder.start(null, (error) => {
-      if (!self.recording) return
-      self.recording = false
-      self.clearVoiceTimer()
-      self.voiceStatus = error || '录音失败'
-    })
-    if (!ok) {
-      this.voiceStatus = '录音启动失败'
-      return
-    }
-    this.recording = true
-    let lastBuzz = -1
-    this.clearVoiceTimer()
-    this.voiceTimer = setInterval(() => {
-      if (!self.recording) return
-      const seconds = Math.floor((Date.now() - started) / 1000)
-      if (seconds !== self.recordSeconds) self.recordSeconds = seconds
-      if (seconds >= 20 && seconds !== lastBuzz) {
-        lastBuzz = seconds
-        vibrator.vibrate({ mode: 'short' })
-      }
-      if (seconds >= 30) self.voiceUp()
-    }, 200)
-  },
-
-  voiceUp() {
-    if (!this.recording) return
-    this.recording = false
-    this.clearVoiceTimer()
-    const seconds = this.recordSeconds
-    if (seconds < 1) {
-      recorder.cancel()
-      this.voiceStatus = '说话时间太短'
-      return
-    }
-    this.voiceBusy = true
-    this.voiceStatus = '处理录音…'
-    const self = this
-    recorder.stop().then((data) => {
-      self.uploadVoice(data)
-    })
-  },
-
-  voiceCancelHold() {
-    if (!this.recording) return
-    this.recording = false
-    this.clearVoiceTimer()
-    recorder.cancel()
-    this.voiceStatus = ''
-  },
-
-  ensureWav(bytes) {
-    const isWav = bytes.length > 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
-    if (isWav) return bytes
-    // 不是 WAV：按 16 kHz / 16 bit / 单声道 PCM 补一个 44 字节头。
-    const out = new Uint8Array(44 + bytes.length)
-    const view = new DataView(out.buffer)
-    const ascii = (offset, text) => {
-      for (let i = 0; i < text.length; i++) out[offset + i] = text.charCodeAt(i)
-    }
-    ascii(0, 'RIFF')
-    view.setUint32(4, 36 + bytes.length, true)
-    ascii(8, 'WAVE')
-    ascii(12, 'fmt ')
-    view.setUint32(16, 16, true)
-    view.setUint16(20, 1, true)
-    view.setUint16(22, 1, true)
-    view.setUint32(24, 16000, true)
-    view.setUint32(28, 32000, true)
-    view.setUint16(32, 2, true)
-    view.setUint16(34, 16, true)
-    ascii(36, 'data')
-    view.setUint32(40, bytes.length, true)
-    out.set(bytes, 44)
-    return out
-  },
-
-  base64(bytes) {
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
-    const parts = []
-    const len = bytes.length
-    let i = 0
-    while (i + 2 < len) {
-      const n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2]
-      parts.push(chars[(n >> 18) & 63] + chars[(n >> 12) & 63] + chars[(n >> 6) & 63] + chars[n & 63])
-      i += 3
-    }
-    if (i < len) {
-      const rem = len - i
-      const n = (bytes[i] << 16) | (rem === 2 ? (bytes[i + 1] << 8) : 0)
-      parts.push(chars[(n >> 18) & 63] + chars[(n >> 12) & 63] + (rem === 2 ? chars[(n >> 6) & 63] : '=') + '=')
-    }
-    return parts.join('')
-  },
-
-  uploadVoice(data) {
-    const self = this
-    let bytes = null
-    if (data) {
-      try { bytes = new Uint8Array(data) } catch (error) { bytes = null }
-    }
-    if (!bytes || bytes.length === 0) {
-      this.voiceBusy = false
-      this.voiceStatus = '录音数据读不出来'
-      return
-    }
-    const wav = this.ensureWav(bytes)
-    const chunk = 64 * 1024
-    const total = Math.ceil(wav.length / chunk)
-    const id = 'v-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1679616).toString(36)
-    this.voiceJobId = id
-    this.voiceActive = true
-    this.voiceStatus = '上传中…'
-    const send = (seq) => {
-      if (seq >= total) {
-        self.voiceBusy = false
-        self.voiceStatus = '已上传，等电脑转写…'
-        return
-      }
-      const part = wav.subarray(seq * chunk, Math.min(wav.length, (seq + 1) * chunk))
-      api.voiceUpload(id, seq, total, self.voiceTarget, self.base64(part)).then((result) => {
-        if (!result.ok) {
-          self.voiceBusy = false
-          self.voiceActive = false
-          const code = result.data && result.data.error ? result.data.error : ''
-          self.voiceStatus = '上传失败：' + (code ? self.voiceErrorText(code) : (result.reason || '网络错误'))
-          return
-        }
-        send(seq + 1)
-      })
-    }
-    send(0)
-  },
-
   voiceSend() {
     if (!this.voiceJobId) return
     const self = this
@@ -1491,6 +1569,105 @@ export default {
     api.voiceCommit(this.voiceJobId, false).then(() => {
       self.voiceConfirm = false
       self.voiceStatus = '已取消'
+    })
+  },
+
+  // ── 自绘键盘：字母 / 符号 / 常用短语 / 拼音候选 ─────────────────
+  kbChanged() {
+    const list = ime.candidates(this.kbText || '', 4)
+    this.kbCand0 = list[0] || ''
+    this.kbCand1 = list[1] || ''
+    this.kbCand2 = list[2] || ''
+    this.kbCand3 = list[3] || ''
+  },
+
+  kbKey(ch) {
+    this.kbText = ime.push(this.kbText, ch)
+    this.kbChanged()
+  },
+
+  kbDel() {
+    this.kbText = ime.backspace(this.kbText)
+    this.kbChanged()
+  },
+
+  kbSpace() {
+    this.kbKey(' ')
+  },
+
+  kbPick(i) {
+    const list = [this.kbCand0, this.kbCand1, this.kbCand2, this.kbCand3]
+    const word = list[i]
+    if (!word) return
+    this.kbText = ime.commit(this.kbText, word)
+    this.kbChanged()
+  },
+
+  kbModeAbc() {
+    this.kbMode = 'abc'
+    this.kbChanged()
+  },
+
+  kbModeSym() {
+    this.kbMode = 'sym'
+  },
+
+  kbModePhrase() {
+    this.kbMode = 'phrase'
+    this.kbFillBoard()
+  },
+
+  kbFillBoard() {
+    const page = ime.boardPage(this.kbBoardIndex)
+    this.kbB0 = page[0] || ''
+    this.kbB1 = page[1] || ''
+    this.kbB2 = page[2] || ''
+    this.kbB3 = page[3] || ''
+    this.kbB4 = page[4] || ''
+    this.kbB5 = page[5] || ''
+    this.kbB6 = page[6] || ''
+    this.kbB7 = page[7] || ''
+    this.kbB8 = page[8] || ''
+    this.kbB9 = page[9] || ''
+    this.kbB10 = page[10] || ''
+    this.kbB11 = page[11] || ''
+    this.kbBoardLabel = (this.kbBoardIndex + 1) + '/' + ime.BOARD.length
+  },
+
+  kbBoardPrev() {
+    this.kbBoardIndex = (this.kbBoardIndex + ime.BOARD.length - 1) % ime.BOARD.length
+    this.kbFillBoard()
+  },
+
+  kbBoardNext() {
+    this.kbBoardIndex = (this.kbBoardIndex + 1) % ime.BOARD.length
+    this.kbFillBoard()
+  },
+
+  kbPhrase(i) {
+    const list = [this.kbB0, this.kbB1, this.kbB2, this.kbB3, this.kbB4, this.kbB5, this.kbB6, this.kbB7, this.kbB8, this.kbB9, this.kbB10, this.kbB11]
+    const word = list[i]
+    if (!word) return
+    this.kbText = ime.insert(this.kbText, word)
+    this.kbMode = 'abc'
+    this.kbChanged()
+  },
+
+  kbSend() {
+    const text = (this.kbText || '').trim()
+    if (!text) return
+    const self = this
+    api.input(text, this.voiceTarget).then((result) => {
+      if (result.ok) {
+        self.voiceJobId = result.data && result.data.id ? result.data.id : ''
+        self.voiceActive = true
+        self.kbText = ''
+        self.kbChanged()
+        self.voiceStatus = '已发送，等 AI…'
+      } else {
+        const code = result.data && result.data.error ? result.data.error : ''
+        self.voiceStatus = '发送失败：' + (code ? self.voiceErrorText(code) : (result.reason || '网络错误'))
+      }
     })
   },
 
@@ -1534,7 +1711,6 @@ export default {
 
   onPageChange(event) {
     this.page = event.index
-    if (this.recording && event.index !== 5) this.stopVoiceRecording()
   },
 
   // ── 审批 ───────────────────────────────
