@@ -485,6 +485,7 @@ impl App {
                 ui.separator();
                 egui::CollapsingHeader::new(crate::tr!("工具权限", "Tool permissions")).show(ui, |ui| {
                     ui.checkbox(&mut self.settings.mcp.todo_write, crate::tr!("添加待办和提醒", "Add tasks and reminders"));
+                    ui.checkbox(&mut self.settings.mcp.todo_read, crate::tr!("查询待办", "Read tasks"));
                     ui.checkbox(&mut self.settings.mcp.calendar_read, crate::tr!("查询日程", "Read calendar events"));
                     ui.checkbox(&mut self.settings.mcp.focus_control, crate::tr!("控制专注计时", "Control the focus timer"));
                 });

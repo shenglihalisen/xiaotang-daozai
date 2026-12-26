@@ -24,15 +24,16 @@ type Outcome = Result<Value, String>;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Permissions {
     pub todo_write: bool,
+    pub todo_read: bool,
     pub calendar_read: bool,
     pub focus_control: bool,
 }
 
 impl Permissions {
-    pub(crate) const ALL: Self = Self { todo_write: true, calendar_read: true, focus_control: true };
+    pub(crate) const ALL: Self = Self { todo_write: true, todo_read: true, calendar_read: true, focus_control: true };
 
     pub(crate) fn enabled(self) -> bool {
-        self.todo_write || self.calendar_read || self.focus_control
+        self.todo_write || self.todo_read || self.calendar_read || self.focus_control
     }
 }
 
@@ -40,6 +41,7 @@ impl Permissions {
 #[serde(tag = "tool", content = "arguments", rename_all = "snake_case")]
 enum Request {
     AddTodo(TodoArgs),
+    ListTodos(ListTodosArgs),
     ListCalendar(CalendarArgs),
     FocusTimer(FocusArgs),
 }
@@ -50,6 +52,12 @@ struct TodoArgs {
     text: String,
     remind_at: Option<String>,
     request_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ListTodosArgs {
+    date: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -79,6 +87,8 @@ impl App {
         match request {
             Request::AddTodo(args) if self.settings.mcp.todo_write && self.module_on(TODO_PAGE) =>
                 self.mcp_add_todo(args),
+            Request::ListTodos(args) if self.settings.mcp.todo_read && self.module_on(TODO_PAGE) =>
+                self.mcp_list_todos(args),
             Request::ListCalendar(args) if self.settings.mcp.calendar_read && self.module_on(CALENDAR_PAGE) =>
                 self.mcp_calendar(args),
             Request::FocusTimer(args) if self.settings.mcp.focus_control && self.module_on(FOCUS_PAGE) =>
@@ -124,6 +134,30 @@ impl App {
             return Err("无法保存待办，请检查数据目录。".into());
         }
         Ok(result)
+    }
+
+    fn mcp_list_todos(&self, args: ListTodosArgs) -> Outcome {
+        let day = match args.date {
+            Some(date) => NaiveDate::parse_from_str(&date, "%Y-%m-%d")
+                .ok().filter(|d| d.format("%Y-%m-%d").to_string() == date)
+                .ok_or("待办日期格式为 YYYY-MM-DD。")?,
+            None => Local::now().date_naive(),
+        };
+        let day_text = day.format("%Y-%m-%d").to_string();
+        let mut items = Vec::new();
+        for index in self.todos.display_order(&day_text) {
+            let Some(item) = self.todos.items.get(index) else { continue };
+            if !item.scheduled_on(&day_text) { continue; }
+            items.push(json!({
+                "id": index,
+                "text": item.text,
+                "due": item.due,
+                "done": item.done_for(&day_text),
+                "repeat": item.repeat,
+            }));
+            if items.len() >= 50 { break; }
+        }
+        Ok(json!({"date": day_text, "todos": items, "count": items.len()}))
     }
 
     fn mcp_calendar(&self, args: CalendarArgs) -> Outcome {
@@ -354,6 +388,10 @@ fn tool_list() -> Value {
              "remind_at":{"type":"string","description":"可选。未来的本机时间，格式 YYYY-MM-DD HH:MM。"},
              "request_id":{"type":"string","maxLength":80,"description":"可选。逻辑请求的唯一 ID，重试时复用以避免重复添加。"}
          }}, "annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":false}},
+        {"name":"list_todos", "description":"列出岛仔的待办（默认今天，可指定日期）。只读，不改任何东西。",
+         "inputSchema":{"type":"object","additionalProperties":false,"properties":{
+             "date":{"type":"string","description":"可选。本机日期，格式 YYYY-MM-DD，省略时查询今天。"}
+         }}, "annotations":{"readOnlyHint":true,"openWorldHint":false}},
         {"name":"list_calendar", "description":"查询岛仔已加载的本机日程、同步日历和邮件邀请，默认今天。只查询当前缓存。",
          "inputSchema":{"type":"object","additionalProperties":false,"properties":{
              "date":{"type":"string","description":"本机日期，格式 YYYY-MM-DD，省略时查询今天。"}
@@ -370,6 +408,7 @@ fn tool_call(params: &Value, dispatch: impl FnOnce(Request) -> Outcome) -> Value
     let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
     let outcome = match params["name"].as_str() {
         Some("add_todo") => serde_json::from_value(args).map(Request::AddTodo),
+        Some("list_todos") => serde_json::from_value(args).map(Request::ListTodos),
         Some("list_calendar") => serde_json::from_value(args).map(Request::ListCalendar),
         Some("focus_timer") => serde_json::from_value(args).map(Request::FocusTimer),
         _ => return json!({"content":[{"type":"text","text":"未知的岛仔工具。"}],"isError":true}),
@@ -456,7 +495,7 @@ mod tests {
         assert_eq!(initialize["result"]["protocolVersion"], "2025-06-18");
         assert!(session.message(br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#, |_| unreachable!()).is_none());
         let list = session.message(br#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#, |_| unreachable!()).unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 3);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 4);
         let call = session.message(br#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"focus_timer","arguments":{"action":"start","minutes":25}}}"#, |request| {
             assert!(matches!(request, Request::FocusTimer(FocusArgs { action: FocusAction::Start, minutes: Some(25) })));
             Ok(json!({"running":true}))
@@ -492,8 +531,12 @@ mod tests {
         assert_eq!(app.handle_mcp(focus(FocusAction::Pause, None)).unwrap()["running"], false);
         assert!(app.handle_mcp(focus(FocusAction::Reset, None)).is_ok());
 
+        assert!(app.handle_mcp(Request::ListTodos(ListTodosArgs { date: None })).is_err(), "todo_read 默认关");
         app.settings.mcp.todo_write = true;
         app.todos.items = vec![TodoItem::new("原有待办")];
+        app.settings.mcp.todo_read = true;
+        let listed = app.handle_mcp(Request::ListTodos(ListTodosArgs { date: None })).unwrap();
+        assert_eq!(listed["todos"][0]["text"], "原有待办");
         let at = (Local::now() + chrono::Duration::days(1)).format("%Y-%m-%d %H:%M").to_string();
         let todo = || Request::AddTodo(TodoArgs {
             text: "发安装包".into(),

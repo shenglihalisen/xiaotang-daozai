@@ -3,7 +3,7 @@
 > 2026-12-26。小蛋糕新要求：
 > ① 可以选择**工作区文件**；② 可以**自定义 API**；③ 对话**直接在岛上**完成；
 > ④ AI 分两种：**本地 Agent**（在岛上新建对话，Claude Code / Codex / DSH）和**小 Agent**（只做建日程、找东西这类小活）。
-> 同类开源项目调研见 §7。取代 v2（v2 的「小助手」部分照用，§4）。
+> 同类开源项目调研见 §7；深读笔记 [agent-projects-research.md](./agent-projects-research.md)（2026-12-26，已据此定稿：ACP/Executor/handoff/final_answer 等）。取代 v2（v2 的「小助手」部分照用，§4）。
 
 ## 0. 一句话
 

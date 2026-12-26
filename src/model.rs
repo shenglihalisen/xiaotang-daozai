@@ -687,6 +687,8 @@ impl Settings {
                 #[cfg(windows)]
                 "mcp_todo_write" => s.mcp.todo_write = v == "1",
                 #[cfg(windows)]
+                "mcp_todo_read" => s.mcp.todo_read = v == "1",
+                #[cfg(windows)]
                 "mcp_calendar_read" => s.mcp.calendar_read = v == "1",
                 #[cfg(windows)]
                 "mcp_focus_control" => s.mcp.focus_control = v == "1",
@@ -928,6 +930,8 @@ impl Settings {
                 ("expand_speed".into(), self.expand_speed.key().into()),
                 #[cfg(windows)]
                 ("mcp_todo_write".into(), (self.mcp.todo_write as u8).to_string()),
+                #[cfg(windows)]
+                ("mcp_todo_read".into(), (self.mcp.todo_read as u8).to_string()),
                 #[cfg(windows)]
                 ("mcp_calendar_read".into(), (self.mcp.calendar_read as u8).to_string()),
                 #[cfg(windows)]
