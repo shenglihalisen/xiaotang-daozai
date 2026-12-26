@@ -97,3 +97,20 @@ JS 实现根本没编进去**（与 Vela 文档“REDMI Watch 6 不支持”一�
 - `message/index.js` 有 `transferredRecordText` / `onTransferredRecordTextClick` —— 微信的语音转文字把识别结果 `s.text` 显示在按钮上（推测是手机端转写后回传文字），不是手表本地转写。
 - `recordNoop` 每 3 秒调一次，60 秒硬上限，`StopRecordError.Success` 才拿到 `s.text`。
 - 固件里 `vela_ap.bin` 还带 `system.folme`、`system.mqttmessage`、`system.interconnect` 等 35 个 `system.*` 名字。
+
+## 6. 「能不能把微信的偷过来用」——逐条评估
+
+结论：**不能直接拿**。微信录音 = 微信 rpk 的 JS + `loadLibrary("WECHAT_APP")` 背后的
+`wechat-rtos-service`（adam-rpc）原生服务，两者都绑在 `com.tencent.wechatrtos` 这个包上。
+
+| 想法 | 为什么不行 / 能到哪一步 |
+|---|---|
+| 复制微信 rpk 的 JS，改包名装我们自己的 | 微信 JS 调 `loadLibrary("WECHAT_APP")`（`@app-module/system.app` 的 `loadLibrary`）。这个库名在 vela_ap 的字符串表里只出现 1 次（`WECHAT_APP` / `BAIDU_MAP` 并列，像是给系统 App 的扩展库入口）。微信 rpk 的 manifest **没声明任何 wechat 相关 feature**，`loadLibrary` 是否对第三方包放行没有证据；就算放行，`WECHAT_APP` 背后是 `wechat-rtos-service`（`adam-rpc`）的进程，它要 `com.tencent.wechatrtos` 包 + 微信登录态 + 微信服务器才干活。 |
+| 只抄「录音 API」 | 微信的录音 API 就是 adam rpc 的 `startRecord`/`stopRecord`/`recordNoop`，是微信自己服务私有的函数名，不是公开的 `@system.*`。别家的 rpk 里没有。 |
+| 用 `system.app.loadLibrary("WECHAT_APP")` 直接调 | 没文档、没样例；`wechat feature is not defined` 这条报错说明它带 feature 门禁。而且录出来的格式是 WeChat **Silk**，还要 `decodeSilkFile` 才有 PCM——这些全在微信服务里。 |
+| 改微信 rpk 签名重打包（同证书冒名） | 签不了：rpk 是微信证书签的，重签就成另一个 app（去不到微信的授权、也连不上微信服务）；这属于篡改已签名应用，且没有源码。 |
+| **抄思路：自己写一个 BIN 表盘直调原生采音 ABI** | ✅ 唯一真能走的路：watch6-recorder 干的正是这个（`native/p65-media.c` `p65-media` 的采音 ABI + `profile.json` 里的 P65 3.100.043 指纹）。我们只能做同款。 |
+
+附：`vela_ap.bin` 里 `wechat-rtos-service` 的路径串有 18 处（`/data1/wechat-rtos-service/adam-rpc/comm/*.cpp`、
+`/data1/wechat-rtos-service/watch/watch-service/src/watch_audio_manager.cpp` 等）→ 它跟系统 AP 一起编进固件，
+但**由微信 rpk 启动**（`wechat not be installed` / `wechat.appname`）——不是给第三方快应用用的公共 API。
