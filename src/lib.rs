@@ -4,6 +4,7 @@
 //! - `anim` / `paint` / `shape` / `theme`：弹簧、矢量绘制、面板轮廓、配色字体
 //! - `model` / `lyrics` / `smtc` / `icons`：数据、歌词、系统媒体、文件图标
 //! - `native` / `tray`：仅 Windows 的窗口区域、命中穿透与托盘
+//! - `touch`：触摸手势（纵向拖动展开、左右滑动翻页）
 
 #[cfg(any(feature="sdk-js",feature="sdk-wasm"))]
 #[path="../spike/mod.rs"]
@@ -21,6 +22,10 @@ pub mod mail_compose;
 pub mod github_contrib;
 pub mod contrib_ui;
 pub mod display_layout;
+pub mod taskbar_lane;
+pub mod clock_zone;
+mod timezones;
+pub mod follow_display;
 pub mod diagnostics_tool;
 pub mod rtl_text;
 mod mail_privacy;
@@ -40,6 +45,7 @@ pub mod app;
 #[cfg(windows)]
 pub mod mcp;
 pub mod messenger;
+mod message_light;
 pub mod child_process;
 #[cfg(all(windows, feature = "sdk-js"))]
 pub mod christmas_desktop;
@@ -66,9 +72,15 @@ mod animated_skin;
 pub mod skin_paint;
 pub mod icons;
 pub mod input;
+pub mod touch;
 pub mod lyrics;
 #[cfg(feature="sdk-js")]
 mod lyrics_style;
+#[cfg(feature="sdk-js")]
+pub(crate) mod music_bar;
+pub(crate) mod meeting_link;
+pub mod office;
+mod weather_skin;
 pub mod mail;
 pub mod mail_format;
 mod mail_reader;
@@ -132,6 +144,7 @@ pub mod shape;
 mod fluid;
 pub mod smtc;
 pub mod music_volume;
+mod music_launcher;
 pub mod theme;
 pub mod settings_theme;
 mod updates;
@@ -155,3 +168,4 @@ mod ui_tests;
 #[cfg(test)]
 #[path = "bin/daozai-record/raster.rs"]
 mod preview_raster;
+mod settings_search_focus;
