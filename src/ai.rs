@@ -34,6 +34,10 @@ pub struct State {
     pub skill_on: bool,
     pub attach: Vec<String>,
     pub workspace: String,
+    /// ＋ 菜单是否展开；目标 goal / 计划 plan 的状态。
+    pub menu_open: bool,
+    pub goal: String,
+    pub plan_mode: bool,
 }
 
 impl State {

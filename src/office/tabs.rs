@@ -1046,14 +1046,15 @@ impl App {
         let by = cy + 52.0;
         // ＋ 附件：点一下挂一张示例附件 / 再点清掉（真实选文件下一步接）
         let plus_hit = c.hit(x0 + 4.0, by, 28.0, 28.0, "office-ai-plus").on_hover_cursor(egui::CursorIcon::PointingHand);
-        if plus_hit.clicked() {
-            if self.ai.attach.is_empty() { self.ai.attach.push("截图.png".into()); self.ai.attach.push("方案.md".into()); }
-            else { self.ai.attach.clear(); }
-        }
+        if plus_hit.clicked() { self.ai.menu_open = !self.ai.menu_open; }
         c.circle(x0 + 18.0, by + 14.0, 14.0, theme::BTN);
         c.centered_text(x0 + 18.0, by + 14.0, "＋", 20.0, W::Regular, theme::WHITE, H::Center);
-        if !self.ai.attach.is_empty() {
-            c.centered_text(x0 + 40.0, cy + 40.0, &format!("附件：{}", self.ai.attach.join("、")), 11.0, W::Regular, theme::GRAY, H::Left);
+        let mut status = Vec::new();
+        if !self.ai.attach.is_empty() { status.push(format!("附件：{}", self.ai.attach.join("、"))); }
+        if !self.ai.goal.is_empty() { status.push(format!("目标：{}", self.ai.goal)); }
+        if self.ai.plan_mode { status.push("计划模式".to_string()); }
+        if !status.is_empty() {
+            c.centered_text(x0 + 40.0, cy + 40.0, &status.join(" · "), 11.0, W::Regular, theme::GRAY, H::Left);
         }
         let skill_hit = c.hit(x0 + 38.0, by, 54.0, 28.0, "office-ai-skill").on_hover_cursor(egui::CursorIcon::PointingHand);
         if skill_hit.clicked() { self.ai.skill_on = !self.ai.skill_on; }
@@ -1072,6 +1073,34 @@ impl App {
         if send_hit.clicked() { self.ai.send(self.office.ai_agent); }
         c.circle(right - 14.0, by + 14.0, 15.0, theme::LINK_SOFT);
         c.centered_text(right - 14.0, by + 14.0, "↑", 20.0, W::Semibold, theme::WHITE, H::Center);
+
+        // ＋ 菜单：文件 file / 目标 goal / 计划 plan（照用户给的样式）。
+        if self.ai.menu_open {
+            let (mx, mw) = (x0 + 2.0, 176.0);
+            let mh = 3.0 * 30.0 + 8.0;
+            let my = by - mh - 4.0;
+            c.fill(mx, my, mw, mh, 12.0, Color32::from_rgb(30, 33, 42));
+            c.stroke(mx, my, mw, mh, 12.0, 0.8, Color32::from_white_alpha(30));
+            let rows = [("文件  file", 0usize), ("目标  goal", 1usize), ("计划  plan", 2usize)];
+            let mut pick = None;
+            for (i, (label, _)) in rows.iter().enumerate() {
+                let ry = my + 4.0 + i as f32 * 30.0;
+                let rh = c.hit(mx + 4.0, ry, mw - 8.0, 28.0, ("office-ai-menu", i)).on_hover_cursor(egui::CursorIcon::PointingHand);
+                let (hv, _) = c.hover_t(&rh);
+                if i == 0 || hv > 0.4 { c.fill(mx + 4.0, ry, mw - 8.0, 28.0, 8.0, Color32::from_rgb(48, 52, 64)); }
+                c.centered_text(mx + 16.0, ry + 14.0, label, 13.0, W::Regular, theme::WHITE, H::Left);
+                if rh.clicked() { pick = Some(i); }
+            }
+            if let Some(i) = pick {
+                match i {
+                    0 => { if self.ai.attach.is_empty() { self.ai.attach.push("截图.png".into()); self.ai.attach.push("方案.md".into()); } else { self.ai.attach.clear(); } }
+                    1 => { self.ai.goal = if self.ai.input.trim().is_empty() { "（未命名目标）".into() } else { self.ai.input.trim().to_string() }; }
+                    2 => { self.ai.plan_mode = !self.ai.plan_mode; }
+                    _ => {}
+                }
+                self.ai.menu_open = false;
+            }
+        }
     }
 
 }
