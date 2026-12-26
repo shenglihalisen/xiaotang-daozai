@@ -156,6 +156,19 @@ export function discover(onProgress, wide) {
     if (onProgress) onProgress(text)
   }
 
+  // 固定地址模式（小蛋糕 2026-12-26）：只试 config.hosts 里列出的电脑 IP，不做 mDNS/网段扫描/缓存。
+  if (config.hosts && config.hosts.length) {
+    say('正在找电脑…（固定地址）')
+    let chain = Promise.resolve(null)
+    config.hosts.forEach((host) => {
+      chain = chain.then((found) => {
+        if (found) return found
+        return probe(host, 1500).then((info) => (info ? { host, info } : null))
+      })
+    })
+    return chain
+  }
+
   // 配置里写死了就直接用（调试/临时固定用）。
   if (config.host) {
     return probe(config.host).then((info) => (info ? { host: config.host, info } : null))
