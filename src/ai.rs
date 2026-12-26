@@ -14,7 +14,9 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 pub const AGENT_NAMES: [&str; 6] = ["小 agent", "Claude", "Codex", "Pi", "DSH", "OpenCode"];
-pub const MODEL_NAMES: [&str; 3] = ["DeepSeek V4.1 Flash", "deepseek-chat", "deepseek-reasoner"];
+pub const MODEL_NAMES: [&str; 3] = ["DeepSeek V4.1 Flash", "GLM-5.3", "Kimi K2.6"];
+/// 界面上「模型 ▼」对应的网关 model id（Magpie 路由组）。
+pub const MODEL_IDS: [&str; 3] = ["auto/deepseek-v4.1-flash", "auto/glm-5.3", "auto/kimi-k2.6"];
 pub const PERMISSION_NAMES: [&str; 3] = ["完全权限", "只读", "逐次确认"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,8 +79,9 @@ impl State {
         self.busy = true;
         let (tx, rx) = mpsc::channel();
         self.rx = Some(rx);
+        let model = MODEL_IDS[self.model_idx % MODEL_IDS.len()].to_string();
         std::thread::spawn(move || {
-            let _ = tx.send(run_agent(agent, &prompt));
+            let _ = tx.send(run_agent(agent, &prompt, &model));
         });
     }
 
@@ -89,9 +92,9 @@ impl State {
     }
 }
 
-fn run_agent(agent: usize, prompt: &str) -> Result<String, String> {
+fn run_agent(agent: usize, prompt: &str, model: &str) -> Result<String, String> {
     match agent {
-        0 => small_agent(prompt),
+        0 => small_agent(prompt, model),
         1 => {
             let exe = npm_path(r"node_modules\@anthropic-ai\claude-code\bin\claude.exe");
             let program = if exe.is_file() { exe.to_string_lossy().into_owned() } else { "claude".into() };
@@ -153,7 +156,7 @@ struct FileConfig {
 }
 
 /// 小 agent：OpenAI 兼容的 chat/completions，一次一问一答。
-fn small_agent(prompt: &str) -> Result<String, String> {
+fn small_agent(prompt: &str, model_override: &str) -> Result<String, String> {
     let mut base = "https://api.deepseek.com".to_string();
     let mut model = "deepseek-chat".to_string();
     let mut key = String::new();
@@ -170,10 +173,14 @@ fn small_agent(prompt: &str) -> Result<String, String> {
     if let Ok(v) = std::env::var("DAOZAI_AI_BASE_URL") { if !v.trim().is_empty() { base = v; } }
     if let Ok(v) = std::env::var("DAOZAI_AI_MODEL") { if !v.trim().is_empty() { model = v; } }
     if let Ok(v) = std::env::var("DAOZAI_AI_API_KEY") { if !v.trim().is_empty() { key = v; } }
+    if !model_override.trim().is_empty() { model = model_override.trim().to_string(); }
     if key.trim().is_empty() {
         return Err("小 agent 还没配 API：在 %APPDATA%\\Daozai\\ai.json 填 {\"base_url\":\"https://api.deepseek.com\",\"model\":\"deepseek-chat\",\"api_key\":\"…\"}，或设 DAOZAI_AI_API_KEY。".into());
     }
-    let url = format!("{}/chat/completions", base.trim_end_matches('/'));
+    let base = base.trim_end_matches('/');
+    let url = if base.ends_with("/chat/completions") { base.to_string() }
+        else if base.ends_with("/v1") { format!("{base}/chat/completions") }
+        else { format!("{base}/v1/chat/completions") };
     let body = json!({
         "model": model,
         "stream": false,
