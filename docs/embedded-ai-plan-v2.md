@@ -1,6 +1,6 @@
 # 岛仔内嵌 AI · 功能完善版（v2）
 
-> 2026-12-26。取代 [embedded-ai-plan.md](./embedded-ai-plan.md) 的 v1（v1 仍是基础架构参考）。
+> 2026-12-26。取代 [embedded-ai-plan.md](./embedded-ai-plan.md) 的 v1（v1 仍是基础架构参考）。**已由 [embedded-ai-plan-v3.md](./embedded-ai-plan-v3.md) 迭代（双轨：本地 Agent 聚合 + 小助手）**，本文的「小助手」部分照用。
 > 背景变化：手表语音链路已删（`/w/voice` 等全没了），**手表键盘**成为手表文字的正式输入：`/w/input` → input 队列；
 > 另外 `watch6-recorder` 的录音未来可以转文字送进来。本文把「岛仔自己的 AI」从最小闭环补成一套完整功能。
 
