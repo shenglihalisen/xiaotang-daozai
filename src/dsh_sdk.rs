@@ -1,0 +1,74 @@
+//! 岛仔独立 DSH 的 SDK stdio 内核（daozai-sdk profile）。
+//!
+//! 与 `dsh_web.rs` 的 web 模式并行存在，但 AI 分栏的数据源走这个：
+//! spawn `node $DSH_INSTALL_DIR/lib/bin.js --profile daozai-sdk`（独立 DSH_HOME），
+//! 发 `initialize{params:{cwd,provider:'deepseek-official',model:'deepseek-chat'}}`，
+//! 之后 stdin 发 `session/prompt`、stdout 收 `session.event` / `session.status`。
+//! 协议见 `@deepseek-ai/dsh-sdk-protocol`。
+
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::{Mutex, OnceLock};
+
+struct State {
+    child: Option<Child>,
+    stdin: Option<ChildStdin>,
+    ready: bool,
+    session_id: Option<String>,
+}
+
+static STATE: OnceLock<Mutex<State>> = OnceLock::new();
+fn st() -> &'static Mutex<State> { STATE.get_or_init(|| Mutex::new(State { child: None, stdin: None, ready: false, session_id: None })) }
+
+fn dsh_home() -> std::path::PathBuf {
+    std::env::var_os("APPDATA").map(std::path::PathBuf::from).unwrap_or_default().join("Daozai").join("dsh-home")
+}
+
+fn node_exe() -> String { let p = std::path::PathBuf::from(r"C:\Program Files\nodejs\node.exe"); if p.is_file() { p.to_string_lossy().into_owned() } else { "node".into() } }
+
+/// 启动 SDK 内核并发送 initialize（不等待回复；由 reader 线程读）。
+pub fn start() -> Result<(), String> {
+    let mut s = st().lock().unwrap_or_else(|e| e.into_inner());
+    if s.child.as_mut().is_some_and(|c| c.try_wait().ok().flatten().is_none()) { return Ok(()); }
+    let dir = std::env::var_os("DSH_INSTALL_DIR").ok_or("DSH_INSTALL_DIR 未设置")?;
+    let bin = std::path::PathBuf::from(dir).join("lib").join("bin.js");
+    let mut child = Command::new(node_exe()).arg(&bin).args(["--profile", "daozai-sdk"])
+        .env("DSH_HOME", dsh_home()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+        .spawn().map_err(|e| format!("启动 daozai-sdk 失败: {e}"))?;
+    let stdin = child.stdin.take().ok_or("dsh_sdk: no stdin")?;
+    let stdout = child.stdout.take().ok_or("dsh_sdk: no stdout")?;
+    s.stdin = Some(stdin); s.child = Some(child); s.ready = false;
+    write_line(s.stdin.as_mut().unwrap(), &serde_json::json!({
+        "jsonrpc":"2.0","id":1,"method":"initialize","params":{
+            "cwd": std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+            "provider":"deepseek-official","model":"deepseek-chat"
+        }
+    }));
+    let reader = std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+            if v.get("id").and_then(|x| x.as_i64()) == Some(1) && v.get("result").is_some() { st().lock().unwrap_or_else(|e| e.into_inner()).ready = true; }
+            // TODO: session.event → ai_native DTO
+        }
+    });
+    let _ = reader;
+    Ok(())
+}
+
+fn write_line(w: &mut impl Write, v: &serde_json::Value) { let _ = w.write_all(format!("{v}\n").as_bytes()); let _ = w.flush(); }
+
+/// 发一条用户文字（未知 sessionId 会由 SDK 懒创建 session，默认 preset 是 daozai-slim）。
+pub fn prompt(text: &str) -> bool {
+    let mut s = st().lock().unwrap_or_else(|e| e.into_inner());
+    if !s.ready { return false; }
+    let sid = s.session_id.get_or_insert_with(|| "daozai-ai".to_string()).clone();
+    let Some(w) = s.stdin.as_mut() else { return false };
+    write_line(w, &serde_json::json!({
+        "jsonrpc":"2.0","id":2,"method":"session/prompt","params":{
+            "sessionId":sid,"contentBlocks":[{"type":"text","text":text}]
+        }
+    }));
+    true
+}
+
+pub fn stop() { let mut s = st().lock().unwrap_or_else(|e| e.into_inner()); if let Some(mut c) = s.child.take() { let _ = c.kill(); let _ = c.wait(); } s.stdin = None; s.ready = false; }
