@@ -1211,7 +1211,8 @@ fn ai_tab_preview_dsh_native() {
     }
     settle(&mut h);
     shot(&mut h, "ai-tab-native", "09:41");
-    assert!(shown(&h, "DSH 原生"));
+    assert!(shown(&h, "明天下午3点提醒我开会"));
+    assert!(shown(&h, "运行中"));
 }
 
 #[test]
