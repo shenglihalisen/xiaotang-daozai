@@ -1033,16 +1033,16 @@ impl App {
         if self.ai.input.is_empty() && !self.office.typing {
             c.centered_text(x0 + 14.0, cy + 18.0, "给 DSH 小助手发消息…", 16.0, W::Regular, theme::GRAY, H::Left);
         }
-        let send_hit = c.hit(right - 32.0, cy + 48.0, 32.0, 32.0, "office-ai-send").on_hover_cursor(egui::CursorIcon::PointingHand);
+        let send_hit = c.hit(right - 36.0, cy + 48.0, 32.0, 32.0, "office-ai-send").on_hover_cursor(egui::CursorIcon::PointingHand);
         if send_hit.clicked() {
             let text = self.ai.input.trim().to_string();
             if !text.is_empty() { crate::ai_native::lock().submit_text(&text); self.ai.input.clear(); }
         }
-        let stop_hit = c.hit(right - 70.0, cy + 48.0, 34.0, 32.0, "office-ai-stop").on_hover_cursor(egui::CursorIcon::PointingHand);
+        let stop_hit = c.hit(right - 70.0, cy + 48.0, 30.0, 32.0, "office-ai-stop").on_hover_cursor(egui::CursorIcon::PointingHand);
         if stop_hit.clicked() { crate::ai_native::lock().stop(); }
-        c.centered_text(right - 70.0, cy + 64.0, "■", 14.0, W::Regular, theme::GRAY, H::Center);
-        c.circle(right - 14.0, cy + 64.0, 15.0, theme::LINK_SOFT);
-        c.centered_text(right - 14.0, cy + 64.0, "↑", 20.0, W::Semibold, theme::WHITE, H::Center);
+        c.centered_text(right - 54.0, cy + 64.0, "■", 14.0, W::Regular, theme::GRAY, H::Center);
+        c.circle(right - 20.0, cy + 64.0, 15.0, theme::LINK_SOFT);
+        c.centered_text(right - 20.0, cy + 64.0, "↑", 20.0, W::Semibold, theme::WHITE, H::Center);
     }
 
     /// AI 助手分栏（UI v2）：agent 横排在上面，下面是统一对话框（已接会话状态）。
