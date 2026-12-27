@@ -10,6 +10,7 @@
 - `time-context`（知道今天/现在时间，才能理解「明天下午3点」）+ `persona`
 - `compaction`（较长对话自动压缩）
 - 文件：`@deepseek-ai/dsh-tool-fs`（读 / 写 / 改）+ `glob`、`grep`（`dsh-tool-fs-search`）
+- **2026-12-27 又补回**：`agent-instructions`（读 AGENTS.md/CLAUDE.md）、`tool-ask-user`（向用户提问）、`present`（文件交付声明）、`tool-document`（Office 文档工具）
 - 岛仔小工具（`daozai.exe --mcp`，白名单只有 4 个）：
   - `mcp__daozai__add_todo` 新增待办/提醒
   - `mcp__daozai__list_todos` 查待办

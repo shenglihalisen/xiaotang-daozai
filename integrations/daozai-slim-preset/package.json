@@ -1,6 +1,6 @@
 {
   "name": "@daozai/dsh-slim-preset",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "type": "module",
   "description": "岛仔精简 DSH agent preset（daozai-slim）：只挂岛仔小工具，无 bash/文件写/子代理",
