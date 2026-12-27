@@ -983,64 +983,82 @@ impl App {
             (g.sessions.clone(), g.selected.clone(), g.messages.clone(), g.state.running)
         };
         let (x0, y0, right) = (body.left(), body.top(), body.right());
-        // DSH 暗色 token：bg-layer-1 = neutral-bluish-875, layer-2 = 850, 强调 business blue。
-        let dsw_layer1 = Color32::from_rgb(35, 35, 36);
-        let dsw_layer2 = Color32::from_rgb(44, 44, 46);
-        let dsw_blue = Color32::from_rgb(65, 118, 230);
+        let ink = Color32::from_rgb(22, 22, 26);
+        let sub = Color32::from_rgb(120, 123, 130);
+        let blue = Color32::from_rgb(65, 118, 230);
+        let line = Color32::from_rgb(230, 232, 236);
+        c.fill(x0, y0, right - x0, body.bottom() - y0, 12.0, Color32::from_rgb(255, 255, 255));
+
+        // 顶部：会话名 + 标准模式 + ···（照 DSH 对话页）
         let active_title = selected.as_deref().and_then(|id| sessions.iter().find(|s| s.id == id))
             .map(|s| if s.title.is_empty() { s.id.clone() } else { s.title.clone() })
-            .unwrap_or_else(|| "岛仔小助手".to_string());
-        let head = if running { format!("{}  ·  运行中", active_title) } else { active_title };
-        c.centered_text(x0, y0 + 12.0, &c.fit(&head, 16.0, W::Semibold, right - x0 - 90.0), 16.0, W::Semibold, theme::WHITE, H::Left);
-        let new_hit = c.hit(right - 80.0, y0, 80.0, 24.0, "office-ai-new").on_hover_cursor(egui::CursorIcon::PointingHand);
-        if new_hit.clicked() { crate::ai_native::lock().new_chat(); }
-        c.centered_text(right, y0 + 12.0, "＋ 新对话", 12.0, W::Semibold, dsw_blue, H::Right);
+            .unwrap_or_else(|| "新对话".to_string());
+        let title = c.fit(&active_title, 16.0, W::Semibold, 280.0);
+        c.centered_text(x0 + 10.0, y0 + 15.0, &title, 16.0, W::Semibold, ink, H::Left);
+        let tw = c.text_w(&title, 16.0, W::Semibold);
+        c.centered_text(x0 + 18.0 + tw, y0 + 15.0, "标准模式", 11.0, W::Regular, sub, H::Left);
+        c.centered_text(right - 10.0, y0 + 15.0, "···", 16.0, W::Regular, sub, H::Right);
 
-        let mut cx = x0;
-        let mut pick = None;
-        for (i, s) in sessions.iter().take(4).enumerate() {
-            let label: String = if s.title.is_empty() { s.id.chars().take(20).collect() } else { s.title.chars().take(16).collect() };
-            let w = (c.text_w(&label, 11.5, W::Regular) + 18.0).min(160.0);
-            let hit = c.hit(cx, y0 + 26.0, w, 24.0, ("office-dsh-session", i)).on_hover_cursor(egui::CursorIcon::PointingHand);
-            let on = selected.as_deref() == Some(s.id.as_str());
-            c.fill(cx, y0 + 26.0, w, 24.0, 8.0, if on { dsw_layer2 } else { theme::BTN });
-            c.centered_text(cx + 8.0, y0 + 38.0, &label, 11.5, W::Regular, if on { theme::WHITE } else { theme::GRAY }, H::Left);
-            if hit.clicked() { pick = Some(s.id.clone()); }
-            cx += w + 5.0;
+        // 对话 / 轨迹 页签
+        c.centered_text(x0 + 10.0, y0 + 40.0, "对话", 13.0, W::Semibold, blue, H::Left);
+        c.fill(x0 + 10.0, y0 + 49.0, 26.0, 2.0, 1.0, blue);
+        c.centered_text(x0 + 52.0, y0 + 40.0, "轨迹", 13.0, W::Regular, sub, H::Left);
+        c.centered_text(x0 + 94.0, y0 + 40.0, "···", 13.0, W::Regular, sub, H::Left);
+        c.stroke(x0, y0 + 53.0, right - x0, 1.0, 0.0, 0.5, line);
+
+        // 正文：DSH 的「思考 · …」「运行命令 · …」+ 正文行（纯文字，无气泡）
+        let mut y = y0 + 62.0;
+        let feed_bottom = body.bottom() - 100.0;
+        if messages.is_empty() {
+            c.centered_text(x0 + 6.0, y + 8.0, if selected.is_some() { "还没有消息，发消息开始对话。" } else { "点右上「＋ 新对话」开一个会话。" }, 13.0, W::Regular, sub, H::Left);
         }
-        if let Some(id) = pick { crate::ai_native::lock().select(&id); }
-
-        let mut y = y0 + 58.0;
-        if sessions.is_empty() {
-            c.centered_text(x0, y + 10.0, "还没有 DSH 会话——点右上「＋ 新对话」开一个 daozai-slim 会话。", 13.0, W::Regular, theme::GRAY, H::Left);
-        } else if selected.is_none() {
-            c.centered_text(x0, y + 10.0, "点上面的 DSH 会话，或「＋ 新对话」。", 13.0, W::Regular, theme::GRAY, H::Left);
-        } else {
-            if messages.is_empty() { c.centered_text(x0, y + 10.0, "还没有消息，输入第一句开始对话。", 13.0, W::Regular, theme::GRAY, H::Left); }
-            for ev in messages.iter().rev().take(7).collect::<Vec<_>>().into_iter().rev() {
-                let text = crate::ai::one_line(&ev.text, 70);
-                let (line, color) = match ev.kind.as_str() {
-                    "tool_call" => (format!("工具 {} {}", ev.name, crate::ai::clip(&ev.args, 30)), theme::GRAY),
-                    "tool_result" => (format!("{} {}", if ev.is_error { "失败" } else { "结果" }, ev.name), theme::GRAY),
-                    "turn_end" => ("── 结束 ──".to_string(), theme::GRAY),
-                    _ => (text, theme::WHITE),
-                };
-                if y + 20.0 > body.bottom() - 94.0 { break; }
-                let line = c.fit(&line, 13.0, W::Regular, right - x0 - 24.0);
-                let w = (c.text_w(&line, 13.0, W::Regular) + 16.0).min(right - x0);
-                c.fill(x0, y, w, 22.0, 8.0, if ev.kind == "tool_call" || ev.kind == "tool_result" { dsw_layer2 } else { dsw_layer1 });
-                c.centered_text(x0 + 8.0, y + 11.0, &line, 13.0, W::Regular, color, H::Left);
-                y += 26.0;
+        for ev in messages.iter().rev().take(10).collect::<Vec<_>>().into_iter().rev() {
+            if y + 20.0 > feed_bottom { break; }
+            match ev.kind.as_str() {
+                "reasoning" => {
+                    c.centered_text(x0 + 6.0, y + 8.0, &format!("思考 · {}", crate::ai::clip(&crate::ai::one_line(&ev.text, 90), 90)), 11.5, W::Regular, sub, H::Left);
+                    y += 20.0;
+                }
+                "tool_call" => {
+                    c.centered_text(x0 + 6.0, y + 8.0, &format!("› 运行命令 · {} {}", ev.name, crate::ai::clip(&ev.args, 36)), 12.0, W::Regular, sub, H::Left);
+                    y += 20.0;
+                }
+                "tool_result" => {
+                    c.centered_text(x0 + 16.0, y + 8.0, &format!("{} {}", if ev.is_error { "失败" } else { "完成" }, ev.name), 11.5, W::Regular, sub, H::Left);
+                    y += 18.0;
+                }
+                "turn_end" => { y += 4.0; }
+                _ => {
+                    let text = crate::ai::one_line(&ev.text, 400);
+                    let chars: Vec<char> = text.chars().collect();
+                    for chunk in chars.chunks(34) {
+                        if y + 20.0 > feed_bottom { break; }
+                        let part: String = chunk.iter().collect();
+                        c.centered_text(x0 + 6.0, y + 8.0, &part, 14.0, W::Regular, ink, H::Left);
+                        y += 22.0;
+                    }
+                    y += 4.0;
+                }
             }
         }
+        if running {
+            c.centered_text(x0 + 6.0, feed_bottom + 6.0, "● 深度求索中，用时 10分14秒 …", 11.5, W::Regular, blue, H::Left);
+        }
+
+        // 底部输入卡（DSH InputBar 样式）
         let cy = body.bottom() - 86.0;
-        c.fill(x0, cy, right - x0, 86.0, 18.0, dsw_layer2);
-        c.stroke(x0, cy, right - x0, 86.0, 18.0, 1.0, Color32::from_white_alpha(15));
-        let input_hit = c.hit(x0 + 4.0, cy + 2.0, right - x0 - 70.0, 36.0, "office-ai-focus").on_hover_cursor(egui::CursorIcon::Text);
+        c.fill(x0, cy, right - x0, 86.0, 18.0, Color32::from_rgb(255, 255, 255));
+        c.stroke(x0, cy, right - x0, 86.0, 18.0, 1.0, line);
+        let input_hit = c.hit(x0 + 4.0, cy + 2.0, right - x0 - 70.0, 40.0, "office-ai-focus").on_hover_cursor(egui::CursorIcon::Text);
         if input_hit.clicked() { self.office_start_typing(); }
         if self.ai.input.is_empty() && !self.office.typing {
-            c.centered_text(x0 + 14.0, cy + 18.0, "给 DSH 小助手发消息…", 14.0, W::Regular, theme::GRAY, H::Left);
+            c.centered_text(x0 + 14.0, cy + 18.0, "发消息或创建任务，/ 调用指令，@ 文件或对话", 14.0, W::Regular, sub, H::Left);
         }
+        c.circle(x0 + 22.0, cy + 62.0, 13.0, Color32::from_rgb(243, 244, 246));
+        c.centered_text(x0 + 22.0, cy + 62.0, "＋", 18.0, W::Regular, sub, H::Center);
+        c.centered_text(x0 + 42.0, cy + 62.0, "完全权限", 12.0, W::Regular, sub, H::Left);
+        c.centered_text(right - 124.0, cy + 62.0, "DeepSeek V4.1 Flash · routing group Max", 11.0, W::Regular, sub, H::Right);
+        c.centered_text(right - 46.0, cy + 62.0, "麦", 12.0, W::Regular, sub, H::Center);
         let send_hit = c.hit(right - 36.0, cy + 48.0, 32.0, 32.0, "office-ai-send").on_hover_cursor(egui::CursorIcon::PointingHand);
         if send_hit.clicked() {
             let text = self.ai.input.trim().to_string();
@@ -1048,9 +1066,9 @@ impl App {
         }
         let stop_hit = c.hit(right - 70.0, cy + 48.0, 30.0, 32.0, "office-ai-stop").on_hover_cursor(egui::CursorIcon::PointingHand);
         if stop_hit.clicked() { crate::ai_native::lock().stop(); }
-        c.centered_text(right - 54.0, cy + 64.0, "■", 14.0, W::Regular, theme::GRAY, H::Center);
-        c.circle(right - 20.0, cy + 64.0, 15.0, dsw_blue);
-        c.centered_text(right - 20.0, cy + 64.0, "↑", 20.0, W::Semibold, theme::WHITE, H::Center);
+        c.circle(right - 20.0, cy + 64.0, 15.0, blue);
+        if running { c.fill(right - 26.0, cy + 58.0, 12.0, 12.0, 2.0, theme::WHITE); }
+        else { c.centered_text(right - 20.0, cy + 64.0, "↑", 20.0, W::Semibold, theme::WHITE, H::Center); }
     }
 
     /// AI 助手分栏（UI v2）：agent 横排在上面，下面是统一对话框（已接会话状态）。
