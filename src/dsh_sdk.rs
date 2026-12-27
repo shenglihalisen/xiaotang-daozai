@@ -1,6 +1,5 @@
 //! 岛仔独立 DSH 的 SDK stdio 内核（daozai-sdk profile）。
 //!
-//! 与 `dsh_web.rs` 的 web 模式并行存在，但 AI 分栏的数据源走这个：
 //! spawn `node $DSH_INSTALL_DIR/lib/bin.js --profile daozai-sdk`（独立 DSH_HOME），
 //! 发 `initialize{params:{cwd,provider:'deepseek-official',model:'deepseek-chat'}}`，
 //! 之后 stdin 发 `session/prompt`、stdout 收 `session.event` / `session.status`。
@@ -101,7 +100,17 @@ pub fn prompt(text: &str) -> bool {
 pub fn stop() { let mut s = st().lock().unwrap_or_else(|e| e.into_inner()); if let Some(mut c) = s.child.take() { let _ = c.kill(); let _ = c.wait(); } s.stdin = None; s.ready = false; s.stopped = true; let mut g = crate::ai_native::lock(); g.state.running = false; g.state.active = false; }
 
 /// 只尝试启动一次（供 UI 每帧调用，不会反复 spawn）。
-pub fn ensure_started() { let stopped = st().lock().unwrap_or_else(|e| e.into_inner()).stopped; if !stopped { let _ = start(); } }
+pub fn ensure_started() {
+    let (stopped, alive) = { let mut s = st().lock().unwrap_or_else(|e| e.into_inner());
+        (s.stopped, s.child.as_mut().is_some_and(|c| c.try_wait().ok().flatten().is_none())) };
+    if stopped || alive { return; }
+    static LAST_TRY: OnceLock<Mutex<Option<std::time::Instant>>> = OnceLock::new();
+    let mut last = LAST_TRY.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|e| e.into_inner());
+    if last.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(3)) { return; }
+    *last = Some(std::time::Instant::now());
+    drop(last);
+    let _ = start();
+}
 
 #[cfg(test)]
 mod tests {

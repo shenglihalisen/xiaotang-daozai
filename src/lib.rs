@@ -45,7 +45,6 @@ pub mod app;
 #[cfg(windows)]
 pub mod mcp;
 pub mod ai;
-pub mod dsh_web;
 pub mod dsh_sdk;
 pub mod ai_native;
 pub mod messenger;
