@@ -50,3 +50,10 @@
 2. 退出主 DSH（关闭 DeepSeek Harness 窗口）→ 岛仔 AI 分栏照常能发消息。
 3. 岛仔退出 → 独立内核进程也被清掉（无残留 dsh 子进程）。
 4. 删除/损坏主 DSH 的配置不影响 `%APPDATA%\Daozai\dsh-home`。
+
+
+## 状态（Round 10）
+- K0 完成：独立 %APPDATA%\\Daozai\\dsh-home\\profiles\\daozai，daozai-slim preset 已装。
+- dsh_web.rs 可起独立 dsh web（dsh web: http://127.0.0.1:<port>/?token=…，实测 200）。
+- ❌ 未完成：i_native 的 dsh_sessions/dsh_event 等仍从主 DSH 的 @daozai/deepseek-harness 插件来（同主 DSH 的 session store）——要切到独立内核的 HTTP/SDK 数据源。
+- WebView2 套壳已按小蛋糕要求撤回（42fc223）；UI 已改原生 egui。
