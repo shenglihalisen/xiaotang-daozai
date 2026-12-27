@@ -983,11 +983,32 @@ impl App {
             (g.sessions.clone(), g.selected.clone(), g.messages.clone(), g.state.running)
         };
         let (x0, y0, right) = (body.left(), body.top(), body.right());
-        let ink = Color32::from_rgb(22, 22, 26);
-        let sub = Color32::from_rgb(120, 123, 130);
+        if !cfg!(test) {
+            let mut g = crate::ai_native::lock();
+            if g.selected.is_none() && g.messages.is_empty() && !g.busy { g.new_chat(); }
+        }
         let blue = Color32::from_rgb(65, 118, 230);
-        let line = Color32::from_rgb(230, 232, 236);
-        c.fill(x0, y0, right - x0, body.bottom() - y0, 12.0, Color32::from_rgb(255, 255, 255));
+        // 进 AI 分栏默认=新对话：只显示一条输入框；开始输入后才展开成完整对话（深色）。
+        if messages.is_empty() && !self.office.typing && self.ai.input.is_empty() {
+            c.fill(x0, y0, right - x0, body.bottom() - y0, 12.0, Color32::from_rgb(255, 255, 255));
+            let bx = x0 + 70.0; let bw = right - x0 - 140.0; let bh = 78.0; let by = y0 + (body.bottom() - y0 - bh) / 2.0;
+            c.fill(bx, by, bw, bh, 22.0, Color32::from_rgb(255, 255, 255));
+            c.stroke(bx, by, bw, bh, 22.0, 1.0, Color32::from_rgb(220, 223, 230));
+            c.centered_text(bx + 18.0, by + 22.0, "发消息或创建任务，/ 调用指令，@ 文件或对话", 13.0, W::Regular, Color32::from_rgb(130, 134, 142), H::Left);
+            c.circle(bx + 22.0, by + 55.0, 13.0, Color32::from_rgb(243, 244, 246)); c.centered_text(bx + 22.0, by + 55.0, "+", 18.0, W::Regular, Color32::from_rgb(120, 123, 130), H::Center);
+            c.centered_text(bx + 42.0, by + 55.0, "完全权限", 12.0, W::Regular, Color32::from_rgb(120, 123, 130), H::Left);
+            c.centered_text(bx + bw - 60.0, by + 55.0, "DeepSeek V4.1 Flash", 11.0, W::Regular, Color32::from_rgb(120, 123, 130), H::Right);
+            c.circle(bx + bw - 22.0, by + 55.0, 15.0, blue); c.centered_text(bx + bw - 22.0, by + 55.0, "↑", 20.0, W::Semibold, theme::WHITE, H::Center);
+            let hit = c.hit(bx, by, bw, bh, "office-ai-focus").on_hover_cursor(egui::CursorIcon::Text);
+            if hit.clicked() { self.office_start_typing(); }
+            let send_hit = c.hit(bx + bw - 40.0, by + 38.0, 36.0, 32.0, "office-ai-send").on_hover_cursor(egui::CursorIcon::PointingHand);
+            if send_hit.clicked() { let text = self.ai.input.trim().to_string(); if !text.is_empty() { crate::ai_native::lock().submit_text(&text); self.ai.input.clear(); } }
+            return;
+        }
+        let ink = Color32::from_rgb(236, 237, 242);
+        let sub = Color32::from_rgb(150, 153, 162);
+        let line = Color32::from_rgb(50, 50, 54);
+        c.fill(x0, y0, right - x0, body.bottom() - y0, 12.0, Color32::from_rgb(21, 21, 23));
 
         // 顶部：会话名 + 标准模式 + ···（照 DSH 对话页）
         let active_title = selected.as_deref().and_then(|id| sessions.iter().find(|s| s.id == id))
@@ -1067,7 +1088,7 @@ impl App {
 
         // 底部输入卡（DSH InputBar 样式）
         let cy = body.bottom() - 86.0;
-        c.fill(x0, cy, right - x0, 86.0, 18.0, Color32::from_rgb(255, 255, 255));
+        c.fill(x0, cy, right - x0, 86.0, 18.0, Color32::from_rgb(44, 44, 46));
         c.stroke(x0, cy, right - x0, 86.0, 18.0, 1.0, line);
         let input_hit = c.hit(x0 + 4.0, cy + 2.0, right - x0 - 70.0, 40.0, "office-ai-focus").on_hover_cursor(egui::CursorIcon::Text);
         if input_hit.clicked() { self.office_start_typing(); }
