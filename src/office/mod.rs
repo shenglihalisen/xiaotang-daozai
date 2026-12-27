@@ -668,8 +668,7 @@ impl App {
         }
         if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
             let text = self.ai.input.trim().to_string();
-            if !text.is_empty() {
-                crate::ai_native::lock().submit_text(&text);
+            if !text.is_empty() && crate::dsh_sdk::prompt(&text) {
                 self.ai.input.clear();
             }
         }

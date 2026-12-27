@@ -14,11 +14,12 @@ struct State {
     child: Option<Child>,
     stdin: Option<ChildStdin>,
     ready: bool,
+    stopped: bool,
     session_id: Option<String>,
 }
 
 static STATE: OnceLock<Mutex<State>> = OnceLock::new();
-fn st() -> &'static Mutex<State> { STATE.get_or_init(|| Mutex::new(State { child: None, stdin: None, ready: false, session_id: None })) }
+fn st() -> &'static Mutex<State> { STATE.get_or_init(|| Mutex::new(State { child: None, stdin: None, ready: false, stopped: false, session_id: None })) }
 
 fn dsh_home() -> std::path::PathBuf {
     std::env::var_os("APPDATA").map(std::path::PathBuf::from).unwrap_or_default().join("Daozai").join("dsh-home")
@@ -30,7 +31,7 @@ fn node_exe() -> String { let p = std::path::PathBuf::from(r"C:\Program Files\no
 pub fn start() -> Result<(), String> {
     let mut s = st().lock().unwrap_or_else(|e| e.into_inner());
     if s.child.as_mut().is_some_and(|c| c.try_wait().ok().flatten().is_none()) { return Ok(()); }
-    let dir = std::env::var_os("DSH_INSTALL_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from(r"D:\app\dsh\resources\app\dsh"));
+    let dir = std::env::var_os("DSH_INSTALL_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from(r"D:\app\dsh\resources\app\dsh\node_modules\@deepseek-ai\dsh"));
     let bin = dir.join("lib").join("bin.js");
     if !bin.is_file() { return Err(format!("找不到 DSH CLI: {}", bin.display())); }
     let mut child = Command::new(node_exe()).arg(&bin).args(["--profile", "daozai-sdk"])
@@ -38,7 +39,7 @@ pub fn start() -> Result<(), String> {
         .spawn().map_err(|e| format!("启动 daozai-sdk 失败: {e}"))?;
     let stdin = child.stdin.take().ok_or("dsh_sdk: no stdin")?;
     let stdout = child.stdout.take().ok_or("dsh_sdk: no stdout")?;
-    s.stdin = Some(stdin); s.child = Some(child); s.ready = false; s.session_id = None;
+    s.stdin = Some(stdin); s.child = Some(child); s.ready = false; s.stopped = false; s.session_id = None;
     write_line(s.stdin.as_mut().unwrap(), &serde_json::json!({
         "jsonrpc":"2.0","id":1,"method":"initialize","params":{
             "cwd": std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
@@ -83,6 +84,8 @@ fn write_line(w: &mut impl Write, v: &serde_json::Value) { let _ = w.write_all(f
 
 /// 发一条用户文字（未知 sessionId 会由 SDK 懒创建 session，默认 preset 是 daozai-slim）。
 pub fn prompt(text: &str) -> bool {
+    let need_restart = { let mut s = st().lock().unwrap_or_else(|e| e.into_inner()); if s.stopped { s.stopped = false; true } else { false } };
+    if need_restart { let _ = start(); return false; }
     let mut s = st().lock().unwrap_or_else(|e| e.into_inner());
     if !s.ready { return false; }
     let sid = s.session_id.get_or_insert_with(|| format!("daozai-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs())).clone();
@@ -95,10 +98,10 @@ pub fn prompt(text: &str) -> bool {
     true
 }
 
-pub fn stop() { let mut s = st().lock().unwrap_or_else(|e| e.into_inner()); if let Some(mut c) = s.child.take() { let _ = c.kill(); let _ = c.wait(); } s.stdin = None; s.ready = false; }
+pub fn stop() { let mut s = st().lock().unwrap_or_else(|e| e.into_inner()); if let Some(mut c) = s.child.take() { let _ = c.kill(); let _ = c.wait(); } s.stdin = None; s.ready = false; s.stopped = true; let mut g = crate::ai_native::lock(); g.state.running = false; g.state.active = false; }
 
 /// 只尝试启动一次（供 UI 每帧调用，不会反复 spawn）。
-pub fn ensure_started() { let _ = start(); }
+pub fn ensure_started() { let stopped = st().lock().unwrap_or_else(|e| e.into_inner()).stopped; if !stopped { let _ = start(); } }
 
 #[cfg(test)]
 mod tests {
@@ -119,4 +122,4 @@ mod tests {
         stop();
     }
 }
-pub fn new_chat() { let mut s = st().lock().unwrap_or_else(|e| e.into_inner()); s.session_id = None; let mut g = crate::ai_native::lock(); g.messages.clear(); g.cursor = 0; g.selected = None; g.state.running = false; g.state.active = false; }
+pub fn new_chat() { let mut s = st().lock().unwrap_or_else(|e| e.into_inner()); s.session_id = None; s.stopped = false; let mut g = crate::ai_native::lock(); g.messages.clear(); g.cursor = 0; g.selected = None; g.state.running = false; g.state.active = false; }

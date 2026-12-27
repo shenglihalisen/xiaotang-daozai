@@ -999,7 +999,7 @@ impl App {
             let hit = c.hit(bx, by, bw, bh, "office-ai-focus").on_hover_cursor(egui::CursorIcon::Text);
             if hit.clicked() { self.office_start_typing(); }
             let send_hit = c.hit(bx + bw - 40.0, by + 38.0, 36.0, 32.0, "office-ai-send").on_hover_cursor(egui::CursorIcon::PointingHand);
-            if send_hit.clicked() { let text = self.ai.input.trim().to_string(); if !text.is_empty() { crate::dsh_sdk::prompt(&text); self.ai.input.clear(); } }
+            if send_hit.clicked() { let text = self.ai.input.trim().to_string(); if !text.is_empty() && crate::dsh_sdk::prompt(&text) { self.ai.input.clear(); } }
             return;
         }
         let ink = Color32::from_rgb(236, 237, 242);
@@ -1102,7 +1102,7 @@ impl App {
         let send_hit = c.hit(right - 36.0, cy + 48.0, 32.0, 32.0, "office-ai-send").on_hover_cursor(egui::CursorIcon::PointingHand);
         if send_hit.clicked() {
             let text = self.ai.input.trim().to_string();
-            if !text.is_empty() { crate::dsh_sdk::prompt(&text); self.ai.input.clear(); }
+            if !text.is_empty() && crate::dsh_sdk::prompt(&text) { self.ai.input.clear(); }
         }
         let stop_hit = c.hit(right - 70.0, cy + 48.0, 30.0, 32.0, "office-ai-stop").on_hover_cursor(egui::CursorIcon::PointingHand);
         if stop_hit.clicked() { crate::dsh_sdk::stop(); }
