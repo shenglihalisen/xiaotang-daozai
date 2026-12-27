@@ -93,3 +93,7 @@ pub fn prompt(text: &str) -> bool {
 }
 
 pub fn stop() { let mut s = st().lock().unwrap_or_else(|e| e.into_inner()); if let Some(mut c) = s.child.take() { let _ = c.kill(); let _ = c.wait(); } s.stdin = None; s.ready = false; }
+
+static ENSURE_ONCE: OnceLock<()> = OnceLock::new();
+/// 只尝试启动一次（供 UI 每帧调用，不会反复 spawn）。
+pub fn ensure_started() { if ENSURE_ONCE.set(()).is_ok() { let _ = start(); } }
