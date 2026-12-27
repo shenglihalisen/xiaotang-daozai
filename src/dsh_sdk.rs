@@ -48,7 +48,28 @@ pub fn start() -> Result<(), String> {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
             let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
             if v.get("id").and_then(|x| x.as_i64()) == Some(1) && v.get("result").is_some() { st().lock().unwrap_or_else(|e| e.into_inner()).ready = true; }
-            // TODO: session.event → ai_native DTO
+            else if v.get("method").and_then(|x| x.as_str()) == Some("session.status") {
+                let s = &v["params"]["status"];
+                let mut g = crate::ai_native::lock();
+                if let Some(sid) = v["params"]["sessionId"].as_str() { if g.selected.is_none() { g.selected = Some(sid.to_string()); g.cursor = 0; } }
+                g.state.running = s == "running"; g.state.active = s == "running";
+            } else if v.get("method").and_then(|x| x.as_str()) == Some("session.event") {
+                let p = &v["params"]; let sid = p["sessionId"].as_str().unwrap_or("").to_string();
+                let ev = &p["event"]; let seq = ev["seq"].as_i64().unwrap_or(0); let et = ev["type"].as_str().unwrap_or("");
+                let mut text = String::new(); let mut name = String::new(); let mut call = String::new(); let mut args = String::new(); let mut is_err = false;
+                let kind = match et {
+                    "turn/start" => "turn_start",
+                    "turn/end" => "turn_end",
+                    "assistant/message" => { if let Some(a) = ev["data"]["message"]["content"].as_array() { for b in a { if b["type"]=="text" { text.push_str(b["text"].as_str().unwrap_or("")); } } } "text" }
+                    "tool/call" => { name = ev["data"]["name"].as_str().unwrap_or("").to_string(); call = ev["data"]["callId"].as_str().unwrap_or("").to_string(); args = ev["data"]["arguments"].as_str().unwrap_or("").to_string(); "tool_call" }
+                    "tool/result" => { call = ev["data"]["message"]["toolCallId"].as_str().unwrap_or("").to_string(); is_err = ev["data"]["message"]["isError"].as_bool().unwrap_or(false); "tool_result" }
+                    "assistant/attempt" => "reasoning",
+                    _ => "reasoning",
+                };
+                let mut g = crate::ai_native::lock();
+                if g.selected.is_none() && !sid.is_empty() { g.selected = Some(sid.clone()); g.cursor = 0; }
+                let _ = g.apply_event(&serde_json::json!({"session_id": sid, "seq": seq, "kind": kind, "text": text, "name": name, "call_id": call, "args": args, "is_error": is_err}));
+            }
         }
     });
     let _ = reader;
