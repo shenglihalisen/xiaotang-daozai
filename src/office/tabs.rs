@@ -984,10 +984,6 @@ impl App {
         };
         let (x0, y0, right) = (body.left(), body.top(), body.right());
         if !cfg!(test) { crate::dsh_sdk::ensure_started(); }
-        if !cfg!(test) {
-            let mut g = crate::ai_native::lock();
-            if g.selected.is_none() && g.messages.is_empty() && !g.busy { g.new_chat(); }
-        }
         let blue = Color32::from_rgb(65, 118, 230);
         // 进 AI 分栏默认=新对话：只显示一条输入框；开始输入后才展开成完整对话（深色）。
         if messages.is_empty() && !self.office.typing && self.ai.input.is_empty() {

@@ -525,21 +525,12 @@ impl State {
             Action::InputAck { id, sent, error } => {
                 return crate::watch::input_ack(&id, sent, error);
             }
-            Action::DshSessions { sessions } => {
-                crate::ai_native::ingest_sessions(&json!({"sessions": sessions}));
-            }
-            Action::DshState { session_id, cursor, active, running, queue, pending_input } => {
-                crate::ai_native::ingest_state(&json!({"session_id": session_id, "cursor": cursor,
-                    "active": active, "running": running, "queue": queue, "pending_input": pending_input}));
-            }
-            Action::DshEvent { session_id, seq, kind, text, name, call_id, args, is_error } => {
-                crate::ai_native::ingest_event(&json!({"session_id": session_id, "seq": seq, "kind": kind,
-                    "text": text, "name": name, "call_id": call_id, "args": args, "is_error": is_error}));
-            }
-            Action::DshCommandResult { id, ok, result, error } => {
-                crate::ai_native::ingest_command_result(&json!({"id": id, "ok": ok, "result": result, "error": error}));
-            }
-            Action::PollDshCommand => return crate::ai_native::poll_command_response(),
+            // 主 DSH 的 ai_native 桥已断开（AI 分栏数据源改为独立 dsh_sdk 内核）。
+            Action::DshSessions { .. } => {}
+            Action::DshState { .. } => {}
+            Action::DshEvent { .. } => {}
+            Action::DshCommandResult { .. } => {}
+            Action::PollDshCommand => return Value::Null,
         }
         json!({"ok": true, "preview": preview})
     }
