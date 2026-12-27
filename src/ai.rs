@@ -34,6 +34,8 @@ pub struct State {
     pub permission: usize,
     pub model_idx: usize,
     pub skill_on: bool,
+    /// DSH 同款页签：0=对话，1=轨迹。
+    pub ui_tab: usize,
     pub attach: Vec<String>,
     pub workspace: String,
     /// ＋ 菜单是否展开；目标 goal / 计划 plan 的状态。
