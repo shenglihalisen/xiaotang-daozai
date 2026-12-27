@@ -983,7 +983,7 @@ impl App {
             (g.sessions.clone(), g.selected.clone(), g.messages.clone(), g.state.running)
         };
         let (x0, y0, right) = (body.left(), body.top(), body.right());
-        c.centered_text(x0, y0 + 12.0, "DSH 原生 · 精简 DSH（daozai-slim）", 15.0, W::Semibold, theme::WHITE, H::Left);
+        c.centered_text(x0, y0 + 12.0, &format!("DSH 原生 · 精简 DSH（daozai-slim）{}", if running { " · 运行中" } else { "" }), 15.0, W::Semibold, theme::WHITE, H::Left);
         let new_hit = c.hit(right - 80.0, y0, 80.0, 24.0, "office-ai-new").on_hover_cursor(egui::CursorIcon::PointingHand);
         if new_hit.clicked() { crate::ai_native::lock().new_chat(); }
         c.centered_text(right, y0 + 12.0, "＋ 新对话", 12.0, W::Semibold, theme::LINK_SOFT, H::Right);
@@ -1011,18 +1011,19 @@ impl App {
             for ev in messages.iter().rev().take(7).collect::<Vec<_>>().into_iter().rev() {
                 let text = crate::ai::one_line(&ev.text, 70);
                 let (line, color) = match ev.kind.as_str() {
-                    "tool_call" => (format!("⚙ {} {}", ev.name, crate::ai::clip(&ev.args, 30)), theme::GRAY),
-                    "tool_result" => (format!("{} {}", if ev.is_error { "✗" } else { "✓" }, ev.name), theme::GRAY),
+                    "tool_call" => (format!("工具 {} {}", ev.name, crate::ai::clip(&ev.args, 30)), theme::GRAY),
+                    "tool_result" => (format!("{} {}", if ev.is_error { "失败" } else { "结果" }, ev.name), theme::GRAY),
                     "turn_end" => ("── 结束 ──".to_string(), theme::GRAY),
                     _ => (text, theme::WHITE),
                 };
                 if y + 20.0 > body.bottom() - 94.0 { break; }
-                c.centered_text(x0 + 4.0, y + 8.0, &c.fit(&line, 13.0, W::Regular, right - x0 - 8.0), 13.0, W::Regular, color, H::Left);
-                y += 22.0;
+                let line = c.fit(&line, 13.0, W::Regular, right - x0 - 24.0);
+                let w = (c.text_w(&line, 13.0, W::Regular) + 16.0).min(right - x0);
+                c.fill(x0, y, w, 22.0, 8.0, if ev.kind == "tool_call" || ev.kind == "tool_result" { theme::BTN } else { theme::CARD });
+                c.centered_text(x0 + 8.0, y + 11.0, &line, 13.0, W::Regular, color, H::Left);
+                y += 26.0;
             }
         }
-        if running { c.centered_text(right, y0 + 12.0, "● 运行中", 11.0, W::Semibold, theme::LINK_SOFT, H::Right); }
-
         let cy = body.bottom() - 86.0;
         c.fill(x0, cy, right - x0, 86.0, 18.0, theme::CARD);
         c.stroke(x0, cy, right - x0, 86.0, 18.0, 0.8, Color32::from_white_alpha(24));

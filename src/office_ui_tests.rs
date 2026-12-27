@@ -1188,3 +1188,28 @@ fn input_hints_stay_readable_in_every_skin() {
     }
     assert!(failed.is_empty(), "看不清：{failed:#?}");
 }
+
+#[test]
+fn ai_tab_preview_dsh_native() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = office();
+    open(&mut h);
+    h.app.office.tab = Tab::Ai;
+    settle(&mut h);
+    shot(&mut h, "ai-tab-empty", "09:41");
+    {
+        let mut g = crate::ai_native::lock();
+        let _ = g.apply_sessions(&serde_json::json!({"sessions":[
+            {"id":"dsh-1","title":"明天下午3点提醒我开会","cwd":"D:\\workbuddyprojets\\2026-11-28-22-04-31\\daozai","running":false,"updated_at":1760000000,"blank":false,"agent_preset":"daozai-slim"},
+            {"id":"dsh-2","title":"改一下 README 的安装步骤","cwd":"D:\\workbuddyprojets\\2026-11-28-22-04-31\\daozai","running":true,"updated_at":1759999000,"blank":false,"agent_preset":"standard"}
+        ]}));
+        g.select("dsh-1");
+        let _ = g.apply_state(&serde_json::json!({"session_id":"dsh-1","cursor":3,"active":true,"running":true,"queue":0,"pending_input":[]}));
+        let _ = g.apply_event(&serde_json::json!({"session_id":"dsh-1","seq":1,"kind":"text","text":"已添加待办：开会 · 2026-12-27 15:00 提醒"}));
+        let _ = g.apply_event(&serde_json::json!({"session_id":"dsh-1","seq":2,"kind":"tool_call","name":"mcp__daozai__add_todo","call_id":"c1","args":"{\"text\":\"开会\",\"remind_at\":\"2026-12-27 15:00\"}"}));
+        let _ = g.apply_event(&serde_json::json!({"session_id":"dsh-1","seq":3,"kind":"tool_result","name":"mcp__daozai__add_todo","call_id":"c1","text":"{\"created\":true}"}));
+    }
+    settle(&mut h);
+    shot(&mut h, "ai-tab-native", "09:41");
+    assert!(shown(&h, "DSH 原生"));
+}

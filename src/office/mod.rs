@@ -657,7 +657,7 @@ impl App {
         let rect = Rect::from_min_size(origin + Vec2::new(body.left() + 14.0, body.bottom() - 86.0 + 10.0), Vec2::new(body.width() - 70.0, 22.0));
         let edit = egui::TextEdit::singleline(&mut self.ai.input).id(egui::Id::new("office-ai-input")).frame(false).margin(egui::Margin::ZERO)
             .vertical_align(egui::Align::Center).text_color(theme::WHITE).font(theme::font(15.0, W::Regular)).desired_width(rect.width())
-            .hint_text(egui::RichText::new(if self.office.ai_agent == 0 { crate::tr!("给小 agent 发消息…", "Message the small agent…") } else { crate::tr!("给这个 agent 发消息…", "Message the agent…") }).color(theme::GRAY).font(theme::font(15.0, W::Regular)));
+            .hint_text(egui::RichText::new(if self.office.ai_agent == 0 { crate::tr!("给 DSH 小助手发消息…", "Message the DSH assistant…") } else { crate::tr!("给 DSH 小助手发消息…", "Message the DSH assistant…") }).color(theme::GRAY).font(theme::font(15.0, W::Regular)));
         let response = ui.put(rect, edit);
         if !self.office.focused {
             self.office.focused = true;
