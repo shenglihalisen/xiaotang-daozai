@@ -1,4 +1,4 @@
-# 岛仔内嵌 AI · v3：双轨助手（本地 Agent 聚合 + 小助手）
+# 岛仔内嵌 AI · v3：双轨助手（本地 Agent 聚合 + 小助手）\n\n> 2026-12-27：自研对话框有长度截断等问题，改走 DSH 原生接入 → 见 [dsh-native-integration-plan.md](./dsh-native-integration-plan.md)（待拍板）
 
 > 2026-12-26。小蛋糕新要求：
 > ① 可以选择**工作区文件**；② 可以**自定义 API**；③ 对话**直接在岛上**完成；
