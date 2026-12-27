@@ -1008,6 +1008,7 @@ impl App {
         } else if selected.is_none() {
             c.centered_text(x0, y + 10.0, "点上面的 DSH 会话，或「＋ 新对话」。", 13.0, W::Regular, theme::GRAY, H::Left);
         } else {
+            if messages.is_empty() { c.centered_text(x0, y + 10.0, "还没有消息，输入第一句开始对话。", 13.0, W::Regular, theme::GRAY, H::Left); }
             for ev in messages.iter().rev().take(7).collect::<Vec<_>>().into_iter().rev() {
                 let text = crate::ai::one_line(&ev.text, 70);
                 let (line, color) = match ev.kind.as_str() {

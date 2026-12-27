@@ -1213,3 +1213,58 @@ fn ai_tab_preview_dsh_native() {
     shot(&mut h, "ai-tab-native", "09:41");
     assert!(shown(&h, "DSH 原生"));
 }
+
+#[test]
+fn ai_tab_preview_long_and_error() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = office();
+    open(&mut h);
+    h.app.office.tab = Tab::Ai;
+    *crate::ai_native::lock() = crate::ai_native::NativeState::new();
+    {
+        let mut g = crate::ai_native::lock();
+        let _ = g.apply_sessions(&serde_json::json!({"sessions":[{"id":"dsh-long","title":"一个特别特别特别特别长的会话标题会怎么显示","cwd":null,"running":false,"updated_at":1760000000,"blank":false,"agent_preset":"daozai-slim"}]}));
+        g.select("dsh-long");
+        let long = "这是一段很长的回复".repeat(30);
+        let _ = g.apply_event(&serde_json::json!({"session_id":"dsh-long","seq":1,"kind":"text","text":long}));
+        let _ = g.apply_event(&serde_json::json!({"session_id":"dsh-long","seq":2,"kind":"tool_call","name":"mcp__daozai__add_todo","call_id":"c1","args":"{\"text\":\"一个非常长的参数非常长的参数非常长的参数非常长的参数\"}"}));
+        let _ = g.apply_event(&serde_json::json!({"session_id":"dsh-long","seq":3,"kind":"tool_result","name":"mcp__daozai__add_todo","call_id":"c1","is_error":true,"text":"错误"}));
+        let _ = g.apply_event(&serde_json::json!({"session_id":"dsh-long","seq":4,"kind":"turn_end","text":"completed"}));
+    }
+    settle(&mut h);
+    shot(&mut h, "ai-tab-long", "09:41");
+}
+
+#[test]
+fn ai_tab_preview_typing() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = office();
+    open(&mut h);
+    h.app.office.tab = Tab::Ai;
+    *crate::ai_native::lock() = crate::ai_native::NativeState::new();
+    {
+        let mut g = crate::ai_native::lock();
+        let _ = g.apply_sessions(&serde_json::json!({"sessions":[{"id":"dsh-1","title":"明天下午3点提醒我开会","cwd":null,"running":false,"updated_at":1760000000,"blank":false,"agent_preset":"daozai-slim"}]}));
+        g.select("dsh-1");
+    }
+    h.app.ai.input = "明天下午3点提醒我开会".into();
+    h.app.office.typing = true;
+    settle(&mut h);
+    shot(&mut h, "ai-tab-typing", "09:41");
+}
+
+#[test]
+fn ai_tab_preview_selected_no_messages() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = office();
+    open(&mut h);
+    h.app.office.tab = Tab::Ai;
+    *crate::ai_native::lock() = crate::ai_native::NativeState::new();
+    {
+        let mut g = crate::ai_native::lock();
+        let _ = g.apply_sessions(&serde_json::json!({"sessions":[{"id":"dsh-1","title":"明天下午3点提醒我开会","cwd":null,"running":false,"updated_at":1760000000,"blank":false,"agent_preset":"daozai-slim"}]}));
+        g.select("dsh-1");
+    }
+    settle(&mut h);
+    shot(&mut h, "ai-tab-loading", "09:41");
+}
