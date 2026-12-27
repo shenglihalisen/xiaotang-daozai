@@ -39,6 +39,335 @@ export function attach(ctx, query) {
   let waiting = false;
   let refreshing = false;
 
+  // ── DSH 原生桥接（契约 v1）：dsh_sessions / dsh_state / dsh_event / poll_dsh_command ──
+  const dshStop = new AbortController();
+  const dshSignal = () => AbortSignal.any([shutdown.signal, dshStop.signal]);
+  const dshService = name => { try { return ctx.get(name); } catch { return undefined; } };
+  const dshController = () => dshService('sessionController');
+  let dshBusy = false;
+  let dshSelected = '';
+  let dshLastState = '';
+  const dshEventQueue = [];
+
+  const dshBlockText = content => Array.isArray(content)
+    ? content.filter(block => block?.type === 'text' && typeof block.text === 'string').map(block => block.text).join('\n')
+    : '';
+
+  const dshReasoningText = stream => {
+    if (!Array.isArray(stream)) return '';
+    let text = '';
+    for (const record of stream) {
+      if (record?.type === 'reasoning-chunks' && Array.isArray(record.texts)) text += record.texts.join('');
+      else if (record?.type === 'chunk' && record.chunk?.type === 'reasoning-delta' && typeof record.chunk.text === 'string') text += record.chunk.text;
+      if (text.length > 16000) break;
+    }
+    return text;
+  };
+
+  const dshEventDto = (sessionId, event) => {
+    const seq = Number(event?.seq);
+    if (!Number.isFinite(seq)) return null;
+    const data = event?.data ?? {};
+    let kind = '';
+    let text = '';
+    let name = '';
+    let callId = '';
+    let args = '';
+    let isError = false;
+    switch (event?.type) {
+      case 'turn/start':
+        kind = 'turn_start';
+        break;
+      case 'turn/end':
+        kind = 'turn_end';
+        text = String(data.reason?.kind ?? '');
+        break;
+      case 'assistant/message':
+        kind = 'text';
+        text = dshBlockText(data.message?.content);
+        break;
+      case 'assistant/attempt': {
+        kind = 'reasoning';
+        text = dshReasoningText(data.stream);
+        if (!text) return null;
+        break;
+      }
+      case 'tool/call':
+        kind = 'tool_call';
+        name = typeof data.name === 'string' ? data.name : '';
+        callId = typeof data.callId === 'string' ? data.callId : '';
+        args = typeof data.arguments === 'string' ? data.arguments : '';
+        break;
+      case 'tool/result':
+        kind = 'tool_result';
+        callId = typeof data.message?.toolCallId === 'string' ? data.message.toolCallId : '';
+        isError = data.message?.isError === true;
+        text = dshBlockText(data.message?.content);
+        break;
+      default:
+        return null;
+    }
+    return {
+      session_id: String(sessionId ?? ''),
+      seq,
+      kind,
+      text: truncate(text, 4000),
+      name: truncate(name, 4000),
+      call_id: truncate(callId, 4000),
+      args: truncate(args, 500),
+      is_error: isError,
+    };
+  };
+
+  const dshQueueEvent = (sessionId, event) => {
+    try {
+      const dto = dshEventDto(sessionId, event);
+      if (!dto) return;
+      if (dshEventQueue.length >= 1000) dshEventQueue.shift();
+      dshEventQueue.push(dto);
+    } catch { /* 事件投影失败不影响原监听 */ }
+  };
+
+  const dshFlushEvents = async signal => {
+    for (let count = 0; count < 24 && dshEventQueue.length; count++) {
+      const dto = dshEventQueue.shift();
+      try {
+        const reply = await query({ method: 'dsh_event', ...dto }, signal);
+        if (reply === null) break;
+      } catch { break; }
+    }
+  };
+
+  const dshSessionsSnapshot = async (controller, signal) => {
+    const listed = await controller.list({}, signal);
+    const items = Array.isArray(listed?.items) ? listed.items : [];
+    const rows = [];
+    for (const item of items) {
+      const id = typeof item?.sessionId === 'string' ? item.sessionId : '';
+      if (!id) continue;
+      let sessionObject;
+      try { sessionObject = dshService('agents')?.get?.(id)?.session; } catch { /* 可选 */ }
+      let title = '';
+      for (const target of [sessionObject, item]) {
+        if (!target) continue;
+        try {
+          const candidate = dshService('sessionTitle')?.get?.(target)?.title;
+          if (typeof candidate === 'string' && candidate) { title = candidate; break; }
+        } catch { /* 可选 */ }
+      }
+      if (!title) {
+        try {
+          const candidate = item?.projections?.values?.title;
+          if (typeof candidate === 'string' && candidate) title = candidate;
+        } catch { /* 可选 */ }
+      }
+      if (!title && typeof item?.title === 'string') title = item.title;
+      let preset = null;
+      try {
+        const candidate = controller.presetForSession?.(sessionObject ?? item);
+        if (typeof candidate === 'string' && candidate) preset = candidate;
+      } catch { /* 可选 */ }
+      if (preset === null) {
+        try {
+          const candidate = dshService('agentPresets')?.presetForSession?.(sessionObject ?? item);
+          if (typeof candidate === 'string' && candidate) preset = candidate;
+        } catch { /* 可选 */ }
+      }
+      if (preset === null && typeof item?.agentPreset === 'string' && item.agentPreset) preset = item.agentPreset;
+      if (preset === null && typeof sessionObject?.header?.agentPreset === 'string' && sessionObject.header.agentPreset) preset = sessionObject.header.agentPreset;
+      rows.push({
+        id,
+        title,
+        cwd: typeof item?.cwd === 'string' ? item.cwd : '',
+        running: item?.running === true,
+        updated_at: Number.isFinite(Number(item?.updatedAt)) ? Number(item.updatedAt) : 0,
+        blank: item?.blank === true,
+        agent_preset: preset,
+      });
+    }
+    rows.sort((a, b) => b.updated_at - a.updated_at);
+    return rows.slice(0, 20);
+  };
+
+  const dshPushSessions = async signal => {
+    const controller = dshController();
+    if (!controller?.list) throw new Error('DSH 会话服务不可用（需要 DSH 0.3+）');
+    const sessions = await dshSessionsSnapshot(controller, signal);
+    await query({ method: 'dsh_sessions', sessions }, signal);
+  };
+
+  const dshPushState = async signal => {
+    if (!dshSelected) return;
+    const controller = dshController();
+    if (!controller?.state) return;
+    const state = await controller.state({ sessionId: dshSelected }, signal);
+    if (!state) return;
+    const cursor = Number(state.cursor);
+    const payload = {
+      method: 'dsh_state',
+      session_id: dshSelected,
+      cursor: Number.isFinite(cursor) ? cursor : 0,
+      active: state.active === true,
+      running: state.running === true,
+      queue: Array.isArray(state.queue) ? state.queue.length
+        : (typeof state.queue === 'number' ? state.queue : 0),
+      pending_input: Array.isArray(state.pendingInput) ? [...state.pendingInput] : [],
+    };
+    const key = JSON.stringify(payload);
+    if (key === dshLastState) return;
+    await query(payload, signal);
+    dshLastState = key;
+  };
+
+  const dshSelectSession = id => {
+    if (typeof id !== 'string' || !id) return;
+    if (dshSelected !== id) { dshSelected = id; dshLastState = ''; }
+  };
+
+  const dshErrorText = error => {
+    const message = typeof error === 'string' ? error : String(error?.message ?? '');
+    if (/[\u4e00-\u9fff]/.test(message)) return message.slice(0, 120);
+    const code = typeof error?.code === 'string' ? error.code : '';
+    if (code.includes('not-found')) return '会话不存在';
+    if (code.includes('agent-busy')) return '会话正忙';
+    if (code.includes('bad-request')) return '请求参数无效';
+    if (code.includes('cancelled')) return '操作已取消';
+    return '操作失败';
+  };
+
+  const dshPlaceholderDto = (sessionId, seq) => ({
+    session_id: sessionId, seq, kind: 'reasoning', text: '', name: '', call_id: '', args: '', is_error: false,
+  });
+
+  const dshRead = async (command, signal) => {
+    const sessionId = typeof command?.session_id === 'string' ? command.session_id : '';
+    if (!sessionId) throw new Error('缺少 session_id');
+    const controller = dshController();
+    if (!controller?.events) throw new Error('DSH 会话服务不可用（需要 DSH 0.3+）');
+    dshSelectSession(sessionId);
+    const afterRaw = Number(command?.after_seq);
+    const afterSeq = Number.isSafeInteger(afterRaw) && afterRaw > 0 ? afterRaw : 0;
+    const maxRaw = Number(command?.max);
+    const max = Number.isSafeInteger(maxRaw) && maxRaw > 0 ? maxRaw : 200;
+    const address = { kind: 'session', sessionId };
+    let page = await controller.events({ address, maxMessages: max }, signal);
+    const records = [];
+    let previousFirst = Infinity;
+    for (let count = 0; count < 40 && page; count++) {
+      const chunk = Array.isArray(page.records) ? page.records : [];
+      records.push(...chunk);
+      const seqs = chunk.map(record => Number((record?.event ?? record)?.seq)).filter(Number.isFinite);
+      const first = seqs.length ? Math.min(...seqs) : 0;
+      if (!page.hasMore || first <= afterSeq + 1 || first >= previousFirst) break;
+      previousFirst = first;
+      page = await controller.events({ address, beforeSeq: first, maxMessages: max }, signal);
+    }
+    const bySeq = new Map();
+    for (const record of records) {
+      const wire = record?.event ?? record;
+      const dto = dshEventDto(sessionId, wire);
+      const seq = Number(wire?.seq);
+      if (!Number.isFinite(seq) || seq <= afterSeq) continue;
+      if (dto) bySeq.set(seq, dto);
+      else if (!bySeq.has(seq)) bySeq.set(seq, dshPlaceholderDto(sessionId, seq));
+    }
+    const direct = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+    const events = [];
+    let expect = afterSeq + 1;
+    for (const dto of direct) {
+      while (expect < dto.seq && events.length < 5000) events.push(dshPlaceholderDto(sessionId, expect++));
+      events.push(dto);
+      expect = dto.seq + 1;
+    }
+    const packed = [];
+    let bytes = 0;
+    let cut = false;
+    for (const dto of events) {
+      const size = Buffer.byteLength(JSON.stringify(dto)) + 1;
+      if (bytes + size > 110 * 1024) { cut = true; break; }
+      packed.push(dto);
+      bytes += size;
+    }
+    const cursor = packed.length ? packed[packed.length - 1].seq : afterSeq;
+    return { events: packed, has_more: cut || packed.length < events.length, cursor };
+  };
+
+  const dshRunCommand = async (command, signal) => {
+    switch (command?.kind) {
+      case 'list': {
+        await dshPushSessions(signal);
+        return {};
+      }
+      case 'read':
+        return await dshRead(command, signal);
+      case 'create': {
+        const controller = dshController();
+        if (!controller?.create) throw new Error('DSH 会话服务不可用（需要 DSH 0.3+）');
+        const request = {};
+        if (typeof command.cwd === 'string' && command.cwd) request.cwd = command.cwd;
+        request.agentPreset = typeof command.agent_preset === 'string' && command.agent_preset ? command.agent_preset : 'daozai-slim';
+        const created = await controller.create(request);
+        const sessionId = typeof created?.sessionId === 'string' ? created.sessionId : '';
+        if (!sessionId) throw new Error('创建会话失败');
+        const agentPreset = typeof created?.agentPreset === 'string' && created.agentPreset ? created.agentPreset : request.agentPreset;
+        dshSelectSession(sessionId);
+        try { await dshPushSessions(signal); } catch { /* 列表刷新失败不影响创建结果 */ }
+        return { session_id: sessionId, agent_preset: agentPreset };
+      }
+      case 'prompt': {
+        const sessionId = typeof command.session_id === 'string' ? command.session_id : '';
+        if (!sessionId) throw new Error('缺少 session_id');
+        const text = typeof command.text === 'string' ? command.text : '';
+        if (!text) throw new Error('缺少消息内容');
+        const requestId = typeof command.request_id === 'string' ? command.request_id : '';
+        if (!requestId) throw new Error('缺少 request_id');
+        const controller = dshController();
+        if (!controller?.prompt) throw new Error('DSH 会话服务不可用（需要 DSH 0.3+）');
+        await controller.prompt({ requestId, sessionId, mode: 'queue',
+          content: [{ type: 'text', text }], clientTimeZone: 'Asia/Shanghai' }, signal);
+        dshSelectSession(sessionId);
+        return { accepted: true };
+      }
+      case 'cancel': {
+        const sessionId = typeof command.session_id === 'string' ? command.session_id : '';
+        if (!sessionId) throw new Error('缺少 session_id');
+        const controller = dshController();
+        if (!controller?.cancel) throw new Error('DSH 会话服务不可用（需要 DSH 0.3+）');
+        await controller.cancel({ sessionId });
+        dshSelectSession(sessionId);
+        return { accepted: true };
+      }
+      default:
+        throw new Error('未知命令');
+    }
+  };
+
+  const dshTick = async () => {
+    if (dshBusy || shutdown.signal.aborted || !dshController()) return;
+    dshBusy = true;
+    const signal = dshSignal();
+    try {
+      try { await dshFlushEvents(signal); } catch { /* 忽略 */ }
+      try {
+        const polled = await query({ method: 'poll_dsh_command' }, signal);
+        const command = polled?.command;
+        if (command && typeof command === 'object') {
+          const id = typeof command.id === 'string' ? command.id : String(command.id ?? '');
+          let ok = true;
+          let result = {};
+          let error = '';
+          try { result = (await dshRunCommand(command, signal)) ?? {}; }
+          catch (failure) { ok = false; error = dshErrorText(failure); }
+          try {
+            if (ok) await query({ method: 'dsh_command_result', id, ok: true, result }, signal);
+            else await query({ method: 'dsh_command_result', id, ok: false, error }, signal);
+          } catch { /* 忽略 */ }
+        }
+      } catch { /* 忽略 */ }
+      try { await dshPushState(signal); } catch { /* 忽略 */ }
+    } finally { dshBusy = false; }
+  };
+
   // ── 手表键盘文字：会话列表 → 轮询 poll_input_commit → agent.followup → ack ──
   const inputStop = new AbortController();
   const inputSignal = () => AbortSignal.any([shutdown.signal, inputStop.signal]);
@@ -96,15 +425,19 @@ export function attach(ctx, query) {
     let tick = 0;
     const timer = setInterval(async () => {
       await inputTick();
+      await dshTick();
       tick += 1;
       if (tick % 4 === 0) {
         try {
           await query({ method: 'input_sessions', sessions: inputSessionList() }, inputSignal());
         } catch { /* 忽略 */ }
+        try {
+          await dshPushSessions(dshSignal());
+        } catch { /* 忽略 */ }
       }
     }, 400);
     timer.unref();
-    return () => { clearInterval(timer); inputStop.abort(); };
+    return () => { clearInterval(timer); inputStop.abort(); dshStop.abort(); };
   }, '岛仔：手表键盘文字');
 
   async function decision(session, interaction, aborted) {
@@ -147,6 +480,7 @@ export function attach(ctx, query) {
 
   ctx.on('session/event', (session, event) => {
     if (!rootSession(session)) return;
+    dshQueueEvent(session.id, event);
     const data = event?.data ?? {};
     const turn = turns.get(session);
     if (event.type === 'turn/start') {

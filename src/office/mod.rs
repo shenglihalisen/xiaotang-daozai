@@ -667,7 +667,11 @@ impl App {
             response.request_focus();
         }
         if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
-            self.ai.send(self.office.ai_agent);
+            let text = self.ai.input.trim().to_string();
+            if !text.is_empty() {
+                crate::ai_native::lock().submit_text(&text);
+                self.ai.input.clear();
+            }
         }
     }
 

@@ -125,6 +125,32 @@ enum Action {
         sent: bool,
         error: Option<String>,
     },
+    DshSessions { sessions: Vec<Value> },
+    DshState {
+        session_id: String,
+        cursor: i64,
+        active: bool,
+        running: bool,
+        #[serde(default)] queue: i64,
+        #[serde(default)] pending_input: Vec<String>,
+    },
+    DshEvent {
+        session_id: String,
+        seq: i64,
+        kind: String,
+        #[serde(default)] text: Option<String>,
+        #[serde(default)] name: Option<String>,
+        #[serde(default)] call_id: Option<String>,
+        #[serde(default)] args: Option<String>,
+        #[serde(default)] is_error: Option<bool>,
+    },
+    DshCommandResult {
+        id: String,
+        ok: bool,
+        #[serde(default)] result: Value,
+        #[serde(default)] error: Option<String>,
+    },
+    PollDshCommand,
 }
 
 #[derive(Deserialize)]
@@ -499,6 +525,21 @@ impl State {
             Action::InputAck { id, sent, error } => {
                 return crate::watch::input_ack(&id, sent, error);
             }
+            Action::DshSessions { sessions } => {
+                crate::ai_native::ingest_sessions(&json!({"sessions": sessions}));
+            }
+            Action::DshState { session_id, cursor, active, running, queue, pending_input } => {
+                crate::ai_native::ingest_state(&json!({"session_id": session_id, "cursor": cursor,
+                    "active": active, "running": running, "queue": queue, "pending_input": pending_input}));
+            }
+            Action::DshEvent { session_id, seq, kind, text, name, call_id, args, is_error } => {
+                crate::ai_native::ingest_event(&json!({"session_id": session_id, "seq": seq, "kind": kind,
+                    "text": text, "name": name, "call_id": call_id, "args": args, "is_error": is_error}));
+            }
+            Action::DshCommandResult { id, ok, result, error } => {
+                crate::ai_native::ingest_command_result(&json!({"id": id, "ok": ok, "result": result, "error": error}));
+            }
+            Action::PollDshCommand => return crate::ai_native::poll_command_response(),
         }
         json!({"ok": true, "preview": preview})
     }
