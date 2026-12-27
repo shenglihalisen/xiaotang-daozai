@@ -42,11 +42,13 @@ pub fn start() -> Result<(), String> {
     write_line(s.stdin.as_mut().unwrap(), &serde_json::json!({
         "jsonrpc":"2.0","id":1,"method":"initialize","params":{
             "cwd": std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
-            "provider":"deepseek-official","model":"deepseek-chat"
+            "provider":"magpie","model":"auto/deepseek-v4.1-flash"
         }
     }));
     let reader = std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+        let mut rdr = BufReader::new(stdout); let mut buf = Vec::new();
+        loop { buf.clear(); match rdr.read_until(b'\n', &mut buf) { Ok(0) | Err(_) => break, Ok(_) => {} }
+            let line = String::from_utf8_lossy(&buf).trim().to_string();
             let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
             if v.get("id").and_then(|x| x.as_i64()) == Some(1) && v.get("result").is_some() { st().lock().unwrap_or_else(|e| e.into_inner()).ready = true; }
             else if v.get("method").and_then(|x| x.as_str()) == Some("session.status") {
@@ -97,3 +99,23 @@ pub fn stop() { let mut s = st().lock().unwrap_or_else(|e| e.into_inner()); if l
 
 /// 只尝试启动一次（供 UI 每帧调用，不会反复 spawn）。
 pub fn ensure_started() { let _ = start(); }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore = "needs node + dsh install"]
+    fn sdk_smoke() {
+        *crate::ai_native::lock() = crate::ai_native::NativeState::new();
+        start().unwrap();
+        for _ in 0..300 { if st().lock().unwrap().ready { break; } std::thread::sleep(std::time::Duration::from_millis(100)); }
+        assert!(st().lock().unwrap().ready, "dsh_sdk not ready");
+        st().lock().unwrap().session_id = Some(format!("smoke-{}", std::process::id()));
+        assert!(prompt("只回两个字：在的"));
+        let mut got = false;
+        for _ in 0..300 { if crate::ai_native::lock().messages.iter().any(|m| m.kind == "text" && !m.text.is_empty()) { got = true; break; } std::thread::sleep(std::time::Duration::from_millis(100)); }
+        { let ms = crate::ai_native::lock().messages.clone(); println!("DBG msgs={} ", ms.len()); for m in ms.iter().take(25) { println!("DBG kind={} textlen={}", m.kind, m.text.len()); } let g = crate::ai_native::lock(); println!("DBG cursor={} sel={:?} running={}", g.cursor, g.selected, g.state.running); }
+        assert!(got, "no text message in ai_native");
+        stop();
+    }
+}
