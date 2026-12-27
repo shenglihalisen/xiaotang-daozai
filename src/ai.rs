@@ -89,6 +89,12 @@ impl State {
         self.messages.clear();
         self.input.clear();
         self.attach.clear();
+        self.goal.clear();
+        self.plan_mode = false;
+        self.menu_open = false;
+        // 丢弃正在跑的旧会话：旧线程的 send 会失败（接收端已丢），不会污染新对话。
+        self.rx = None;
+        self.busy = false;
     }
 }
 
