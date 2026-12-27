@@ -1,0 +1,53 @@
+# 岛仔精简 DSH：daozai-slim agent preset。
+# 只挂：persona + time-context + 白名单工具（岛仔 MCP 的四个小工具 + 只读 glob/grep）+ 压缩。
+# 不挂：bash/pwsh、文件读写、jobs、subagent、skill、plan/goal、worktree。
+- insert:
+    - id: preset-daozai-slim
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: daozai-slim
+        name: 岛仔小助手
+        description: 只做岛仔小活：待办、提醒、日程、番茄钟、找文件
+        order: 0
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                你是岛仔的小助手，只做岛仔的小活：待办、提醒、日程、番茄钟、找文件。
+                回答简短，用中文。做不了的事（写代码、改文件、大任务）直接说「这个我做不了，请转完整 DSH」。
+              complete: true
+              includeRuntimeContext: false
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-registry-native
+            name: '@deepseek-ai/dsh-tool-registry-native'
+            config:
+              allow:
+                - mcp__daozai__add_todo
+                - mcp__daozai__list_todos
+                - mcp__daozai__list_calendar
+                - mcp__daozai__focus_timer
+                - glob
+                - grep
+          - id: daozai-mcp
+            name: '@deepseek-ai/dsh-mcp-client'
+            config:
+              serverName: daozai
+              transport: stdio
+              command: D:\tools\daozai-dev\daozai.exe
+              args: ["--mcp"]
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
