@@ -18,3 +18,8 @@
 - W1：AI 分栏嵌 WebView2；去掉 egui 自己画的 `draw_ai_native` 文字层（保留待机空态）。
 - W2：隔离验证（主 DSH 关掉 AI 分栏仍可用、session 不串）。
 - 备选：如果 WebView2 在这台机器不可用 → 用系统浏览器窗口打开同 URL（同 DSH 原版 UI）。
+
+
+## 硬要求（小蛋糕 19:14）
+
+**一模一样，只是尺寸不同**：必须直接渲染 DSH 原版 Web UI 的同一套 DOM/CSS/字体/字号/图标/文案（dsh-web-app 产物原样）；只允许容器尺寸变成 workbench body（约 600×346）由 DSH 自身响应式规则收缩。**禁止**再用 egui 手绘模仿、禁止自行改配色/间距/文案。
