@@ -46,6 +46,8 @@
             name: '@deepseek-ai/dsh-tool-fs-search'
             config:
               sampleOverCapGlobResults: false
+          - id: tool-schedule
+            name: '@deepseek-ai/dsh-tool-schedule'
           - id: present
             name: '@deepseek-ai/dsh-tool-present'
           - id: tool-document
