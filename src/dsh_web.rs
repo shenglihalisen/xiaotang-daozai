@@ -84,6 +84,7 @@ pub fn stop() {
     let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(mut c) = st.child.take() { let _ = c.kill(); let _ = c.wait(); }
     st.url = None;
+    if let Some(slot) = URL_SLOT.get() { if let Ok(mut u) = slot.lock() { *u = None; } }
 }
 
 #[cfg(test)]
@@ -98,4 +99,22 @@ mod tests {
     fn rejects_other_hosts() {
         assert!(parse_web_url("dsh web: http://10.0.0.1:1/?token=x").is_none());
     }
+}
+
+static URL_SLOT: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+static START_ONCE: OnceLock<()> = OnceLock::new();
+
+/// UI 线程调用：首次就调用起后台线程，不阻塞帧；之后 `ready_url` 拿结果。
+pub fn request_start() {
+    if START_ONCE.set(()).is_ok() {
+        std::thread::spawn(|| {
+            if let Ok(url) = ensure_started() {
+                *URL_SLOT.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|e| e.into_inner()) = Some(url);
+            }
+        });
+    }
+}
+
+pub fn ready_url() -> Option<String> {
+    URL_SLOT.get()?.lock().ok()?.clone()
 }
