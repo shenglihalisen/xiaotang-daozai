@@ -75,6 +75,7 @@ rrule = "0.14.0"
 rquickjs = "0.8"
 wasmi = { version = "=0.46.0", optional = true, default-features = false, features = ["std"] }
 webview2-com = "0.39.1"
+windows62 = { version = "0.62.2", package = "windows", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
 # Linux 下 winit 至少要一个后端才能编译（只用于开发/录制，正式目标是 Windows）。
 [target.'cfg(target_os = "linux")'.dependencies]
