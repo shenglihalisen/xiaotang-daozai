@@ -30,8 +30,9 @@ fn node_exe() -> String { let p = std::path::PathBuf::from(r"C:\Program Files\no
 pub fn start() -> Result<(), String> {
     let mut s = st().lock().unwrap_or_else(|e| e.into_inner());
     if s.child.as_mut().is_some_and(|c| c.try_wait().ok().flatten().is_none()) { return Ok(()); }
-    let dir = std::env::var_os("DSH_INSTALL_DIR").ok_or("DSH_INSTALL_DIR 未设置")?;
-    let bin = std::path::PathBuf::from(dir).join("lib").join("bin.js");
+    let dir = std::env::var_os("DSH_INSTALL_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from(r"D:\app\dsh\resources\app\dsh"));
+    let bin = dir.join("lib").join("bin.js");
+    if !bin.is_file() { return Err(format!("找不到 DSH CLI: {}", bin.display())); }
     let mut child = Command::new(node_exe()).arg(&bin).args(["--profile", "daozai-sdk"])
         .env("DSH_HOME", dsh_home()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
         .spawn().map_err(|e| format!("启动 daozai-sdk 失败: {e}"))?;
@@ -94,6 +95,5 @@ pub fn prompt(text: &str) -> bool {
 
 pub fn stop() { let mut s = st().lock().unwrap_or_else(|e| e.into_inner()); if let Some(mut c) = s.child.take() { let _ = c.kill(); let _ = c.wait(); } s.stdin = None; s.ready = false; }
 
-static ENSURE_ONCE: OnceLock<()> = OnceLock::new();
 /// 只尝试启动一次（供 UI 每帧调用，不会反复 spawn）。
-pub fn ensure_started() { if ENSURE_ONCE.set(()).is_ok() { let _ = start(); } }
+pub fn ensure_started() { let _ = start(); }
