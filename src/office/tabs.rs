@@ -983,14 +983,6 @@ impl App {
             (g.sessions.clone(), g.selected.clone(), g.messages.clone(), g.state.running)
         };
         let (x0, y0, right) = (body.left(), body.top(), body.right());
-        // DSH 原版 Web UI（独立 DSH 内核）：WebView2 盖满整个 AI 分栏；成功就不画下面的 egui 备用 UI。
-        if !cfg!(test) {
-            crate::dsh_web::request_start();
-            if let Some(url) = crate::dsh_web::ready_url() {
-                let ppp = c.ui.ctx().pixels_per_point();
-                if crate::dsh_view::ensure(&url, x0, y0, right - x0, body.bottom() - y0, ppp).is_ok() { return; }
-            }
-        }
         let ink = Color32::from_rgb(22, 22, 26);
         let sub = Color32::from_rgb(120, 123, 130);
         let blue = Color32::from_rgb(65, 118, 230);
