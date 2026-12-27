@@ -1016,7 +1016,7 @@ impl App {
         let tw = c.text_w(&title, 16.0, W::Semibold);
         c.centered_text(x0 + 32.0 + tw, y0 + 15.0, "标准模式", 11.0, W::Regular, sub, H::Left);
         let new_hit = c.hit(right - 104.0, y0 + 2.0, 66.0, 24.0, "office-ai-new").on_hover_cursor(egui::CursorIcon::PointingHand);
-        if new_hit.clicked() { crate::ai_native::lock().new_chat(); }
+        if new_hit.clicked() { crate::dsh_sdk::new_chat(); }
         c.centered_text(right - 42.0, y0 + 15.0, "＋ 新对话", 12.0, W::Semibold, blue, H::Right);
         let menu_hit = c.hit(right - 34.0, y0 + 2.0, 30.0, 24.0, "office-ai-menu").on_hover_cursor(egui::CursorIcon::PointingHand);
         if menu_hit.clicked() { self.ai.menu_open = !self.ai.menu_open; }

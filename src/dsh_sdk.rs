@@ -38,7 +38,7 @@ pub fn start() -> Result<(), String> {
         .spawn().map_err(|e| format!("启动 daozai-sdk 失败: {e}"))?;
     let stdin = child.stdin.take().ok_or("dsh_sdk: no stdin")?;
     let stdout = child.stdout.take().ok_or("dsh_sdk: no stdout")?;
-    s.stdin = Some(stdin); s.child = Some(child); s.ready = false;
+    s.stdin = Some(stdin); s.child = Some(child); s.ready = false; s.session_id = None;
     write_line(s.stdin.as_mut().unwrap(), &serde_json::json!({
         "jsonrpc":"2.0","id":1,"method":"initialize","params":{
             "cwd": std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
@@ -85,7 +85,7 @@ fn write_line(w: &mut impl Write, v: &serde_json::Value) { let _ = w.write_all(f
 pub fn prompt(text: &str) -> bool {
     let mut s = st().lock().unwrap_or_else(|e| e.into_inner());
     if !s.ready { return false; }
-    let sid = s.session_id.get_or_insert_with(|| "daozai-ai".to_string()).clone();
+    let sid = s.session_id.get_or_insert_with(|| format!("daozai-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs())).clone();
     let Some(w) = s.stdin.as_mut() else { return false };
     write_line(w, &serde_json::json!({
         "jsonrpc":"2.0","id":2,"method":"session/prompt","params":{
@@ -119,3 +119,4 @@ mod tests {
         stop();
     }
 }
+pub fn new_chat() { let mut s = st().lock().unwrap_or_else(|e| e.into_inner()); s.session_id = None; let mut g = crate::ai_native::lock(); g.messages.clear(); g.cursor = 0; g.selected = None; g.state.running = false; g.state.active = false; }
