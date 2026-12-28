@@ -48,6 +48,27 @@ fn st() -> &'static Mutex<State> {
 /// 否则回复要等下一次鼠标或键盘事件才会显示出来。
 static CTX: OnceLock<Mutex<Option<eframe::egui::Context>>> = OnceLock::new();
 
+/// 仅测试用：截获 prompt/stop/new_chat，让 UI 交互测试能验证真实按钮/回车接线，
+/// 而不必在测试进程里启动 node 内核。非 test 构建完全编译掉。
+#[cfg(test)]
+static TEST_INTERCEPT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(test)]
+static TEST_CALLS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+#[cfg(test)]
+pub(crate) fn test_intercept(enabled: bool) {
+    use std::sync::atomic::Ordering;
+    TEST_INTERCEPT.store(enabled, Ordering::SeqCst);
+    if !enabled { test_calls().lock().unwrap_or_else(|e| e.into_inner()).clear(); }
+}
+#[cfg(test)]
+pub(crate) fn test_calls() -> &'static Mutex<Vec<String>> {
+    TEST_CALLS.get_or_init(|| Mutex::new(Vec::new()))
+}
+#[cfg(test)]
+fn intercepted() -> bool { TEST_INTERCEPT.load(std::sync::atomic::Ordering::SeqCst) }
+#[cfg(test)]
+fn record(call: String) { test_calls().lock().unwrap_or_else(|e| e.into_inner()).push(call); }
+
 pub fn attach_ctx(ctx: eframe::egui::Context) {
     let slot = CTX.get_or_init(|| Mutex::new(None));
     *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(ctx);
@@ -251,6 +272,8 @@ fn send_prompt(s: &mut State, text: &str) -> bool {
 pub fn prompt(text: &str) -> bool {
     let text = text.trim();
     if text.is_empty() { return false; }
+    #[cfg(test)]
+    if intercepted() { record(format!("prompt:{text}")); return true; }
     let mut s = st().lock().unwrap_or_else(|e| e.into_inner());
     if s.stopped {
         s.stopped = false;
@@ -273,6 +296,14 @@ pub fn prompt(text: &str) -> bool {
 }
 
 pub fn stop() {
+    #[cfg(test)]
+    if intercepted() {
+        record("stop".into());
+        let mut g = crate::ai_native::lock();
+        g.state.running = false;
+        g.state.active = false;
+        return;
+    }
     let mut s = st().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(mut c) = s.child.take() { let _ = c.kill(); let _ = c.wait(); }
     s.stdin = None;
@@ -379,9 +410,10 @@ mod tests {
     }
 
     fn wait_text() -> bool {
-        for _ in 0..300 {
+        // Magpie 网关偶发慢响应（模型首次路由可能超过 30s），给足 90s 避免误报。
+        for _ in 0..600 {
             if crate::ai_native::lock().messages.iter().any(|m| m.kind == "text" && !m.text.is_empty()) { return true; }
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            std::thread::sleep(std::time::Duration::from_millis(150));
         }
         false
     }
@@ -424,7 +456,7 @@ mod tests {
         st().lock().unwrap().session_id = Some(format!("smoke-{}", std::process::id()));
         assert!(prompt("只回两个字：在的"));
         let mut got = false;
-        for _ in 0..300 { if crate::ai_native::lock().messages.iter().any(|m| m.kind == "text" && !m.text.is_empty()) { got = true; break; } std::thread::sleep(std::time::Duration::from_millis(100)); }
+        for _ in 0..600 { if crate::ai_native::lock().messages.iter().any(|m| m.kind == "text" && !m.text.is_empty()) { got = true; break; } std::thread::sleep(std::time::Duration::from_millis(150)); }
         { let ms = crate::ai_native::lock().messages.clone(); println!("DBG msgs={} ", ms.len()); for m in ms.iter().take(25) { println!("DBG kind={} textlen={}", m.kind, m.text.len()); } let g = crate::ai_native::lock(); println!("DBG cursor={} sel={:?} running={}", g.cursor, g.selected, g.state.running); }
         assert!(got, "no text message in ai_native");
         stop();
@@ -432,6 +464,8 @@ mod tests {
 }
 
 pub fn new_chat() {
+    #[cfg(test)]
+    if intercepted() { record("new_chat".into()); }
     let mut s = st().lock().unwrap_or_else(|e| e.into_inner());
     s.session_id = None;
     s.stopped = false;

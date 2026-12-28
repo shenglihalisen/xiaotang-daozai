@@ -1,4 +1,6 @@
-# 岛仔内嵌 AI · v3：双轨助手（本地 Agent 聚合 + 小助手）\n\n> 2026-12-27：自研对话框有长度截断等问题，改走 DSH 原生接入 → 见 [dsh-native-integration-plan.md](./dsh-native-integration-plan.md)（待拍板）
+# 岛仔内嵌 AI · v3：双轨助手（本地 Agent 聚合 + 小助手）\n\n> ⚠️ **历史方案文档，已过时。当前 AI 实现请看仓库根 `HANDOFF.md` 与 `src/dsh_sdk.rs`（用户已否决 WebView2 套壳，走原生 egui + 独立内核）。**
+>
+> 2026-12-27：自研对话框有长度截断等问题，改走 DSH 原生接入 → 见 [dsh-native-integration-plan.md](./dsh-native-integration-plan.md)（待拍板）
 
 > 2026-12-26。小蛋糕新要求：
 > ① 可以选择**工作区文件**；② 可以**自定义 API**；③ 对话**直接在岛上**完成；

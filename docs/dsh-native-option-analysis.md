@@ -1,5 +1,7 @@
 # 两种接入形态对比：全量 DSH 直连 vs 精简内嵌 DSH「小 agent」
 
+> ⚠️ **历史选型文档，已过时。当前结论见仓库根 `HANDOFF.md` §5：原生 egui + 独立 `daozai-sdk` 内核，已否决 WebView2 套壳。**
+>
 > 2026-12-27。接 [dsh-native-integration-plan.md](./dsh-native-integration-plan.md) 的「待拍板 3」。
 > 小蛋糕的问题：**「直接放一个能调用 dsh 的」 vs 「把小 agent 变成精简过的、内嵌的 dsh」——区别和效果？**
 

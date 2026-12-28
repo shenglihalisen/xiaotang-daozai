@@ -666,10 +666,15 @@ impl App {
         } else if !response.has_focus() && ui.input(|input| input.viewport().focused != Some(false) && !input.pointer.any_down()) {
             response.request_focus();
         }
-        if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+        // egui 单行 TextEdit 在按回车时不一定产生 lost_focus（焦点会被本帧抢回）；
+        // 只要在输入框持有焦点时按下 Enter 就发送，同时避开输入法候选态的回车。
+        let enter_pressed = ui.input(|input| input.key_pressed(egui::Key::Enter))
+            && !ui.ctx().viewport(|viewport| viewport.ime_owns_keys);
+        if (response.has_focus() || response.lost_focus()) && enter_pressed {
             let text = self.ai.input.trim().to_string();
             if !text.is_empty() && crate::dsh_sdk::prompt(&text) {
                 self.ai.input.clear();
+                response.request_focus();
             }
         }
     }

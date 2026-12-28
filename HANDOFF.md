@@ -552,3 +552,35 @@ git -c http.proxy=http://127.0.0.1:7890 -c http.schannelCheckRevoke=false `
 - 全量：**2195 passed / 0 failed / 161 ignored**（1736s，机器当时较忙）
 
 这轮之后的权威：tag `v0.6.80-yg.16`（exe + rpk 两资产）。本条以上各节（尤其 §0 的 yg.15 描述）为接手前状态。
+
+---
+
+## 17. 2026-12-29 凌晨 · 遗留项核对与收尾（v0.6.80-yg.17）
+
+### 口径纠正（重要）
+
+yg.16 交付时误把 2026-12-06 旧交接包的待办表当成当前遗留项，与 12/06→12/29 的代码及本机状态不符。核对结果：
+
+- **Outlook OAuth**：`src/mail_oauth.rs` 内置公共 `DEFAULT_CLIENT_ID`，`1bd70a5` 补齐微软邮箱入口与续期；`mail-accounts.json` 已启用 `zhou2360776011@outlook.com`（provider `microsoft`），凭据管理器有 3 条 `Daozai.Outlook`。**已授权落库，不再缺 client_id**；`docs/mail-oauth-plan.md` 顶注已更正。
+- **手表**：代码已演进到 `0.1.17`（六页、自绘 QWERTY 键盘、审批卡详情、固定 IP `192.168.5.200→250`、电量上报）；`a1c114c` 令牌持久化 `watch-token.txt`（已存在），`watch_bridge=1`、`watch_battery=1`。旧配对码 `246810` 已非当前机制。
+- **快捷写信**：`mail_compose=1`，草稿 `to`/`subject` 仍空 → 仍未真机发信。
+- **侧边展开面板竖排**：本机 `dock=bottom`，§7 已无此项，不再是当前方向遗留。
+
+### 本轮按 §7 真实清单落地
+
+| 项 | 做法 |
+|---|---|
+| §7#1 真机 UI 端到端没点过 | 加 `dsh_sdk::test_intercept`（仅 `cfg(test)`）与 `office_ui_tests::ai_tab_enter_and_buttons_reach_dsh_sdk`：真 egui 事件跑通「空态点击 → 输入 → 回车 → 发送键 → 停止 → 新对话」。**测出真 bug**：`ai_input` 只认 `response.lost_focus() && key_pressed(Enter)`，回车不发送；改为 `has_focus() \|\| lost_focus()` + 避开 IME 候选态，并发送后 `request_focus()` |
+| §7#3 独立 DSH_HOME 仅本机 | 新增 `docs/dsh-home-setup.md`（中英双语）：重建步骤、`sdk-preset` 必要性、`package.json` 绝对路径 link 坑、最小 `cordis.patch.yml` 模板、凭据安全迁移与 smoke 验收；全程不含密钥 |
+| §7#9 旧死代码与过期文档 | 删 `draw_ai` 中 `return;` 后 132 行不可达旧绘制；`src/ai.rs` 精简为 UI 状态 + `clip`/`one_line`（删旧 6-agent 后端 220 行）；7 份历史方案文档加「已过时，以 HANDOFF.md 为准」顶注；`Cargo.lock` 无 webview 残留 |
+| §7#10 yg.14 Release 缺 exe | 在 yg.14 release notes 标注资产缺失、请改用 yg.15+（不伪造历史 exe） |
+
+### 验证
+
+- `cargo check --features record --lib`：0 errors
+- 定向：`ai_tab_enter_and_buttons_reach_dsh_sdk` 1 passed（修前失败，修后通过）
+- 全量：**2195 passed / 0 failed / 161 ignored**（1439.51s）
+- `office_ui_tests::ai_tab_preview` 真渲染图已重导（4 passed）
+- 真内核 3 个 ignored 测试全过（`sdk_smoke` 得 `text(6字)`、启动期排队、stop 后重启补发）。期间发现 Magpie 网关偶发慢响应 >30s 导致 smoke 误报，把 `wait_text` / `sdk_smoke` 等待窗口 30s→90s 后稳定通过；内核事件流实测 `assistant/message` 结构未变
+
+这轮之后的权威：tag `v0.6.80-yg.17`（exe + rpk 两资产）。§7 剩余真机动作：用户装 `0.1.17` rpk 配对验证、快捷写信真发一封、AI 分栏在真实窗口手动点验、UI 视觉如仍嫌丑继续打磨 egui 版式。

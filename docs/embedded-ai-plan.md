@@ -1,5 +1,7 @@
 # 岛仔内嵌最小 AI（MCP 工具代理）· 技术方案
 
+> ⚠️ **历史方案文档，已过时。当前 AI 实现请看仓库根 `HANDOFF.md` 与 `src/dsh_sdk.rs`（独立 `daozai-sdk` 内核 + 原生 egui DSH 风格 UI）。** 本文仅保留架构参考。
+>
 > 状态：草案 v1（2026-12-26）。**已由 [embedded-ai-plan-v2.md](./embedded-ai-plan-v2.md) 取代（功能完善版）**，本文保留基础架构参考。
 > 依据：现有 `src/mcp.rs`（MCP server）、`src/model.rs`（`settings.mcp`）、`src/extras.rs`（「设置 → 通用 → MCP 接入」）、`docs/plugins/notice-provider-v1.md`、`docs/watch-voice-plan.md`。
 

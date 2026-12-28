@@ -1,6 +1,8 @@
 # 工作台「AI 助手」实现说明（2026-12-26）
 
-代码：
+> ⚠️ **历史实现说明，已过时。当前代码请看 `src/office/tabs.rs::draw_ai_native`、`src/dsh_sdk.rs` 与仓库根 `HANDOFF.md`。**
+>
+> 代码：
 - `src/office/tabs.rs` → `draw_ai`：工作台第 6 个分栏的 UI（agent 横排、消息气泡、输入块）。
 - `src/office/mod.rs` → `Tab::Ai`、`office_input` 里的 `ai_input`（输入框叠加 TextEdit，回车发送）。
 - `src/ai.rs` → `State`（input/messages/busy/rx/permission/model_idx/skill_on/attach/workspace）+ `send/poll/new_chat` + `run_agent`。

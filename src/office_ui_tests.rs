@@ -1269,3 +1269,59 @@ fn ai_tab_preview_selected_no_messages() {
     settle(&mut h);
     shot(&mut h, "ai-tab-loading", "09:41");
 }
+
+/// 真 egui 事件驱动 AI 分栏：空态点开 → 输入 → 回车发送 → 发送按钮 → 停止 → 新对话。
+/// 验证 UI 按钮/回车确实接到 dsh_sdk（HANDOFF §7#1 的 UI 层端到端缺口）。
+#[test]
+fn ai_tab_enter_and_buttons_reach_dsh_sdk() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    crate::dsh_sdk::test_intercept(true);
+    *crate::ai_native::lock() = crate::ai_native::NativeState::new();
+    let mut h = office();
+    open(&mut h);
+    h.app.office.tab = Tab::Ai;
+    h.app.office.typing = false;
+    h.app.ai.input.clear();
+    settle(&mut h);
+
+    let body = h.app.settings.office_size.body();
+    let (x0, y0, right) = (body.left(), body.top(), body.right());
+    // 空态：点中间的假输入框展开为深色对话页。
+    let bx = x0 + 70.0;
+    let bw = right - x0 - 140.0;
+    let bh = 78.0;
+    let by = y0 + (body.bottom() - y0 - bh) / 2.0;
+    h.click(at_page(&h, bx + bw * 0.4, by + bh * 0.5));
+    settle(&mut h);
+    assert!(h.app.office.typing, "点空态输入框应进入输入态");
+
+    // 键盘输入 + 回车发送。
+    h.frame(vec![egui::Event::Text("你好".into())]);
+    settle(&mut h);
+    assert_eq!(h.app.ai.input, "你好", "输入态应把文字送进 ai.input");
+    h.frame(vec![key(egui::Key::Enter)]);
+    h.frame(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() }]);
+    settle(&mut h);
+    let calls = crate::dsh_sdk::test_calls().lock().unwrap().clone();
+    assert_eq!(calls, vec!["prompt:你好"], "回车应调用 dsh_sdk::prompt 并清空输入");
+    assert!(h.app.ai.input.is_empty());
+
+    // 发送按钮。
+    h.frame(vec![egui::Event::Text("第二句".into())]);
+    settle(&mut h);
+    let cy = body.bottom() - 86.0;
+    h.click(at_page(&h, right - 20.0, cy + 64.0));
+    settle(&mut h);
+    let calls = crate::dsh_sdk::test_calls().lock().unwrap().clone();
+    assert_eq!(calls, vec!["prompt:你好", "prompt:第二句"], "发送按钮应调用 dsh_sdk::prompt");
+    assert!(h.app.ai.input.is_empty());
+
+    // 停止按钮 + 新对话按钮。
+    h.click(at_page(&h, right - 55.0, cy + 64.0));
+    settle(&mut h);
+    h.click(at_page(&h, right - 71.0, y0 + 14.0));
+    settle(&mut h);
+    let calls = crate::dsh_sdk::test_calls().lock().unwrap().clone();
+    assert_eq!(calls, vec!["prompt:你好", "prompt:第二句", "stop", "new_chat"], "停止/新对话按钮应接到 dsh_sdk");
+    crate::dsh_sdk::test_intercept(false);
+}
