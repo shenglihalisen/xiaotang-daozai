@@ -315,3 +315,216 @@ git -c http.proxy=http://127.0.0.1:7890 -c http.schannelCheckRevoke=false `
   6. 「能不能进来就是默认新对话，然后就只显示一条对话框，在输入东西之后再展开，然后变成黑色的」
   7. 「开始吧，我想要原生的，不要套壳的」→ 撤销 WebView2
 - 也就是说：**用户想要 DSH 同款 UI（默认新对话=一条输入框，输入后展开深色对话页）+ 独立内核 + 原生（不套壳）**。目前做的是 egui 原生近似 DSH，不是真正 DSH 原版 UI；如果用户仍嫌丑，需要继续打磨 egui 版式/视觉（但不要擅自重新引入 WebView2，除非用户明确改口）。
+
+---
+
+## 11. 不确定时看哪些文件（阅读地图）
+
+> 先看「当前权威」再看「历史参考」。行号会随提交变化，按符号名搜。
+
+### 11.1 代码：AI 相关（最常用）
+
+| 想弄清什么 | 看哪里 |
+|---|---|
+| AI 分栏现在到底画了什么、按钮命中区、空态/深色态 | `src/office/tabs.rs` → `pub(super) fn draw_ai_native`（当前约 L980 起）；旧的 `draw_ai` 在约 L1115，已死代码 |
+| 输入框实际绑定、回车发送 | `src/office/mod.rs` → `fn ai_input`（约 L655）；`app.rs` 约 L4636 的 `office_input(...)` 调用条件；`office_start_typing`/`office_stop_typing` 在 `src/office/mod.rs` 约 L225/L231 |
+| AI 输入/菜单/页签状态字段 | `src/ai.rs` → `pub struct State`（含 `input`, `messages`, `permission`, `ui_tab`, `menu_open` 等；`ui_tab` 约 L38） |
+| 独立内核启动/停止/发送/新对话 | `src/dsh_sdk.rs` → `ensure_started`（约 L103）、`start`、`prompt`（约 L85）、`stop`（约 L100）、`new_chat`（约 L134）、`tests::sdk_smoke` |
+| 独立内核事件→UI 数据模型转换 | `src/dsh_sdk.rs` reader 线程（`session.event` 分支） |
+| `ai_native` 状态机、DTO、事件过滤/seq 规则 | `src/ai_native.rs` → `pub struct NativeState`（约 L190）、`apply_event`（约 L299）、`apply_event_list`（约 L336）；`submit_text`/`new_chat`/`stop` 在约 L436/L456/L464（**旧方法，别调用**） |
+| 主 DSH 插件桥为什么不再给 AI 供数据 | `src/plugin_notice.rs` → `Action::DshSessions` 等（约 L529 起，全部 no-op）、`Action::PollDshCommand` 返回 `Value::Null`（约 L533） |
+| 主 DSH 侧插件（通知/审批桥，非 AI 数据源） | `integrations/deepseek-harness/index.mjs`；已同步到 `C:\Users\小蛋糕\.dsh\daozai-harness-adapter\index.mjs`（改插件后要重载主 DSH 才生效）；`docs/dsh-bridge-contract-v1.md`、`docs/dsh-plugin-contract.md` |
+| 精简 preset 内容 | `integrations/daozai-slim-preset/package.json`、`integrations/daozai-slim-preset/cordis.patch.yml`、`docs/dsh-slim-preset.md` |
+| 模块导出 | `src/lib.rs`（`pub mod dsh_sdk;`、`pub mod ai_native;` 等；已无 `dsh_web`） |
+
+### 11.2 测试 / 真渲染
+
+| 想弄清什么 | 看哪里 |
+|---|---|
+| 真渲染 `shot()` 怎么用、AI 分栏 preview 测试 | `src/office_ui_tests.rs`，搜 `ai_tab_preview` / `DAOZAI_OFFICE_PREVIEW_DIR`；测试名（前缀 `office_ui_tests::ai_tab_preview`）包括 `ai_tab_preview_dsh_native`、`ai_tab_preview_long_and_error`、`ai_tab_preview_typing`、`ai_tab_preview_selected_no_messages` |
+| AI preview 输出图 | `docs/ui/real-render/ai-tab-empty.png`（白底单输入框）、`ai-tab-native.png`（深色展开）、`ai-tab-long.png`、`ai-tab-typing.png`、`ai-tab-loading.png`；`dsh-web-original-600x346.png` 只是旧 WebView2 时代截的 DSH 原版参考，已不是当前 UI |
+| `sdk_smoke` 的真实端到端 | `src/dsh_sdk.rs` 末尾 `#[cfg(test)] mod tests`；只跑：`cargo ... test ... -- --test-threads=1 --ignored dsh_sdk::tests::sdk_smoke --nocapture`；依赖 Magpie gateway 与 `%APPDATA%\Daozai\dsh-home` |
+| `ai_native` 单测 | `src/ai_native.rs` 的 `#[cfg(test)] mod tests`；跑 `... --lib -- --test-threads=1 ai_native` |
+| 插件桥测试 | `src/plugin_notice.rs` 内测试；跑 `... --lib -- --test-threads=1 plugin_notice` |
+
+### 11.3 DSH 自己的文档/源码（在 `$env:DSH_INSTALL_DIR` 下）
+
+- `docs/user/guide/python-sdk.zh.md`：SDK profile/独立 home 概念、`dsh_home`/`profile`/sessions。
+- `..\dsh-sdk-protocol\src\types.ts`：**SDK JSON-RPC wire types**（`InitializeParams`、`SessionPromptParams`、事件形状）——最容易查字段。
+- `..\dsh-sdk-jsonrpc-server\README.zh.md`：`initialize`/`session/prompt`/事件通知/agentPreset 挂载/缺省默认值等行为。
+- `..\dsh-agent-preset-registry\README.zh.md`：`agent-preset-registry` 的 `default` 字段含义（未指定时用 default；没有 default 会 `agent-preset/no-default`）。
+- `..\dsh-sdk-preset\cordis.patch.yml` / `README.zh.md`：sdk-preset 模板的默认行（`agent-preset-registry` 等）。
+- `..\dsh-sdk-minimal\README.zh.md` / `..\dsh-sdk-app\README.zh.md`：最小 SDK 模板与 SDK stdio 应用。
+- `..\dsh-api-gateway\README.zh.md` / `..\dsh-api-remotes\README.zh.md`：为什么没走 HTTP API（`/api` 是认证 WebSocket/Remote 协议，不是简单 REST）。
+- `..\dsh-client-ui-theme\src\styles\design-platform.css`：DSH 颜色 token（`--dsw-static-neutral-bluish-950/875/850/700`、`--dsw-alias-*`、`--dsw-radius-*` 等）。
+- `..\dsh-client-ui-conversation\src\client\skeleton\InputBar.module.css`：DSH composer 的 padding/圆角/字体/阴影。
+- `..\dsh-client-ui-chat\src\client\chat\MessageItem.module.css`、`..\dsh-client-ui-conversation\src\client\user-text\UserText.module.css`：消息/用户气泡布局参考。
+- `docs/user/guide/providers.zh.md`、`network-proxy.zh.md`、`computer-use.zh.md`：provider/凭据/代理/电脑操作。
+
+### 11.4 本机独立内核配置（不是仓库文件）
+
+- `%APPDATA%\Daozai\dsh-home\profiles\daozai-sdk\cordis.patch.yml`：**最终生效的 preset 默认值 + Magpie provider 配置**。
+- `...\profiles\daozai-sdk\package.json`：bundles 清单（dsh-base / sdk-app / sdk-preset / @daozai/dsh-slim-preset）。
+- `...\profiles\daozai-sdk\` 内 `sessions/`、`storages/`：DSH 运行时数据。
+- `%APPDATA%\Daozai\dsh-home\.credentials.yaml`、`.credentials.yaml.bak`：**敏感**；`.bak` 是本 home 旧凭据（device token 等），当前使用的是从主 `~/.dsh` 复制来的 344B 那份。
+- `%APPDATA%\Daozai\dsh-home\settings.yaml.imported`：从主 `~/.dsh/settings.yaml` 导入后的原件（providers.magpie 等）。
+- 主 `C:\Users\小蛋糕\.dsh\settings.yaml`：Magpie provider（`apiKeyEnv: MAGPIE_GATEWAY_KEY`, baseURL `http://127.0.0.1:3425/v1`, models `auto/glm-5.3`、`auto/deepseek-v4.1-flash` 等）。
+- 主 `C:\Users\小蛋糕\.dsh\.credentials.yaml`：`refs.MAGPIE_GATEWAY_KEY` 等（敏感）。
+
+### 11.5 仓库文档状态表（别拿旧文档当现状）
+
+| 文件 | 状态 / 用途 |
+|---|---|
+| `HANDOFF.md` | **当前权威交接文档**（本文件） |
+| `AGENTS.md` | 长期规则（分支/工作树/发版）；**路径是旧的 `D:\A-TangHao\...`**，以实际 cwd/本文件 §0 为准；发版规则提到 `scripts/release-local.ps1`，但本轮用 curl 手工发版 |
+| `README.md` | 项目总体介绍/功能说明；不是本轮 AI 实现细节的权威 |
+| `docs/dsh-bridge-contract-v1.md` | 主 DSH 插件 ↔ 岛仔的旧桥接契约；对通知/审批桥仍有参考价值，但 `dsh_*` 已不再是 AI 数据源 |
+| `docs/dsh-native-integration-plan.md`、`docs/dsh-native-option-analysis.md` | 早期选型/技术方案（全量 DSH 直连 vs 内嵌小 agent）；历史，不是最终实现 |
+| `docs/dsh-slim-preset.md` | daozai-slim preset 的组成/保留工具，仍有参考价值 |
+| `docs/dsh-plugin-contract.md` | 审批/插件契约，另一条通知桥线；不要和 AI 数据源混 |
+| `docs/ai-tab-implementation.md` | 2026-12-26 旧 AI 分栏实现（自研旧 AI），已过时 |
+| `docs/embedded-ai-plan.md` / `v2` / `v3` | 更早的自研内嵌 AI 方案（v3 自己就注明改走 DSH 原生）；历史，过时 |
+| `docs/dsh-isolated-kernel-plan.md` | 独立内核方案；顶部已加「已被 HANDOFF 取代」提示；Round 10 状态段是中间态 |
+| `docs/dsh-ui-native-port.md` | WebView2 嵌 DSH 原版网页方案；顶部已加「已废弃/用户否决」提示 |
+| `docs/dsh-native-integration-plan.md` 等 `docs/*.md` 中其它非 AI 文档（mail/quota 等） | 其它模块，和本交接无关，不要误改 |
+| `docs/ui/*.py`、旧 Pillow 设计稿 | 用户否定的旧 UI 设计，不是规范 |
+
+### 11.6 外部共享记忆（可选）
+
+- `D:\agentsharememory\AGENTS.md`：本机多 Agent 共享记忆入口；`core/04-环境与坑点.md` 记环境限制；`core/02-项目全景.md` 项目状态；`_secrets/05-密钥与授权.md` 凭据集中位置（**可读不可复制到仓库/日志/输出**）；写入只能追加 `journal/dsh.md`，改 `core/`/`memory/` 要走 `inbox/` 申请。
+- magpie memory（若当前工具可用）：用户偏好/长期规则（m_2c592be9dae9 等）。
+
+---
+
+## 12. 全部坑点大全（踩过 / 验证过 / 需要小心）
+
+### 12.1 DSH profile 与 SDK 协议
+
+1. **DSH CLI 必须在正确的 `DSH_HOME` 下跑**：`node <DSH_INSTALL_DIR>\lib\bin.js --profile daozai-sdk ...`，且 `$env:DSH_HOME='%APPDATA%\Daozai\dsh-home'`。不设会去 `~/.dsh` 用错 profile。
+2. `--from-default-profile <name>` 会**替换已有自定义 profile**；我们曾用 `sdk-minimal` 建 `daozai`，后用 `web` 覆盖成 Web 模板；最后给 SDK 新建 `daozai-sdk` 用 `sdk-preset`。不要对正在用的 `daozai-sdk` 随便跑 `--from-default-profile`（会丢 daozai-slim 和 patch，要重装重写）。
+3. `sdk-minimal` 和 `sdk` 模板**缺 `agentPresets` 服务**：warning `preset-daozai-slim (@deepseek-ai/dsh-agent-preset): pending (waiting for service: agentPresets)`；用 **`sdk-preset`** 模板才有。
+4. `sdk-preset` 默认 `agent-preset-registry.default` 是 `standard`（或 ptc 文档处），不是 daozai-slim；必须 patch `agent-preset-registry.config.default: daozai-slim`，否则 system prompt 是 "You are a coding agent..."。
+5. `--dump-config` 能验证 profile 合并；`plugin --profile daozai-sdk add <repo>\integrations\daozai-slim-preset` 安装本地 link 包；用 `--from-default-profile` 后要**重新 add**。
+6. `initialize` 参数缺 `cwd` 会报 `The "paths[0]" argument must be of type string. Received undefined`；缺 provider 会报 `no adapter registered for provider "undefined"`；必须 `{cwd, provider:"magpie", model:"auto/deepseek-v4.1-flash"}`（完整字段见 types.ts）。
+7. `initialize` 的 result 可能 4~5 秒后才到；**不能固定 sleep 3 秒后就 `session/prompt`**，否则报 `SDK server is not initialized`。必须等 id=1 result。
+8. `session/prompt` 用未知 `sessionId` 会懒创建；旧 `daozai-ai` 会话被多次失败尝试写坏（错误 transcript），之后所有请求都没 assistant text。**永远用新 id（`daozai-<epoch>` / `smoke-<pid>`）**，不要复用 `daozai-ai`。
+9. `deepseek-official` 路由需要 `DEEPSEEK_API_KEY`，独立 home 没有 → `assistant/attempt` 的 `finish.reason` 为 `MISSING_CREDENTIAL`，然后直接 `turn/end error` 没有 `assistant/message`。主 DSH 用的是 `providers.magpie`（`MAGPIE_GATEWAY_KEY`），所以独立 home 也要配置 magpie + 凭据。
+10. 复制主 `settings.yaml` 到独立 home 后，DSH 会把它导入为 `settings.yaml.imported` 并把 providers 写进 `daozai-sdk\cordis.patch.yml`；不要惊讶原文件不见了。凭据 `.credentials.yaml` 复制后原 home 的那份 1125B 被我们备份成 `.credentials.yaml.bak`。
+11. 凭据含密钥：**不要 `Get-Content` 到输出、不要写进 git/文档/回复**。本文档只写文件名/大小/键名。
+12. SDK JSON-RPC 是 newline-delimited JSON（每行一帧）；stdout 只允许 JSON-RPC。Node 在 Windows 控制台可能输出非 UTF-8 字节（中文 system message 等）；Rust 端必须 raw bytes + `from_utf8_lossy`，**不能用 `BufReader::lines()` + `map_while(Result::ok)`**（会在第一条中文行静默终止 reader 线程，导致 ready=true 但永远无事件）。
+13. `session.event` 事件 `seq` 连续；`ai_native.apply_event` 对 `seq <= cursor` 丢弃，对缺口会 queue 一个旧式 `read` 命令（没人处理）。所以每个 SDK 事件（包括不认识的 `system/message`、`user/message`、`request/header`、`assistant/attempt`、`step/end` 等）都要以 `reasoning` 空文本占位调用 apply_event 推进 cursor。seq=0 第一帧因 cursor=0 会被忽略，没关系。
+14. `assistant/message` 的正文在 `event.data.message.content[]`（type=="text" 的 `.text`），不是 `event.data.text`。`tool/call` 的 `data.callId`/`name`/`arguments`；`tool/result` 的 `data.message.toolCallId`/`isError`。
+15. `session.status`（`running`/`idle`）不在 `session.event` 里，是单独 method；要单独处理更新 running/active，否则 UI 一直显示运行中。
+16. DSH API Gateway 的 `/api` 是认证 WebSocket/Remote 协议，不是普通 REST，不要试图用 HTTP GET 做数据源（曾查过，放弃走 SDK）。
+17. `dsh web` 的 URL 带 `?token=`，直接 curl 会 303；要 `curl -L -c jar -b jar` 才 200 拿 HTML（旧实验用，现在不跑 web）。`dsh web --port 0 --no-open` 会打印 `dsh web: http://127.0.0.1:<port>/?token=...`。
+18. `dsh_sdk` 当前 `provider/model` 硬编码在 `start()` 的 `initialize` 中；换模型要改源码/重编，或以后做配置。
+
+### 12.2 本机运行/启动
+
+19. `%APPDATA%\Daozai\dsh-home` 是**本机状态、不在仓库/Release 里**；换机、清 APPDATA、测试环境都会没有。没有它时 `start()` 的 node 子进程会失败/退出，`ensure_started` 每 3s 重试（已节流），UI 没错误提示。
+20. `DSH_INSTALL_DIR` 可能没设（尤其从快捷方式/普通用户启动）；`dsh_sdk` 兜底路径是 `D:\app\dsh\resources\app\dsh\node_modules\@deepseek-ai\dsh`（本机实际值），曾写成少 `node_modules\@deepseek-ai\dsh` 的错误路径；已修并在 unset 环境变量下 smoke 通过。
+21. `ensure_started()` 每帧调：`stopped || alive` 早退；否则 3s 节流后才 `start()`。没有节流时若 node 立刻崩溃会每帧 spawn；现在最多 3s 一次，但仍会无限重试（没退避上限）。
+22. `stop()`：会 kill child、`ready=false`、`stopped=true`、清 running/active。之后每帧 `ensure_started` 不会重启。**stop 后第一次 `prompt()` 会清 stopped、启动内核并返回 false**，用户必须再点一次发送（输入会保留，因为 UI 只在 true 时清空）。这是当前交互的已知小瑕疵。
+23. 停止后 `new_chat()` 会清 stopped 并可让下一帧 ensure 启动；`prompt` 的自动重启路径与 `start()` 竞争/返回 false 的逻辑要小心改。
+24. `new_chat()` 只清本地 `ai_native` 和 `session_id`，**不发送取消旧 session 的命令**；旧内核会话若还在跑，其后续事件可能继续到达（`selected=None` 后第一帧会被重新设为旧 sid）。若用户报「新对话里混进旧回复」，需要做旧 sid 事件过滤或调 `session/cancel`（协议里查取消方法）。
+25. daozai 退出时**没有显式 `dsh_sdk::stop()` 调用**；靠 stdin 关闭让 SDK 服务器退出（未严格验证）。如出现孤儿 `node ... --profile daozai-sdk`，要检查 app 退出钩子。
+26. 只在打开 AI 分栏（`draw_ai_native` 非 test）时才会 `ensure_started`；**没打开 AI 分栏时看不到 `daozai-sdk` node 进程是正常的**。`Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object {$_.CommandLine -match 'daozai-sdk'}` 可查。
+27. 部署：先杀所有 `daozai` 进程再复制 exe（DSH `--mcp` 会重启/占用文件）；`Start-Process 'D:\tools\daozai-dev\daozai.exe'`；会有多个 daozai 进程（主进程 + mcp 等）。
+28. 从普通启动方式 cwd 可能不同；`dsh_sdk::start` 的 initialize `cwd` 用 `std::env::current_dir()`，可能不是用户期望的工作区。需要固定 cwd 的话要改代码。
+
+### 12.3 前端 UI / egui 坑
+
+29. `src/office/mod.rs::ai_input` 是**实际 TextEdit**（id `office-ai-input`），它由 `app.rs` 在 `self.office.typing` 为 true 时才 `office_input` 画；`draw_ai_native` 自己只画占位/命中区。折叠态白底框点击 → `office_start_typing()` → typing=true → 下一帧展开深色 + 底部 TextEdit 出现；**没 typing 时不会多画一个 TextEdit**。改布局时两者必须同步看，否则输入框位置/点击不匹配。
+30. 输入框回车发送在 `ai_input`（`src/office/mod.rs` 约 L669-675）；曾漏改仍调旧 `ai_native::submit_text`，导致回车丢消息；已改 `dsh_sdk::prompt`。发送按钮两处（折叠态/展开态）也一样；**新增发送入口时务必只调 `dsh_sdk::prompt`，并且 `prompt` 返回 true 才清空 `ai.input`**。
+31. `office.typing` 不是 AI 发送状态，而是工作台搜索/输入激活标志；`app.foreground_changed` 在 `office.typing && office.query.trim().is_empty()` 时会 `office_stop_typing()`。别把它当作 `running`。
+32. `ai_native.messages` 是全局 `OnceLock<Mutex<NativeState>>`；测试间要 `*crate::ai_native::lock() = crate::ai_native::NativeState::new()` 重置；`#[cfg(test)]` 下 `draw_ai_native` 不调 `ensure_started`，所以 preview 测试不会起真内核；测试需 `--test-threads=1`（全局状态/窗口）。
+33. `office_ui_tests::shot()` 需要 `DAOZAI_OFFICE_PREVIEW_DIR` 环境变量；不设就不出图；图在 `docs/ui/real-render/`。测试只验证 egui 绘制，不验证真实点击/真实内核（`cfg!(test)` 跳过）。
+34. UI 是**手绘近似 DSH**，不是 DSH 原版 Web UI：字体是 egui 自带/系统字体，缺少 DSH 的图标/阴影/完整 Markdown/状态组件；用户可能仍觉得粗糙。已否决 WebView2 方案，别再擅自引入。若要更好看，只能继续在 egui 里按 DSH CSS 值打磨（`design-platform.css`、`InputBar.module.css`、`MessageItem.module.css`）。
+35. 当前折叠/展开条件用 `messages.is_empty() && !self.office.typing && self.ai.input.is_empty()`；若第一条回复还没来（messages 仍空）但 typing 已被清除，可能又折叠回白底；`office.typing` 的生命周期要留意。发送后若 prompt 返回 true 但 `typing` 变 false 且 messages 仍空，可能闪回折叠态。
+36. 顶部按钮：`office-ai-new`→`dsh_sdk::new_chat`；`office-ai-menu` 开关 `ai.menu_open`；`office-ai-tab-chat`/`office-ai-tab-trace` 切 `ai.ui_tab`；曾因为没有 `c.hit` 导致「上面的按键点不了」，新增可点文字一定要挂 hit。
+37. 消息渲染只取最近 10 条、单行 `ai::one_line` 截断、30 字硬断行；长回复/多行/Markdown/代码块显示不完整。`ai-tab-long` 就是长消息的 preview。
+38. `ai.rs` 旧 `State`/旧 `draw_ai` 6 agent 胶囊逻辑、旧 `ai_native` 的 submit/stop/new_chat 仍在代码里但已死；不要误调用。`draw_ai` 在 `tabs.rs` 约 L1115 之后是旧代码。
+39. 旧 Pillow 设计稿/旧 docs 截图不是规范；真渲染图才是。
+40. 尺寸/字号调整要小心重叠：曾把内容边距 10→24 后 `标准模式` 的 x 仍是 `x0+18+tw` 被标题压住；修成 `x0+32+tw`。改坐标后必须重新跑 `ai_tab_preview` 看 PNG。
+
+### 12.4 测试 / 构建 / 环境
+
+41. 默认 shell cwd 不是仓库；用绝对路径或 `Push-Location $r`；曾因相对路径 `src\dsh_view.rs` 写到默认 workspace 报错。
+42. PowerShell 的 `$HOME` 是只读自动变量，不能赋值（用 `$env:USERPROFILE`）。
+43. 在 PowerShell 里写 `python -c "..."` 带引号容易被打碎（曾出现 SyntaxError 或没改到文件）；改代码用临时 `.py` 文件 + `[IO.File]::WriteAllText(..., UTF8Encoding($false))`，或 `apply_patch`。
+44. `Select-String`/`Get-Content` 默认编码问题：文件是 UTF-8 无 BOM；写回用 `New-Object System.Text.UTF8Encoding($false)`；`Get-Content -Encoding UTF8 -Raw`。
+45. Cargo 在 DSH pwsh 沙箱下可运行；`cargo` 可能等待文件锁（另一个 cargo 正在跑时）；全量测试 17 分钟，别在前台等超时（可后台 job）；我们后台跑过 `pwsh-...`，结果要 `job_output` 取。
+46. 构建要同时设 PATH 与 `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER`、`CC_x86_64_pc_windows_gnu`；只设一个可能找错 gcc。
+47. 改动后别忘了 commit/push；push 前可能其他会话动过 `main`（需 fetch/rebase 的情况本轮未遇到）。
+48. 网络：`api.github.com` 无 token 返回 403（不是挂）；偶发 000 重试；`gh` 走代理 TLS 证书错（用 curl）；`uploads.github.com` 大文件必须限速 100k + max-time 900，不然 `http=100` 假挂/超时；`--max-time 180` 只传 16.6MB/47.7MB 会失败。
+49. 上传后要验证：`GET /repos/.../releases/tags/<tag>` 看 `assets[].state=="uploaded"` 和大小；别只看 curl 退出 0（http=100/000 也可能 exit 0 若没 `-f`）。
+50. `v0.6.80-yg.14` release 缺 exe（被 yg.15 取代）；`yg.15` 完整。`gh release upload` 走代理失败；不要 `--clobber` 破坏已 uploaded 的 yg.15。
+51. `dsh_sdk::tests::sdk_smoke` 是 `#[ignore]`；普通 `cargo test` 不会跑它。跑它需要真实网络/Magpie（127.0.0.1:3425）+ 独立 dsh-home 凭据；它会把 smoke 会话写进独立 sessions 目录。
+52. `cua` 的 API 在本机：`cua.getCapabilities/listApps/getState/getApp` 可用；`listApps` 看不到岛仔；`getApp(exe).getWindows()` 只能拿到「岛仔设置」窗口（拿不到无边框主岛）；window 对象没有 `getAccessibilityTree/getScreenshot/click` 方法（会 TypeError）；app 级 accessibility/keyboard 报不支持。所以不要承诺用 cua 点 UI 验证。
+53. 远程/沙箱 `Get-Content` 大文件/二进制不要随便打印；凭据文件别 cat。`D:\agentsharememory\_secrets` 可读但不可复制到仓库/输出。
+
+### 12.5 旧 WebView2 实验的坑（已撤，但知道可防误回退）
+
+54. 加 `webview2-com` 后 exe 启动报「找不到 WebView2Loader.dll」——webview2-com-sys 带 Loader DLL 且链接 import lib；要复制 `x64\WebView2Loader.dll` 到 exe 同目录（本轮已删依赖，不需要了）。
+55. `webview2-com 0.39.1` 用 windows 0.62 的 HWND，与主项目 windows 0.58 类型不兼容；需要 `windows62` alias 依赖（已删）。
+56. `use webview2_com::*` 会导入它自己的 `Result<T>` 别名，和 `std::result::Result<(),String>` 冲突（已删）。
+57. WebView2 的 `CreateCoreWebView2Environment`/`CreateCoreWebView2Controller` 的 handler 参数要 `&handler` 借用，不是 move（已删）。
+58. 曾用 `FindWindowW("岛仔")` 找主窗、但 WebView2 实测没走到；如果重新做要解决 HWND/坐标 scale。**用户已否决此路线，不要主动复活。**
+59. 用 Edge headless 截 DSH 原版：`msedge --headless=new --disable-gpu --hide-scrollbars --window-size=600,346 --screenshot=... url`；URL 带 token 可直接加载；产物 `dsh-web-original-600x346.png`（仅供参考）。
+
+---
+
+## 13. 症状 → 根因 → 处理（排错手册）
+
+| 症状 | 先看哪里 / 根因 | 处理 |
+|---|---|---|
+| 进 AI 分栏白屏，只有一条输入框 | 这是**设计**：默认新对话折叠态（`draw_ai_native` 折叠条件）。点输入框/打字后变深色 | 正常；若要直接展开，改折叠条件/`office.typing` |
+| 点顶部「对话/轨迹/＋新对话」没反应 | 没挂 `c.hit`；看 `draw_ai_native` 顶部 | 补 `c.hit(...).clicked()`；已有 id `office-ai-new/menu/tab-chat/tab-trace` |
+| 回车发了没回复 / 消息丢 | 是否还在调 `ai_native::submit_text`（旧队列没人 poll）；或 `dsh_sdk::prompt` 返回 false（未 ready / stopped） | 确认 `ai_input` 调 `dsh_sdk::prompt`；UI 只在 true 时清空；查看 `%APPDATA%\Daozai\dsh-home\sessions` 有没有新会话；跑 `sdk_smoke` |
+| 发送按钮点了没回复 | 同上；或者 `dsh_sdk` 没启动（DSH_INSTALL_DIR/路径/凭据） | 看 `dsh_sdk::start` 返回 Err；跑 `sdk_smoke`；查 `%APPDATA%\Daozai\dsh-home\profiles\daozai-sdk`、`settings.yaml.imported`、`.credentials.yaml`、Magpie 端口 3425 |
+| `sdk_smoke` 一直 no text / 30s 超时 | 常见：旧 session 污染（用固定 daozai-ai）；stdout UTF-8 线程死；provider 缺凭据；等待不足 | 用新 sessionId；`read_until+from_utf8_lossy`；initialize provider=magpie；看 `assistant/attempt` 的 `finish.reason`；增加等待 |
+| 日志 `MISSING_CREDENTIAL` / `no API key for provider route "deepseek-official"` | initialize 用了 deepseek-official，独立 home 没 key | 改 magpie + 复制 settings/credentials（见 §3.3） |
+| warning `pending (waiting for service: agentPresets)` | 用了 sdk-minimal/sdk 模板 | 用 `sdk-preset` 重建 profile + 装 daozai-slim + 写 default patch |
+| system prompt 是 coding agent 而不是岛仔小助手 | `agent-preset-registry.default` 还是 standard | 改 `%APPDATA%\Daozai\dsh-home\profiles\daozai-sdk\cordis.patch.yml` 的 `default: daozai-slim` |
+| `sdk_smoke` 一直等不到 ready / 找不到 CLI | `DSH_INSTALL_DIR` 未设且兜底路径错 | 现在兜底是 `D:\app\dsh\resources\app\dsh\node_modules\@deepseek-ai\dsh`；确认 `lib\bin.js` 存在、`C:\Program Files\nodejs\node.exe` 存在 |
+| `stop` 后界面还显示运行中 / 又自动跑起来 | 旧代码 stop 没清 running 且 ensure_started 每帧重启；或当前还有 `stopped` bug | 看 `dsh_sdk::stop` 设置 `stopped=true` 和 `state.running=false`；`ensure_started` 检查 stopped；检查是否调用旧 `ai_native::stop` |
+| 发完消息输入框被清空但无回复 | prompt 返回 false 时 UI 曾仍 clear；已修为仅 true 时 clear | 看两处 send_hit 和 `ai_input`；如还有清空点，搜索 `ai.input.clear()` |
+| UI 折叠态/展开态布局重叠（如标准模式压标题） | 改了边距但没同步 x 坐标 | 跑 `office_ui_tests::ai_tab_preview` 看 `docs/ui/real-render/ai-tab-*.png`，按图调 |
+| 真机画面不显示最新版 | 没有重新部署/没重启；或看的是旧进程 | 杀 `daozai` → copy release exe 到 `D:\tools\daozai-dev\daozai.exe` → 起；核 SHA256；确认 `Get-Process daozai` 启动时间 |
+| 进程一堆、杀不干净 | DSH `--mcp` 子进程/多个旧 daozai；`Get-Process daozai` 全杀后重试 copy | 部署脚本循环 12 次重试复制 |
+| 大 release exe 上传卡 `http=100`/000 | 代理速度慢，超时截断；或用了 gh CLI TLS 错 | curl `--ssl-no-revoke -x 127.0.0.1:7890 --limit-rate 100k --max-time 900 --data-binary`；别用 gh release upload；传完 API 核 assets |
+| Release 只有 rpk 没 exe | yg14 历史坑：上传超时；当前 yg15 完整 | 看 `GET releases/tags/v0.6.80-yg.15` assets=2；不要用 yg14 |
+| 电脑重启/换机后 AI 没反应 | `%APPDATA%\Daozai\dsh-home` 不在仓库 | 按 §3.3 重建独立 home + settings/credentials |
+| `cargo` 报 linker/cc 找不到 | PATH/linker env 没设全 | 用 §2.1 四个 env 全设 |
+| PowerShell 报 `Cannot overwrite variable HOME` | `$HOME` 只读 | 用 `$env:USERPROFILE`/`$env:APPDATA` |
+| 用 cua 点不了/截不到岛仔主窗 | cua 本机 API 限制（见 §12.4 #52） | 不要耗；让用户点，或改真渲染/单测；不要用脚本伪造输入 |
+
+---
+
+## 14. 重新验收 / 复现清单（新 Agent 或用户验收时）
+
+1. **静态核对**：`git status` 干净；`git log --oneline -3` 有 `09f52fd` 和 HANDOFF 提交；`git describe --tags --abbrev=0` = `v0.6.80-yg.15`。
+2. **二进制核对**：`Get-FileHash D:\tools\daozai-dev\daozai.exe` 与 `target\x86_64-pc-windows-gnu\release\daozai.exe` 一致；当前预期 `BD1648BF...`。
+3. **Release 核对**：`GET https://api.github.com/repos/shenglihalisen/xiaotang-daozai/releases/tags/v0.6.80-yg.15` → `assets` 包含 exe（47,764,480 B, uploaded）+ rpk（35,971 B, uploaded）。
+4. **单元/定向**：`cargo check`；`ai_native` 11；`plugin_notice` 15；`office_ui_tests::ai_tab_preview` 4；`--ignored dsh_sdk::tests::sdk_smoke --nocapture` 1（真实 Magpie）。
+5. **真实 UI（人工）**：打开工作台→AI 助手→应看到白底单输入框；点击输入→深色展开+底部输入框；输入一句→Enter/点击发送→（约 8~15s）应出现回复；运行中底部蓝色按钮显示白方块（stop）；点 stop 停止；点顶部「＋新对话」回白底单输入框。此步本轮**未由 Agent 亲自点过**（cua 限制），请新 Agent 验证或让用户确认。
+6. **进程核对**：进入 AI 分栏后应出现 `node.exe ... --profile daozai-sdk` 子进程；关闭/stop 后应清理（若孤儿 node，见 §12.2 #25）。
+7. **回滚**：若要回滚代码：`git revert <commit>` 或 checkout 上一个 tag；部署回退 copy 旧 exe（yg.13 完整，yg.15 完整）；release 不要删除历史。若要回滚 profile：`daozai-sdk` 的 `cordis.patch.yml` 备份后再改。
+
+---
+
+## 15. 本轮会话时间线（便于理解为什么有这些遗留）
+
+1. 2026-12-27：DSH 原生桥接（`@daozai/deepseek-harness` 插件 + `ai_native.rs`）→ `daozai-slim` preset → 旧自研 AI UI 被嫌丑。
+2. 用户：「你这个界面也还是抄 dsh 的 ui 吧」→ 查 DSH `design-platform.css` token，改 egui 配色为 DSH 暗色 token（commit b78b946）。
+3. 用户发 DSH 对话页截图：「我想要这个样子的…直接抄过来」→ egui 手绘 DSH 布局（commit 65119dd），但按键没 hit。
+4. 用户：「上面的按键点不了」→ 加 `c.hit`、`ui_tab`（5d0a25b）。
+5. 用户：「为什么看上去一股廉价粗糙感」→ 调 spacing/行距/边距（2d15ef7）；一度把标准模式压住，修复。
+6. 用户：「把他独立出来，不要和 dsh 共用一个内核」→ 建独立 `%APPDATA%\Daozai\dsh-home`、daozai-sdk profile（多轮从 sdk-minimal→sdk→sdk-preset 调试）、`dsh_sdk.rs`；期间试过 WebView2 原版 UI（用户要求「一模一样」）并跑通 dsh web，但用户说「我想要原生的，不要套壳的」→ 全撤 WebView2（42fc223），回原生 egui。
+7. 用户：「进来就是默认新对话…只显示一条对话框，在输入东西之后再展开，然后变成黑色的」→ 折叠白底单输入框/深色展开（ce90a58，v0.6.80-yg.11）。
+8. 继续调通独立 SDK：provider=magpie、settings/credentials 复制、session id 换新、smoke 通过（c6dafdc、eeea0bb）；发 yg.13。
+9. 用户：「全部查一下」→ 审计出 4 个 bug（Enter 旧 submit_text、发送失败清空、DSH_INSTALL_DIR 兜底路径、stop 自动重启）并修（87e0ea7）；全量 2195 passed（修复前 HEAD）；发 yg.14（当时 exe 上传因代理慢缺失）。
+10. 用户：「继续」→ 加 ensure_started 3s 节流、删 dsh_web（09f52fd）；重编发 yg.15；用 `--limit-rate 100k --max-time 900` 成功补传 exe + rpk，部署；现 HEAD 为 HANDOFF 文档提交 e1dab73（后又有本详细版提交）。
+11. 用户：「全部做一下工作交接…」→ 本 HANDOFF.md 初版（e1dab73），随后按「越详细越好」补写本附录（§11-§15）。
+
+> 文档最后更新：2026-12-28 23:14（Asia/Shanghai）。如果之后有提交，以 `git log` 和 `HANDOFF.md` 的最新内容为准；功能最后提交仍是 `09f52fd`（`v0.6.80-yg.15`）。
