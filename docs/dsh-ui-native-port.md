@@ -1,5 +1,7 @@
 # DSH UI 完全移植（不再 egui 重画）
 
+> ⚠️ **已废弃（用户否决）。最终状态请看仓库根 `HANDOFF.md`。** 小蛋糕后来明确「我想要原生的，不要套壳的」→ WebView2 / dsh_web / dsh_view 方案全部撤回，当前是原生 egui 的 DSH 风格 UI（`src/office/tabs.rs::draw_ai_native`）。
+
 > 2026-12-27。「你的这个做的好难看啊，就不能完全移植过去吗，像 dsh 的一样不行吗」
 
 ## 决定

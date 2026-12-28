@@ -1,5 +1,7 @@
 # 岛仔 AI 助手独立内核方案（与主 DSH 解耦）
 
+> ⚠️ **历史方案文档，已被后续实现取代。最终状态请看仓库根 `HANDOFF.md`。** 下面 Round 10 的「ai_native 仍接主 DSH 插件」等描述是中间状态；最终已由 `src/dsh_sdk.rs` 的独立 `daozai-sdk` stdio JSON-RPC 内核取代，主 DSH 的 `dsh_*` 转发已 no-op。
+
 > 2026-12-27。小蛋糕：**「把他独立出来，不要和 dsh 共用一个内核」**。
 
 ## 现状（要拆掉的耦合）
