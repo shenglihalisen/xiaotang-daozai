@@ -983,7 +983,10 @@ impl App {
             (g.sessions.clone(), g.selected.clone(), g.messages.clone(), g.state.running)
         };
         let (x0, y0, right) = (body.left(), body.top(), body.right());
-        if !cfg!(test) { crate::dsh_sdk::ensure_started(); }
+        if !cfg!(test) {
+            crate::dsh_sdk::attach_ctx(c.ui.ctx().clone());
+            crate::dsh_sdk::ensure_started();
+        }
         let blue = Color32::from_rgb(65, 118, 230);
         // 进 AI 分栏默认=新对话：只显示一条输入框；开始输入后才展开成完整对话（深色）。
         if messages.is_empty() && !self.office.typing && self.ai.input.is_empty() {
@@ -1000,6 +1003,10 @@ impl App {
             if hit.clicked() { self.office_start_typing(); }
             let send_hit = c.hit(bx + bw - 40.0, by + 38.0, 36.0, 32.0, "office-ai-send").on_hover_cursor(egui::CursorIcon::PointingHand);
             if send_hit.clicked() { let text = self.ai.input.trim().to_string(); if !text.is_empty() && crate::dsh_sdk::prompt(&text) { self.ai.input.clear(); } }
+            if let Some(msg) = crate::dsh_sdk::status_line() {
+                let line_text = c.fit(&msg, 11.5, W::Regular, bw);
+                c.centered_text(bx, by + bh + 18.0, &line_text, 11.5, W::Regular, Color32::from_rgb(196, 92, 92), H::Left);
+            }
             return;
         }
         let ink = Color32::from_rgb(236, 237, 242);
@@ -1081,6 +1088,9 @@ impl App {
         }
         if running {
             c.centered_text(x0 + 24.0, feed_bottom + 6.0, "● 深度求索中，用时 12分30秒 …", 11.5, W::Regular, blue, H::Left);
+        } else if let Some(msg) = crate::dsh_sdk::status_line() {
+            let line_text = c.fit(&msg, 11.5, W::Regular, right - x0 - 48.0);
+            c.centered_text(x0 + 24.0, feed_bottom + 6.0, &line_text, 11.5, W::Regular, Color32::from_rgb(220, 110, 110), H::Left);
         }
 
         // 底部输入卡（DSH InputBar 样式）

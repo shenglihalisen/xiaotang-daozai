@@ -528,3 +528,27 @@ git -c http.proxy=http://127.0.0.1:7890 -c http.schannelCheckRevoke=false `
 11. 用户：「全部做一下工作交接…」→ 本 HANDOFF.md 初版（e1dab73），随后按「越详细越好」补写本附录（§11-§15）。
 
 > 文档最后更新：2026-12-28 23:14（Asia/Shanghai）。如果之后有提交，以 `git log` 和 `HANDOFF.md` 的最新内容为准；功能最后提交仍是 `09f52fd`（`v0.6.80-yg.15`）。
+
+---
+
+## 16. 2026-12-28 晚 · 接手后的修复（v0.6.80-yg.16）
+
+小蛋糕说「他做完了，你继续做」后，按 §7 遗留清单修了 5 条可代码落地的问题，全在 `src/dsh_sdk.rs` + `src/office/tabs.rs`：
+
+| 修复 | 做法 |
+|---|---|
+| 回复不主动重绘（§7#6） | `attach_ctx(ctx)`：`draw_ai_native` 每帧登记 egui Context；reader 收到 event/status/ready 后 `request_repaint()` |
+| 内核失败/退出没提示（§7#3） | `status_line()` 返回一行原因（起不来的报错 / 意外退出 / 启动超 12s）；空态输入框下方、展开态输入卡上方用红字显示 |
+| `stop` 后第一次发送要再点一次（§7#4） | `prompt()` 把消息放入 `pending_prompt` 并返回 true；`stop` 分支顺手重启；`initialize` 结果一到由 reader 补发。**启动期（initialize 4~5s）发的第一句也不再丢** |
+| `new_chat` 后旧会话事件混入（§7#5） | `session.event` / `session.status` 只在 `session_id` 与当前一致时接受；旧 turn 的迟到事件丢弃 |
+| 旧 reader 覆盖新子进程状态（新发现） | `State.generation` 每次 spawn 递增；旧 reader 退出只在自己仍是当前代时才写 `ready/started_at` |
+| 卡死自愈（新发现） | `ensure_started`：子进程活着但 `!ready && started_at>25s` → 杀掉重来（initialize 正常 4~5s） |
+| cwd（§7#7） | `default_cwd()` 优先 `%USERPROFILE%`（开机自启 cwd 可能是 System32），不在时退回 current_dir |
+
+测试：
+- 新增 `sdk_prompt_during_startup_is_queued`、`sdk_prompt_after_stop_restarts_and_sends`（`#[ignore]`，需 node + 独立 DSH_HOME，实测通过）
+- 新增 2 个纯单测（空文本拒绝、`status_line` 只在异常时给提示）
+- 定向：`dsh_sdk` 2+3 passed、`ai_native` 11、`plugin_notice` 15、`ai_tab_preview` 4；真渲染图 `docs/ui/real-render/*.png` 已重导（无视觉差异）
+- 全量：**2195 passed / 0 failed / 161 ignored**（1736s，机器当时较忙）
+
+这轮之后的权威：tag `v0.6.80-yg.16`（exe + rpk 两资产）。本条以上各节（尤其 §0 的 yg.15 描述）为接手前状态。
