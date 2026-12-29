@@ -42,6 +42,7 @@ pub mod resources;
 pub mod anim;
 pub mod oled_shift;
 pub mod app;
+mod hover_navigation;
 #[cfg(windows)]
 pub mod mcp;
 pub mod ai;
