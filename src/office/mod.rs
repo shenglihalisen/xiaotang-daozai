@@ -654,10 +654,10 @@ impl App {
     /// AI 分栏的输入框（叠在底部输入块上）：回车发送。
     fn ai_input(&mut self, ui: &mut egui::Ui, origin: egui::Pos2, cmds: &mut Vec<Cmd>) {
         let body = self.settings.office_size.body();
-        let rect = Rect::from_min_size(origin + Vec2::new(body.left() + 14.0, body.bottom() - 86.0 + 10.0), Vec2::new(body.width() - 70.0, 22.0));
+        let rect = Rect::from_min_size(origin + Vec2::new(body.left() + 14.0, body.bottom() - 80.0 + 10.0), Vec2::new(body.width() - 70.0, 22.0));
         let edit = egui::TextEdit::singleline(&mut self.ai.input).id(egui::Id::new("office-ai-input")).frame(false).margin(egui::Margin::ZERO)
-            .vertical_align(egui::Align::Center).text_color(theme::WHITE).font(theme::font(15.0, W::Regular)).desired_width(rect.width())
-            .hint_text(egui::RichText::new(if self.office.ai_agent == 0 { crate::tr!("给 DSH 小助手发消息…", "Message the DSH assistant…") } else { crate::tr!("给 DSH 小助手发消息…", "Message the DSH assistant…") }).color(theme::GRAY).font(theme::font(15.0, W::Regular)));
+            .vertical_align(egui::Align::Center).text_color(theme::WHITE).font(theme::font(14.0, W::Regular)).desired_width(rect.width())
+            .hint_text(egui::RichText::new(if self.office.ai_agent == 0 { crate::tr!("给 DSH 小助手发消息…", "Message the DSH assistant…") } else { crate::tr!("给 DSH 小助手发消息…", "Message the DSH assistant…") }).color(theme::GRAY).font(theme::font(14.0, W::Regular)));
         let response = ui.put(rect, edit);
         if !self.office.focused {
             self.office.focused = true;

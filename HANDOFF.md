@@ -596,3 +596,34 @@ yg.16 交付时误把 2026-12-06 旧交接包的待办表当成当前遗留项�
 - 验证：`office_ui_tests::ai_tab` 5 passed（含运行中点主圆圈走 `stop` 的断言）；真渲染图 `docs/ui/real-render/ai-tab-*.png` 已重导；全量 2195 passed / 0 failed / 161 ignored。
 
 这轮之后的权威：tag `v0.6.80-yg.18`（exe + rpk 两资产）。
+
+---
+
+## 19. 2026-12-30 · 合并上游 v0.6.81 + AI 分栏视觉对齐（v0.6.81-yg.1）
+
+### 合并上游 v0.6.81（commit `ee703d7`）
+
+upstream 43 commits / 75 files（+3069 / −472）。冲突 4 文件 6 处，原则「保留 fork 定制 + 引入上游」：
+
+| 文件 | 冲突 | 解决 |
+|---|---|---|
+| `CHANGELOG.md` | fork 未发布段 vs v0.6.81 段 | 两段都留，fork 段在前 |
+| `README.md` | Windows 徽章 / License 徽章 | Windows 文案用上游「10 / 11 x64」；License 保留 GPLNC-1.0（`LICENSE` 实为 GPLNC-1.0） |
+| `src/app.rs` ×3 | 初始化字段；悬停/展开主循环；`animated_surface` | ① 补 `qq_order` 并保留 fork 的 `alert_rate/dnd_*`；② 用上游 `hover_opened/hover_enabled` 逻辑，`morph` 调用补 `env.cursor`（fork 签名带 cursor）；③ 取上游（lens/material 判断已在下方 cfg 分支） |
+| `src/model.rs` | `Settings::default()` | 保留 fork 16 个字段 + 14 页数组 + `expand_speed: Gentle`（`ui_tests` 有断言），补 `hover_switch_pages: false` |
+
+- 静态核对：`morph` 唯一调用带 `env.cursor`、`hover_navigation` 模块已接线、`hover_switch_pages` 全链路（结构体/读写/设置项/6 处调用）、Default 字段齐全；`cargo check` 0 error。
+- 版本号由上游改为 `0.6.81`（`Cargo.toml` / `app.rc`）；`docs/next-release-notes.txt` 被上游覆盖为 v0.6.81 说明。
+- 上游亮点：悬停切页（默认关）、QQ/微信多开识别 5 项、重绘/内存/材质性能优化约 10 项、DX12 超时保护与落雪修复、Any Listen/BillyPro 媒体兼容、电量漏读保留、24 点提醒跨日、天气代理修正、插件集市缓存释放、Sub2API/豆包额度。
+
+### AI 分栏视觉对齐 A 方案（`draw_ai_native`）
+
+- **颜色**：底 `theme::CARD`(22,22,24)、输入卡 `theme::BTN`(40,40,43)、描边 `white_alpha(14)`、主文字 `WHITE`、次要 `GRAY`/`DIM`、强调 `Tab::Ai` 的 `rgb(122,137,255)`、运行状态 `LINK_SOFT`、错误 `WARN`(255,122,110)。
+- **圆角**：整页 12→14；输入卡 18→14；空态输入框 22→16（白底保留，描边 `#E3E5EA`）。
+- **留白**：左内边距 24→20；工具栏行高 53→48（标题中心 y0+16、页签 y0+36、分隔线 y0+48、正文 y0+56）；输入卡高 86→80（`body.bottom()-80`，内容 y 重排），`ai_input` rect 同步 `-80+10`。
+- **字号**：标题 16→15 Semibold；消息正文 14→13.5（行步 24→23）；状态/轨迹 11.5→11；输入框 15→14（与占位一致）。
+- **按钮**：主按钮/页签选中/「＋ 新对话」用 accent（蓝紫）；输入卡加号圆底 `BTN_HOVER`；模型标签右对齐 `right-42`。
+- 测试：`ai_tab_enter_and_buttons_reach_dsh_sdk` 坐标同步（`cy=bottom-80`、主按钮 `cy+60`）；`office_ui_tests::ai_tab` 5 passed；真渲染图 `docs/ui/real-render/ai-tab-*.png` 已重导。
+- 全量：**2234 passed / 0 failed / 161 ignored**（2655.06s）
+
+这轮之后的权威：tag `v0.6.81-yg.1`（exe + rpk 两资产）。
