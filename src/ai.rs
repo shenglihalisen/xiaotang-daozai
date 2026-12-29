@@ -14,6 +14,8 @@ pub struct State {
     pub ui_tab: usize,
     /// ＋ 菜单是否展开。
     pub menu_open: bool,
+    /// 当前 turn 开始时刻，用来显示真实耗时；不 running 时清空。
+    pub turn_started: Option<std::time::Instant>,
 }
 
 pub fn clip(text: &str, max: usize) -> String {

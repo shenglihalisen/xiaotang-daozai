@@ -1316,12 +1316,23 @@ fn ai_tab_enter_and_buttons_reach_dsh_sdk() {
     assert_eq!(calls, vec!["prompt:你好", "prompt:第二句"], "发送按钮应调用 dsh_sdk::prompt");
     assert!(h.app.ai.input.is_empty());
 
-    // 停止按钮 + 新对话按钮。
-    h.click(at_page(&h, right - 55.0, cy + 64.0));
+    // 停止按钮：running 时同一个主圆圈变为停止，点击应走 stop 而不是 send。
+    {
+        let mut g = crate::ai_native::lock();
+        g.state.running = true;
+        g.state.active = true;
+    }
     settle(&mut h);
+    assert!(shown(&h, "深度求索中"), "运行中应显示状态行");
+    h.click(at_page(&h, right - 20.0, cy + 64.0));
+    settle(&mut h);
+    let calls = crate::dsh_sdk::test_calls().lock().unwrap().clone();
+    assert_eq!(calls, vec!["prompt:你好", "prompt:第二句", "stop"], "运行中点主圆圈应调用 dsh_sdk::stop");
+
+    // 新对话按钮。
     h.click(at_page(&h, right - 71.0, y0 + 14.0));
     settle(&mut h);
     let calls = crate::dsh_sdk::test_calls().lock().unwrap().clone();
-    assert_eq!(calls, vec!["prompt:你好", "prompt:第二句", "stop", "new_chat"], "停止/新对话按钮应接到 dsh_sdk");
+    assert_eq!(calls, vec!["prompt:你好", "prompt:第二句", "stop", "new_chat"], "新对话按钮应接到 dsh_sdk");
     crate::dsh_sdk::test_intercept(false);
 }

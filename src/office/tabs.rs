@@ -1087,10 +1087,16 @@ impl App {
             }
         }
         if running {
-            c.centered_text(x0 + 24.0, feed_bottom + 6.0, "● 深度求索中，用时 12分30秒 …", 11.5, W::Regular, blue, H::Left);
-        } else if let Some(msg) = crate::dsh_sdk::status_line() {
-            let line_text = c.fit(&msg, 11.5, W::Regular, right - x0 - 48.0);
-            c.centered_text(x0 + 24.0, feed_bottom + 6.0, &line_text, 11.5, W::Regular, Color32::from_rgb(220, 110, 110), H::Left);
+            let since = *self.ai.turn_started.get_or_insert_with(std::time::Instant::now);
+            let secs = since.elapsed().as_secs();
+            let label = format!("● 深度求索中，用时 {}分{}秒 …", secs / 60, secs % 60);
+            c.centered_text(x0 + 24.0, feed_bottom + 6.0, &label, 11.5, W::Regular, blue, H::Left);
+        } else {
+            self.ai.turn_started = None;
+            if let Some(msg) = crate::dsh_sdk::status_line() {
+                let line_text = c.fit(&msg, 11.5, W::Regular, right - x0 - 48.0);
+                c.centered_text(x0 + 24.0, feed_bottom + 6.0, &line_text, 11.5, W::Regular, Color32::from_rgb(220, 110, 110), H::Left);
+            }
         }
 
         // 底部输入卡（DSH InputBar 样式）
@@ -1107,15 +1113,18 @@ impl App {
         let perm_hit = c.hit(x0 + 34.0, cy + 48.0, 80.0, 30.0, "office-ai-perm").on_hover_cursor(egui::CursorIcon::PointingHand);
         if perm_hit.clicked() { self.ai.permission = (self.ai.permission + 1) % crate::ai::PERMISSION_NAMES.len(); }
         c.centered_text(x0 + 42.0, cy + 62.0, crate::ai::PERMISSION_NAMES[self.ai.permission % 3], 12.0, W::Regular, sub, H::Left);
-        c.centered_text(right - 124.0, cy + 62.0, "DeepSeek V4.1 Flash · routing group Max", 11.0, W::Regular, sub, H::Right);
-        c.centered_text(right - 46.0, cy + 62.0, "麦", 12.0, W::Regular, sub, H::Center);
-        let send_hit = c.hit(right - 36.0, cy + 48.0, 32.0, 32.0, "office-ai-send").on_hover_cursor(egui::CursorIcon::PointingHand);
-        if send_hit.clicked() {
-            let text = self.ai.input.trim().to_string();
-            if !text.is_empty() && crate::dsh_sdk::prompt(&text) { self.ai.input.clear(); }
+        c.centered_text(right - 42.0, cy + 62.0, "DeepSeek V4.1 Flash · routing group Max", 11.0, W::Regular, sub, H::Right);
+        // 主按钮随状态切换：生成中用同一个圆圈作「停止」，避免停止热区不可见。
+        let primary_hit = c.hit(right - 36.0, cy + 48.0, 32.0, 32.0, if running { "office-ai-stop" } else { "office-ai-send" })
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if primary_hit.clicked() {
+            if running {
+                crate::dsh_sdk::stop();
+            } else {
+                let text = self.ai.input.trim().to_string();
+                if !text.is_empty() && crate::dsh_sdk::prompt(&text) { self.ai.input.clear(); }
+            }
         }
-        let stop_hit = c.hit(right - 70.0, cy + 48.0, 30.0, 32.0, "office-ai-stop").on_hover_cursor(egui::CursorIcon::PointingHand);
-        if stop_hit.clicked() { crate::dsh_sdk::stop(); }
         c.circle(right - 20.0, cy + 64.0, 15.0, blue);
         if running { c.fill(right - 26.0, cy + 58.0, 12.0, 12.0, 2.0, theme::WHITE); }
         else { c.centered_text(right - 20.0, cy + 64.0, "↑", 20.0, W::Semibold, theme::WHITE, H::Center); }

@@ -584,3 +584,15 @@ yg.16 交付时误把 2026-12-06 旧交接包的待办表当成当前遗留项�
 - 真内核 3 个 ignored 测试全过（`sdk_smoke` 得 `text(6字)`、启动期排队、stop 后重启补发）。期间发现 Magpie 网关偶发慢响应 >30s 导致 smoke 误报，把 `wait_text` / `sdk_smoke` 等待窗口 30s→90s 后稳定通过；内核事件流实测 `assistant/message` 结构未变
 
 这轮之后的权威：tag `v0.6.80-yg.17`（exe + rpk 两资产）。§7 剩余真机动作：用户装 `0.1.17` rpk 配对验证、快捷写信真发一封、AI 分栏在真实窗口手动点验、UI 视觉如仍嫌丑继续打磨 egui 版式。
+
+---
+
+## 18. 2026-12-30 · AI 分栏停止按钮与状态行（v0.6.80-yg.18）
+
+- **停止按钮可见可点**：`draw_ai_native` 底部输入卡的主按钮随 `running` 切换语义与 id（`office-ai-stop` / `office-ai-send`）。此前运行中白方块画在圆圈上，但点击归 `office-ai-send`（发空文本无效），`office-ai-stop` 是 `right-70` 处不可见的 30×32 热区。
+- **运行耗时真实**：删掉硬编码「用时 12分30秒」；`ai::State::turn_started` 记录当前 turn 起始，显示 `M分S秒`，不 running 时清空。
+- **输入卡清理**：删右侧旧语音占位「麦」；模型标签右对齐改到 `right-42`，不再与主按钮挤在一起。
+- **真窗口探测**：岛仔窗口可枚举（类 `Window Class` 标题「岛仔」、分层显示窗 `DaozaiLayeredDisplay`）；`SetCursorPos` 悬停能展开（386,360–1474,816）离开能收回（561,782–976,816）。但 GDI `ImageGrab` 与 `PrintWindow(PW_RENDERFULLCONTENT)` 对分层 GPU 窗口只得到白图/全 0，无法截图定位界面，因此没做盲点点击。
+- 验证：`office_ui_tests::ai_tab` 5 passed（含运行中点主圆圈走 `stop` 的断言）；真渲染图 `docs/ui/real-render/ai-tab-*.png` 已重导；全量 2195 passed / 0 failed / 161 ignored。
+
+这轮之后的权威：tag `v0.6.80-yg.18`（exe + rpk 两资产）。
