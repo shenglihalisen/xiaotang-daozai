@@ -16,6 +16,10 @@ pub struct State {
     pub menu_open: bool,
     /// 当前 turn 开始时刻，用来显示真实耗时；不 running 时清空。
     pub turn_started: Option<std::time::Instant>,
+    /// 对话滚动：用户是否向上翻过（false = 自动贴底跟随新消息）。
+    pub scrolled_up: bool,
+    /// 上一帧的 office.first，用来识别用户滚动方向。
+    pub last_first: usize,
 }
 
 pub fn clip(text: &str, max: usize) -> String {

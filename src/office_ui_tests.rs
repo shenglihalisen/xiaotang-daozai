@@ -1336,3 +1336,36 @@ fn ai_tab_enter_and_buttons_reach_dsh_sdk() {
     assert_eq!(calls, vec!["prompt:你好", "prompt:第二句", "stop", "new_chat"], "新对话按钮应接到 dsh_sdk");
     crate::dsh_sdk::test_intercept(false);
 }
+
+/// 多行回复保留换行；长对话可滚动，默认贴底，用户上滚后不被拉回。
+#[test]
+fn ai_tab_multiline_reply_keeps_lines_and_scrolls() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = office();
+    open(&mut h);
+    h.app.office.tab = Tab::Ai;
+    *crate::ai_native::lock() = crate::ai_native::NativeState::new();
+    {
+        let mut g = crate::ai_native::lock();
+        let _ = g.apply_sessions(&serde_json::json!({"sessions":[{"id":"dsh-1","title":"多行与滚动","cwd":null,"running":false,"updated_at":1760000000,"blank":false,"agent_preset":"daozai-slim"}]}));
+        g.select("dsh-1");
+        let _ = g.apply_event(&serde_json::json!({"session_id":"dsh-1","seq":1,"kind":"text","text":"第一行\n第二行"}));
+    }
+    settle(&mut h);
+    assert!(shown(&h, "第一行") && shown(&h, "第二行"), "多行回复应保留换行分别显示");
+
+    {
+        let mut g = crate::ai_native::lock();
+        for i in 0..40 {
+            let _ = g.apply_event(&serde_json::json!({"session_id":"dsh-1","seq": i + 2, "kind":"text","text": format!("第{i}条回复：这里是一段比较长的内容，用来把对话撑满一屏以上")}));
+        }
+    }
+    settle(&mut h);
+    assert!(h.app.office.scroll_max > 0, "超出可见区域后应有滚动范围");
+    assert_eq!(h.app.office.first, h.app.office.scroll_max, "默认自动贴底跟随最新消息");
+
+    h.app.office.first = 0; // 模拟用户把滚轮翻到顶部
+    settle(&mut h);
+    assert!(h.app.office.first < h.app.office.scroll_max, "上滚后不被贴底逻辑拉回");
+    assert!(shown(&h, "第一行"), "滚到顶应能看到最上面的消息");
+}

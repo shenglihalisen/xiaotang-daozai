@@ -77,8 +77,9 @@ pub(crate) struct State {
     focused: bool,
     pub query: String,
     selected: usize,
-    first: usize,
-    scroll_max: usize,
+    /// 列表/对话的滚动起点行；`pub(crate)` 供 AI 分栏与测试读取（滚轮由 `office_scroll` 改）。
+    pub(crate) first: usize,
+    pub(crate) scroll_max: usize,
     /// 剪贴板分栏右侧正在预览的一条，以及鼠标停在哪一条、从什么时候开始。
     pub clip: Option<String>,
     clip_over: Option<(String, f64)>,

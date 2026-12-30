@@ -627,3 +627,16 @@ upstream 43 commits / 75 files（+3069 / −472）。冲突 4 文件 6 处，原
 - 全量：**2234 passed / 0 failed / 161 ignored**（2655.06s）
 
 这轮之后的权威：tag `v0.6.81-yg.1`（exe + rpk 两资产）。
+
+---
+
+## 20. 2026-12-31 · AI 分栏多行保留与滚动（v0.6.81-yg.2）
+
+- **多行回复不再压成一行**：正文按原始 `\n` 拆行，每行按面板宽度折行（`per_line = (right - x0 - 44) / 13.5`，至少 16 字）；空行保留为空隙；对话不再只取最后 10 条。
+- **滚动**：复用工作台统一机制（`office.first` / `office.scroll_max` / `office_scrollbar`），右侧细滚动条与岛仔其他列表一致。
+  - 默认贴底跟随：`!ai.scrolled_up` 时每帧 `office.first = usize::MAX`，由 `office_scrollbar` clamp 到 `scroll_max`；
+  - 用户向上滚（`office.first < ai.last_first`）→ `ai.scrolled_up = true` 暂停跟随；滚回底部自动恢复；
+  - `office.first` / `office.scroll_max` 改为 `pub(crate)` 供 AI 分栏与测试读取。
+- `ai::State` 新增 `scrolled_up`、`last_first`。
+- 测试：新增 `ai_tab_multiline_reply_keeps_lines_and_scrolls`（多行各自成行、超屏后 `scroll_max>0` 且默认贴底、上滚不被拉回并显示首行）；`office_ui_tests::ai_tab` 6 passed；真渲染图重导（`ai-tab-long.png` 可见更宽折行 + 右侧滚动条）。
+- 全量：**2235 passed / 0 failed / 161 ignored**（3652.95s）

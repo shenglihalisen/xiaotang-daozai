@@ -1045,47 +1045,69 @@ impl App {
         c.centered_text(x0 + 104.0, y0 + 36.0, "···", 13.0, W::Regular, dim, H::Left);
         c.stroke(x0, y0 + 48.0, right - x0, 1.0, 0.0, 0.5, line);
 
-        // 正文：DSH 的「思考 · …」「运行命令 · …」+ 正文行（纯文字，无气泡）
-        let mut y = y0 + 56.0;
+        // 正文：DSH 的「思考 · …」「运行命令 · …」+ 正文行（纯文字，无气泡）。
+        // 多行回复保留原始换行；长对话可滚动（与工作台其他分栏共用 office.first / office_scrollbar）。
+        let y = y0 + 56.0;
         let feed_bottom = body.bottom() - 98.0;
+        let feed = Rect::from_min_max(egui::pos2(x0, y), egui::pos2(right - 10.0, feed_bottom));
+        let feed_h = feed_bottom - y;
+        let per_line = (((right - x0 - 44.0) / 13.5).floor() as usize).max(16);
+        // (行类型, 文本)：0=正文 1=说明 2=工具调用 3=工具结果 4=空隙
+        let mut rows: Vec<(u8, String)> = Vec::new();
         if ui_tab == 1 {
-            if messages.is_empty() { c.centered_text(x0 + 20.0, y + 8.0, "轨迹为空。", 13.0, W::Regular, dim, H::Left); }
-            for ev in messages.iter().rev().take(10).collect::<Vec<_>>().into_iter().rev() {
-                if y + 18.0 > feed_bottom { break; }
-                c.centered_text(x0 + 20.0, y + 8.0, &format!("#{}  {}  {}", ev.seq, ev.kind, crate::ai::clip(&crate::ai::one_line(&ev.text, 60), 60)), 11.0, W::Regular, dim, H::Left);
-                y += 20.0;
+            for ev in messages.iter().rev().take(200).collect::<Vec<_>>().into_iter().rev() {
+                rows.push((1, format!("#{}  {}  {}", ev.seq, ev.kind, crate::ai::clip(&crate::ai::one_line(&ev.text, 60), 60))));
             }
-        } else if messages.is_empty() {
-            c.centered_text(x0 + 20.0, y + 8.0, if selected.is_some() { "还没有消息，发消息开始对话。" } else { "点右上「＋ 新对话」开一个会话。" }, 13.0, W::Regular, dim, H::Left);
-        }
-        for ev in messages.iter().rev().take(10).collect::<Vec<_>>().into_iter().rev() {
-            if ui_tab == 1 { break; }
-            if y + 20.0 > feed_bottom { break; }
-            match ev.kind.as_str() {
-                "reasoning" => {
-                    c.centered_text(x0 + 20.0, y + 8.0, &format!("思考 · {}", crate::ai::clip(&crate::ai::one_line(&ev.text, 90), 90)), 11.0, W::Regular, dim, H::Left);
-                    y += 20.0;
-                }
-                "tool_call" => {
-                    c.centered_text(x0 + 20.0, y + 8.0, &format!("› 运行命令 · {} {}", ev.name, crate::ai::clip(&ev.args, 36)), 12.0, W::Regular, dim, H::Left);
-                    y += 20.0;
-                }
-                "tool_result" => {
-                    c.centered_text(x0 + 30.0, y + 8.0, &format!("{} {}", if ev.is_error { "失败" } else { "完成" }, ev.name), 11.0, W::Regular, dim, H::Left);
-                    y += 18.0;
-                }
-                "turn_end" => { y += 4.0; }
-                _ => {
-                    let text = crate::ai::one_line(&ev.text, 400);
-                    let chars: Vec<char> = text.chars().collect();
-                    for chunk in chars.chunks(30) {
-                        if y + 20.0 > feed_bottom { break; }
-                        let part: String = chunk.iter().collect();
-                        c.centered_text(x0 + 20.0, y + 8.0, &part, 13.5, W::Regular, ink, H::Left);
-                        y += 23.0;
+        } else {
+            for ev in &messages {
+                match ev.kind.as_str() {
+                    "reasoning" => rows.push((1, format!("思考 · {}", crate::ai::clip(&crate::ai::one_line(&ev.text, 90), 90)))),
+                    "tool_call" => rows.push((2, format!("› 运行命令 · {} {}", ev.name, crate::ai::clip(&ev.args, 36)))),
+                    "tool_result" => rows.push((3, format!("{} {}", if ev.is_error { "失败" } else { "完成" }, ev.name))),
+                    "turn_end" => rows.push((4, String::new())),
+                    _ => {
+                        let text = ev.text.trim_end();
+                        if text.is_empty() { continue; }
+                        for raw in text.lines() {
+                            if raw.trim().is_empty() { rows.push((4, String::new())); continue; }
+                            let chars: Vec<char> = raw.chars().collect();
+                            for chunk in chars.chunks(per_line) {
+                                rows.push((0, chunk.iter().collect()));
+                            }
+                        }
+                        rows.push((4, String::new()));
                     }
-                    y += 4.0;
                 }
+            }
+            if messages.is_empty() {
+                let hint = if selected.is_some() { "还没有消息，发消息开始对话。" } else { "点右上「＋ 新对话」开一个会话。" };
+                c.centered_text(x0 + 20.0, y + 8.0, hint, 13.0, W::Regular, dim, H::Left);
+            }
+        }
+        if ui_tab == 1 && messages.is_empty() {
+            c.centered_text(x0 + 20.0, y + 8.0, "轨迹为空。", 13.0, W::Regular, dim, H::Left);
+        }
+        if !rows.is_empty() {
+            let row_h = |kind: u8| -> f32 { match kind { 0 => 23.0, 4 => 8.0, 3 => 18.0, _ => 20.0 } };
+            // 贴底跟随：用户上滚后暂停跟随，滚回底部自动恢复。
+            if self.office.first < self.ai.last_first { self.ai.scrolled_up = true; }
+            if !self.ai.scrolled_up { self.office.first = usize::MAX; }
+            let visible = ((feed_h / 20.0).floor() as usize).max(1);
+            self.office_scrollbar(c, feed, rows.len(), visible);
+            if self.office.first >= self.office.scroll_max { self.ai.scrolled_up = false; }
+            self.ai.last_first = self.office.first;
+            let mut ry = y;
+            for (kind, text) in rows.iter().skip(self.office.first) {
+                let h = row_h(*kind);
+                if ry + h > feed_bottom + 0.5 { break; }
+                match *kind {
+                    0 => c.centered_text(x0 + 20.0, ry + 8.0, text, 13.5, W::Regular, ink, H::Left),
+                    1 => c.centered_text(x0 + 20.0, ry + 8.0, text, 11.0, W::Regular, dim, H::Left),
+                    2 => c.centered_text(x0 + 20.0, ry + 8.0, text, 12.0, W::Regular, dim, H::Left),
+                    3 => c.centered_text(x0 + 30.0, ry + 8.0, text, 11.0, W::Regular, dim, H::Left),
+                    _ => {}
+                }
+                ry += h;
             }
         }
         if running {
