@@ -1309,8 +1309,8 @@ fn ai_tab_enter_and_buttons_reach_dsh_sdk() {
     // 发送按钮。
     h.frame(vec![egui::Event::Text("第二句".into())]);
     settle(&mut h);
-    let cy = body.bottom() - 80.0;
-    h.click(at_page(&h, right - 20.0, cy + 60.0));
+    let cy = body.bottom() - 88.0;
+    h.click(at_page(&h, right - 20.0, cy + 64.0));
     settle(&mut h);
     let calls = crate::dsh_sdk::test_calls().lock().unwrap().clone();
     assert_eq!(calls, vec!["prompt:你好", "prompt:第二句"], "发送按钮应调用 dsh_sdk::prompt");
@@ -1324,7 +1324,7 @@ fn ai_tab_enter_and_buttons_reach_dsh_sdk() {
     }
     settle(&mut h);
     assert!(shown(&h, "深度求索中"), "运行中应显示状态行");
-    h.click(at_page(&h, right - 20.0, cy + 60.0));
+    h.click(at_page(&h, right - 20.0, cy + 64.0));
     settle(&mut h);
     let calls = crate::dsh_sdk::test_calls().lock().unwrap().clone();
     assert_eq!(calls, vec!["prompt:你好", "prompt:第二句", "stop"], "运行中点主圆圈应调用 dsh_sdk::stop");

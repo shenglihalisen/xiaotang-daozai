@@ -14970,7 +14970,13 @@ fn performance_keeps_sampling_across_hidden_and_open_views() {
     h.app.settings.performance_bar=crate::performance::BarStyle::Network;
     h.fullscreen=true;
     h.frame(vec![]);
-    std::thread::sleep(std::time::Duration::from_millis(3400));
+    // 机器忙时一次长睡眠可能只跨过 1~2 个采样点（曾把 ENV_LOCK 毒掉并连锁 26 个设置搜索测试）。
+    // 改成边出帧边等到 3 个样本，上限 8 秒。
+    for _ in 0..40 {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        h.frame(vec![]);
+        if h.app.performance.history.len() >= 3 { break; }
+    }
     h.fullscreen=false;
     h.frame(vec![]);
     assert!(h.app.performance.history.len()>=3,"隐藏时也要按秒采样");

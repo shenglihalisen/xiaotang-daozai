@@ -640,3 +640,18 @@ upstream 43 commits / 75 files（+3069 / −472）。冲突 4 文件 6 处，原
 - `ai::State` 新增 `scrolled_up`、`last_first`。
 - 测试：新增 `ai_tab_multiline_reply_keeps_lines_and_scrolls`（多行各自成行、超屏后 `scroll_max>0` 且默认贴底、上滚不被拉回并显示首行）；`office_ui_tests::ai_tab` 6 passed；真渲染图重导（`ai-tab-long.png` 可见更宽折行 + 右侧滚动条）。
 - 全量：**2235 passed / 0 failed / 161 ignored**（3652.95s）
+
+---
+
+## 21. 2026-12-31 · AI 分栏疏朗化 A 方案（v0.6.81-yg.3）
+
+小蛋糕反馈布局拥挤；给出 A（精简 + 放宽）/ B（只调间距）两版 SVG 对比后选定 A：
+
+- **去掉「标准模式」标签**；「＋ 新对话」右对齐 `right-50`、「···」`right-12`，点击区同步（new `right-114..48`、menu `right-36..6`）。
+- **去掉页签尾部「···」**；「对话」`x0+20`、「轨迹」`x0+78`（间距 20→32）；下划线 `y0+53`、分隔线 `y0+58`。
+- **纵向节奏**：标题中心 `y0+18`；正文起点 `y0+68`；`feed_bottom = body.bottom() - 114`（状态行中心 `feed_bottom+6`，其底到输入卡顶留 14px）。
+- **行距**：正文 25、消息间空隙 11、工具结果 20、说明/工具 22。
+- **输入卡**：88 高、圆角 16；占位中心 `cy+24`；工具行中心 `cy+64`（＋圆 / 权限 / 模型 / 主按钮）；模型标签缩短为 `DeepSeek V4.1 Flash`；`ai_input` rect y = `body.bottom()-88+13`。
+- 测试坐标同步（`cy = bottom-88`、主按钮 `cy+64`）；`office_ui_tests::ai_tab` 6 passed；真渲染图重导。
+- 首轮全量有 1 处偶发失败：`performance_keeps_sampling_across_hidden_and_open_views` 在机器忙时 3.4s 内只采到 <3 个样本 → panic 毒掉 `ENV_LOCK` → 26 个 `settings_search_*` 连锁失败（单独复跑通过）。修复：该测试改为「每 200ms 出帧、等到 ≥3 个样本（上限 8s）」；`settings_redesign_ui_tests.rs` 28 处 `ENV_LOCK.lock().unwrap()` 改 `unwrap_or_else(|e| e.into_inner())` 防毒锁连锁。
+- 全量：**2235 passed / 0 failed / 161 ignored**（2750.55s）。

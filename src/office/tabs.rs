@@ -1016,39 +1016,36 @@ impl App {
         }
         c.fill(x0, y0, right - x0, body.bottom() - y0, 14.0, theme::CARD);
 
-        // 顶部：会话名 + 标准模式 + ···（照 DSH 对话页，行高对齐岛仔 HEAD 34）
+        // 顶部：会话名 + ＋新对话 + ···（A 方案：去掉「标准模式」标签，左右拉开留白）
         let active_title = selected.as_deref().and_then(|id| sessions.iter().find(|s| s.id == id))
             .map(|s| if s.title.is_empty() { s.id.clone() } else { s.title.clone() })
             .unwrap_or_else(|| "新对话".to_string());
-        let title = c.fit(&active_title, 15.0, W::Semibold, 280.0);
-        c.centered_text(x0 + 20.0, y0 + 16.0, &title, 15.0, W::Semibold, ink, H::Left);
-        let tw = c.text_w(&title, 15.0, W::Semibold);
-        c.centered_text(x0 + 28.0 + tw, y0 + 16.0, "标准模式", 11.0, W::Regular, dim, H::Left);
-        let new_hit = c.hit(right - 104.0, y0 + 4.0, 66.0, 24.0, "office-ai-new").on_hover_cursor(egui::CursorIcon::PointingHand);
+        let title = c.fit(&active_title, 15.0, W::Semibold, 300.0);
+        c.centered_text(x0 + 20.0, y0 + 18.0, &title, 15.0, W::Semibold, ink, H::Left);
+        let new_hit = c.hit(right - 114.0, y0 + 6.0, 66.0, 24.0, "office-ai-new").on_hover_cursor(egui::CursorIcon::PointingHand);
         if new_hit.clicked() { crate::dsh_sdk::new_chat(); }
-        c.centered_text(right - 42.0, y0 + 16.0, "＋ 新对话", 12.0, W::Semibold, accent, H::Right);
-        let menu_hit = c.hit(right - 34.0, y0 + 4.0, 30.0, 24.0, "office-ai-menu").on_hover_cursor(egui::CursorIcon::PointingHand);
+        c.centered_text(right - 50.0, y0 + 18.0, "＋ 新对话", 12.0, W::Semibold, accent, H::Right);
+        let menu_hit = c.hit(right - 36.0, y0 + 6.0, 30.0, 24.0, "office-ai-menu").on_hover_cursor(egui::CursorIcon::PointingHand);
         if menu_hit.clicked() { self.ai.menu_open = !self.ai.menu_open; }
-        c.centered_text(right - 10.0, y0 + 16.0, "···", 15.0, W::Regular, sub, H::Right);
-        if self.ai.menu_open { c.centered_text(right - 12.0, y0 + 31.0, "会话操作：暂无更多", 11.0, W::Regular, dim, H::Right); }
+        c.centered_text(right - 12.0, y0 + 18.0, "···", 15.0, W::Regular, sub, H::Right);
+        if self.ai.menu_open { c.centered_text(right - 14.0, y0 + 33.0, "会话操作：暂无更多", 11.0, W::Regular, dim, H::Right); }
 
-        // 对话 / 轨迹 页签（可点）
+        // 对话 / 轨迹 页签（可点；A 方案：去掉尾部 ···，页签间距 20→32）
         let ui_tab = self.ai.ui_tab & 1;
-        let chat_hit = c.hit(x0 + 14.0, y0 + 24.0, 40.0, 24.0, "office-ai-tab-chat").on_hover_cursor(egui::CursorIcon::PointingHand);
+        let chat_hit = c.hit(x0 + 14.0, y0 + 30.0, 40.0, 24.0, "office-ai-tab-chat").on_hover_cursor(egui::CursorIcon::PointingHand);
         if chat_hit.clicked() { self.ai.ui_tab = 0; }
-        let trace_hit = c.hit(x0 + 56.0, y0 + 24.0, 40.0, 24.0, "office-ai-tab-trace").on_hover_cursor(egui::CursorIcon::PointingHand);
+        let trace_hit = c.hit(x0 + 72.0, y0 + 30.0, 40.0, 24.0, "office-ai-tab-trace").on_hover_cursor(egui::CursorIcon::PointingHand);
         if trace_hit.clicked() { self.ai.ui_tab = 1; }
-        c.centered_text(x0 + 20.0, y0 + 36.0, "对话", 13.0, if ui_tab == 0 { W::Semibold } else { W::Regular }, if ui_tab == 0 { accent } else { sub }, H::Left);
-        if ui_tab == 0 { c.fill(x0 + 20.0, y0 + 45.0, 26.0, 2.0, 1.0, accent); }
-        c.centered_text(x0 + 62.0, y0 + 36.0, "轨迹", 13.0, if ui_tab == 1 { W::Semibold } else { W::Regular }, if ui_tab == 1 { accent } else { sub }, H::Left);
-        if ui_tab == 1 { c.fill(x0 + 62.0, y0 + 45.0, 26.0, 2.0, 1.0, accent); }
-        c.centered_text(x0 + 104.0, y0 + 36.0, "···", 13.0, W::Regular, dim, H::Left);
-        c.stroke(x0, y0 + 48.0, right - x0, 1.0, 0.0, 0.5, line);
+        c.centered_text(x0 + 20.0, y0 + 42.0, "对话", 13.0, if ui_tab == 0 { W::Semibold } else { W::Regular }, if ui_tab == 0 { accent } else { sub }, H::Left);
+        if ui_tab == 0 { c.fill(x0 + 20.0, y0 + 53.0, 26.0, 2.0, 1.0, accent); }
+        c.centered_text(x0 + 78.0, y0 + 42.0, "轨迹", 13.0, if ui_tab == 1 { W::Semibold } else { W::Regular }, if ui_tab == 1 { accent } else { sub }, H::Left);
+        if ui_tab == 1 { c.fill(x0 + 78.0, y0 + 53.0, 26.0, 2.0, 1.0, accent); }
+        c.stroke(x0, y0 + 58.0, right - x0, 1.0, 0.0, 0.5, line);
 
         // 正文：DSH 的「思考 · …」「运行命令 · …」+ 正文行（纯文字，无气泡）。
         // 多行回复保留原始换行；长对话可滚动（与工作台其他分栏共用 office.first / office_scrollbar）。
-        let y = y0 + 56.0;
-        let feed_bottom = body.bottom() - 98.0;
+        let y = y0 + 68.0;
+        let feed_bottom = body.bottom() - 114.0;
         let feed = Rect::from_min_max(egui::pos2(x0, y), egui::pos2(right - 10.0, feed_bottom));
         let feed_h = feed_bottom - y;
         let per_line = (((right - x0 - 44.0) / 13.5).floor() as usize).max(16);
@@ -1088,7 +1085,7 @@ impl App {
             c.centered_text(x0 + 20.0, y + 8.0, "轨迹为空。", 13.0, W::Regular, dim, H::Left);
         }
         if !rows.is_empty() {
-            let row_h = |kind: u8| -> f32 { match kind { 0 => 23.0, 4 => 8.0, 3 => 18.0, _ => 20.0 } };
+            let row_h = |kind: u8| -> f32 { match kind { 0 => 25.0, 4 => 11.0, 3 => 20.0, _ => 22.0 } };
             // 贴底跟随：用户上滚后暂停跟随，滚回底部自动恢复。
             if self.office.first < self.ai.last_first { self.ai.scrolled_up = true; }
             if !self.ai.scrolled_up { self.office.first = usize::MAX; }
@@ -1123,23 +1120,23 @@ impl App {
             }
         }
 
-        // 底部输入卡（DSH InputBar 样式，圆角/留白对齐岛仔卡片）
-        let cy = body.bottom() - 80.0;
-        c.fill(x0, cy, right - x0, 80.0, 14.0, theme::BTN);
-        c.stroke(x0, cy, right - x0, 80.0, 14.0, 1.0, line);
-        let input_hit = c.hit(x0 + 4.0, cy + 2.0, right - x0 - 70.0, 40.0, "office-ai-focus").on_hover_cursor(egui::CursorIcon::Text);
+        // 底部输入卡（DSH InputBar 样式；A 方案：88 高 / 圆角 16，占位 cy+24、工具行 cy+64）
+        let cy = body.bottom() - 88.0;
+        c.fill(x0, cy, right - x0, 88.0, 16.0, theme::BTN);
+        c.stroke(x0, cy, right - x0, 88.0, 16.0, 1.0, line);
+        let input_hit = c.hit(x0 + 4.0, cy + 2.0, right - x0 - 70.0, 46.0, "office-ai-focus").on_hover_cursor(egui::CursorIcon::Text);
         if input_hit.clicked() { self.office_start_typing(); }
         if self.ai.input.is_empty() && !self.office.typing {
-            c.centered_text(x0 + 14.0, cy + 20.0, "发消息或创建任务，/ 调用指令，@ 文件或对话", 14.0, W::Regular, dim, H::Left);
+            c.centered_text(x0 + 14.0, cy + 24.0, "发消息或创建任务，/ 调用指令，@ 文件或对话", 14.0, W::Regular, dim, H::Left);
         }
-        c.circle(x0 + 22.0, cy + 58.0, 13.0, theme::BTN_HOVER);
-        c.centered_text(x0 + 22.0, cy + 58.0, "＋", 17.0, W::Regular, theme::GRAY, H::Center);
-        let perm_hit = c.hit(x0 + 34.0, cy + 44.0, 80.0, 28.0, "office-ai-perm").on_hover_cursor(egui::CursorIcon::PointingHand);
+        c.circle(x0 + 22.0, cy + 64.0, 13.0, theme::BTN_HOVER);
+        c.centered_text(x0 + 22.0, cy + 64.0, "＋", 17.0, W::Regular, theme::GRAY, H::Center);
+        let perm_hit = c.hit(x0 + 34.0, cy + 50.0, 80.0, 28.0, "office-ai-perm").on_hover_cursor(egui::CursorIcon::PointingHand);
         if perm_hit.clicked() { self.ai.permission = (self.ai.permission + 1) % crate::ai::PERMISSION_NAMES.len(); }
-        c.centered_text(x0 + 42.0, cy + 58.0, crate::ai::PERMISSION_NAMES[self.ai.permission % 3], 12.0, W::Regular, sub, H::Left);
-        c.centered_text(right - 42.0, cy + 58.0, "DeepSeek V4.1 Flash · routing group Max", 11.0, W::Regular, dim, H::Right);
+        c.centered_text(x0 + 42.0, cy + 64.0, crate::ai::PERMISSION_NAMES[self.ai.permission % 3], 12.0, W::Regular, sub, H::Left);
+        c.centered_text(right - 42.0, cy + 64.0, "DeepSeek V4.1 Flash", 11.0, W::Regular, dim, H::Right);
         // 主按钮随状态切换：生成中用同一个圆圈作「停止」，避免停止热区不可见。
-        let primary_hit = c.hit(right - 36.0, cy + 44.0, 32.0, 32.0, if running { "office-ai-stop" } else { "office-ai-send" })
+        let primary_hit = c.hit(right - 36.0, cy + 48.0, 32.0, 32.0, if running { "office-ai-stop" } else { "office-ai-send" })
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         if primary_hit.clicked() {
             if running {
@@ -1149,9 +1146,9 @@ impl App {
                 if !text.is_empty() && crate::dsh_sdk::prompt(&text) { self.ai.input.clear(); }
             }
         }
-        c.circle(right - 20.0, cy + 60.0, 15.0, accent);
-        if running { c.fill(right - 26.0, cy + 54.0, 12.0, 12.0, 2.0, theme::WHITE); }
-        else { c.centered_text(right - 20.0, cy + 60.0, "↑", 20.0, W::Semibold, theme::WHITE, H::Center); }
+        c.circle(right - 20.0, cy + 64.0, 15.0, accent);
+        if running { c.fill(right - 26.0, cy + 58.0, 12.0, 12.0, 2.0, theme::WHITE); }
+        else { c.centered_text(right - 20.0, cy + 64.0, "↑", 20.0, W::Semibold, theme::WHITE, H::Center); }
     }
 
     /// AI 助手分栏：转发到 DSH 原生版（旧 agent 横排绘制已删除）。

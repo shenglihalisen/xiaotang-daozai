@@ -667,7 +667,7 @@ impl SettingsSearchUi {
 #[test]
 fn settings_search_prioritizes_real_pages_and_lists_their_visible_controls() {
     use crate::locale::Language::{Chinese, English};
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     for language in [Chinese, English] {
         let mut ui = SettingsSearchUi::new(language);
         let page = crate::tr!("音乐", "Music");
@@ -705,7 +705,7 @@ fn settings_search_selected_rows_have_native_vertical_padding() {
     use crate::locale::Language::Chinese;
     use crate::settings_theme::SettingsTheme::{Dark, Light};
     use serde_json::json;
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let rect_json = |r: Rect| [r.left(), r.top(), r.width(), r.height()];
     let size = [1246, 888];
     let mut measurements = Vec::new();
@@ -761,7 +761,7 @@ fn settings_search_selected_rows_have_native_vertical_padding() {
 
 #[test]
 fn settings_search_clear_icon_is_centered_at_native_scales() {
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     for (theme, ink) in [
         (crate::settings_theme::SettingsTheme::Light, 64),
         (crate::settings_theme::SettingsTheme::Dark, 213),
@@ -826,7 +826,7 @@ fn settings_search_locates_music_rows_and_restores_dividers() {
     use crate::locale::Language::{Chinese, English};
     use crate::settings_search_focus::{Phase, Target};
     use crate::settings_theme::SettingsTheme::{Dark, Light};
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut measurements = Vec::new();
     for (language, theme, name, size, color) in [
         (Chinese, Light, "light", [690,560], egui::Color32::from_rgb(214,221,232)),
@@ -929,7 +929,7 @@ fn settings_search_locates_music_rows_and_restores_dividers() {
 #[test]
 fn settings_search_scrolls_to_controls_and_replays_or_cancels_highlight() {
     use crate::settings_search_focus::{Phase, Target};
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut ui = SettingsSearchUi::new(crate::locale::Language::Chinese);
     assert!(ui.text("展开速度", false).is_none());
     ui.type_query("展开速度");
@@ -986,7 +986,7 @@ fn settings_search_scrolls_to_controls_and_replays_or_cancels_highlight() {
 fn settings_search_english_words_match_starts_without_internal_fragments() {
     use crate::locale::Language::{Chinese, English};
     use serde_json::json;
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut samples = Vec::new();
     let mut failures = Vec::new();
     for (language, locale, cases) in [
@@ -1048,7 +1048,7 @@ fn settings_search_english_words_match_starts_without_internal_fragments() {
 fn settings_search_v077_keywords_and_module_visibility() {
     use crate::app::{SHELF_PAGE, TIME_ISLAND_PAGE};
     use crate::locale::Language::{Chinese, English};
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut samples = Vec::new();
     let mut differences = Vec::new();
 
@@ -1126,7 +1126,7 @@ fn settings_search_time_isle_sidebar_is_reachable_at_each_size() {
     use crate::extras::SETTINGS_TAB_TIME_ISLAND;
     use crate::locale::Language::{Chinese, English};
     use crate::settings_theme::SettingsTheme::{Dark, Light};
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     for (language, theme, size, suffix) in [
         (Chinese, Light, [600, 450], "600-zh"),
         (English, Dark, [600, 450], "600-en"),
@@ -1175,7 +1175,7 @@ fn settings_search_time_isle_shortcut_focuses_the_row_without_changing_options()
     use crate::locale::Language::{Chinese, English};
     use crate::settings_search_focus::{Phase, Target};
     use crate::settings_theme::SettingsTheme::{Dark, Light};
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
     for (language, theme, size, suffix, color) in [
         (Chinese, Light, [600, 450], "600-zh-light", egui::Color32::from_rgb(214,221,232)),
@@ -1239,7 +1239,7 @@ fn settings_search_shelf_api_targets_fields_without_using_private_values() {
     use crate::locale::Language::{Chinese, English};
     use crate::settings_search_focus::{Phase, Target};
     use crate::settings_theme::SettingsTheme::{Dark, Light};
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let values = ["https://settings-fixture-endpoint-81534.invalid/v1", "settings-fixture-model-81534",
         "settings-fixture-key-81534"];
     for (language, theme, size, suffix, color) in [
@@ -1298,7 +1298,7 @@ fn settings_search_shelf_api_targets_fields_without_using_private_values() {
 fn settings_search_term_matrix_reports_real_candidate_order() {
     use crate::locale::Language::{Chinese, English};
     use serde_json::json;
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut actual = Vec::new();
     let mut failed = Vec::new();
     for (language, locale, cases) in [
@@ -1438,7 +1438,7 @@ fn settings_search_locates_new_rows_without_changing_settings_or_running_actions
     use crate::locale::Language::{Chinese, English};
     use crate::settings_search_focus::{Phase, Target};
     use crate::settings_theme::SettingsTheme::{Dark, Light};
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     for (language, theme, size) in [(Chinese, Light, [600,450]), (English, Dark, [690,560])] {
         let mut ui = SettingsSearchUi::at_size(language, theme, size);
         let before = format!("{:?}", ui.h.app.settings);
@@ -1499,7 +1499,7 @@ fn settings_search_locates_new_rows_without_changing_settings_or_running_actions
 #[test]
 fn settings_search_catalog_targets_all_reach_wired_rows() {
     use crate::settings_search_focus::Phase;
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut ui = SettingsSearchUi::new(crate::locale::Language::Chinese);
     ui.h.app.settings.visible_pages.fill(true);
     ui.h.app.settings.hidden_settings_pages.fill(false);
@@ -1524,7 +1524,7 @@ fn settings_search_catalog_targets_all_reach_wired_rows() {
 
 #[test]
 fn settings_search_scrolls_long_lists_and_resets_for_new_queries() {
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut ui = SettingsSearchUi::new(crate::locale::Language::Chinese);
     let title_visible = |ui: &SettingsSearchUi, label| ui.h.shapes.iter().any(|shape| matches!(&shape.shape,
         egui::Shape::Text(t) if t.galley.text() == label && t.pos.x == 50.0
@@ -1566,7 +1566,7 @@ fn settings_search_matches_visual_geometry_and_supports_native_editing() {
     use crate::locale::Language::{Chinese, English};
     use crate::settings_theme::SettingsTheme::{Dark, Light};
     use serde_json::json;
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let rect_json = |r: Rect| [r.left(), r.top(), r.width(), r.height()];
     let mut measurements = Vec::new();
     let rendered = |ui: &SettingsSearchUi, label: &str, x: f32| ui.h.shapes.iter().find_map(|shape| match &shape.shape {
@@ -1738,7 +1738,7 @@ fn settings_search_matches_visual_geometry_and_supports_native_editing() {
 #[test]
 fn settings_search_lyrics_rows_click_and_select_individually() {
     use crate::locale::Language::{Chinese, English};
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     for language in [Chinese, English] {
         let mut ui = SettingsSearchUi::new(language);
         let query = crate::tr!("歌词", "Lyrics");
@@ -1808,7 +1808,7 @@ fn install_search_appearance(ui: &mut SettingsSearchUi, id: &str, entry: &str, c
 fn settings_search_lyrics_plugin_rows_follow_picker_and_surfaces() {
     use crate::sdk_spike::local::appearance_assets::Kind;
     use crate::settings_search_focus::Target;
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut ui = SettingsSearchUi::new(crate::locale::Language::Chinese);
     let island = "test.search-island-style";
     let expanded = "test.search-expanded-style";
@@ -1878,7 +1878,7 @@ fn settings_search_lyrics_plugin_rows_follow_picker_and_surfaces() {
 #[test]
 fn settings_search_reuses_the_sidebar_icon_override() {
     use crate::sdk_spike::local::appearance_assets::Kind;
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut ui = SettingsSearchUi::new(crate::locale::Language::Chinese);
     let id = "test.search-icon";
     install_search_appearance(&mut ui, id, "icons.json", "appearance.icon", r##"{
@@ -1899,7 +1899,7 @@ fn settings_search_reuses_the_sidebar_icon_override() {
 #[test]
 fn settings_search_rows_show_each_pages_title_and_icon() {
     use crate::extras::{SETTINGS_TAB_APPEARANCE, SETTINGS_TAB_WIRELESS};
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut ui = SettingsSearchUi::new(crate::locale::Language::Chinese);
     ui.type_query("主题");
     let general = ui.result_with_page("主题", "通用");
@@ -1926,7 +1926,7 @@ fn settings_search_rows_show_each_pages_title_and_icon() {
 #[test]
 fn settings_search_clicks_open_pages_and_clear_restores_sidebar() {
     use crate::locale::Language::{Chinese, English};
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     for language in [Chinese, English] {
         let mut ui = SettingsSearchUi::new(language);
         let before = format!("{:?}", ui.h.app.settings);
@@ -1967,7 +1967,7 @@ fn settings_search_clicks_open_pages_and_clear_restores_sidebar() {
 fn settings_search_opens_pages_for_full_control_labels() {
     use crate::extras::SETTINGS_TAB_APPEARANCE;
     use crate::locale::Language::{Chinese, English};
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     for language in [Chinese, English] {
         let mut ui = SettingsSearchUi::new(language);
         let general = crate::tr!("通用", "General");
@@ -2023,7 +2023,7 @@ fn settings_search_opens_taskbar_dock_in_a_small_window() {
 fn settings_search_recalls_common_controls_in_both_languages() {
     use crate::extras::{SETTINGS_TAB_APPEARANCE, SETTINGS_TAB_POSITION};
     use crate::locale::Language::{Chinese, English};
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut missing = Vec::new();
     for language in [Chinese, English] {
         let mut ui = SettingsSearchUi::new(language);
@@ -2064,7 +2064,7 @@ fn settings_search_recalls_common_controls_in_both_languages() {
 #[test]
 fn settings_search_ranks_exact_matches_across_pages_and_keeps_page_navigation() {
     use crate::locale::Language::{Chinese, English};
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     for language in [Chinese, English] {
         let mut ui = SettingsSearchUi::new(language);
         let theme = crate::tr!("主题", "Theme");
@@ -2110,7 +2110,7 @@ fn settings_search_follows_control_visibility_without_indexing_private_values() 
     use crate::locale::Language::{Chinese, English};
     use crate::model::{Dock, Skin};
     use crate::weather_source_ui::Provider;
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     for language in [Chinese, English] {
         let mut ui = SettingsSearchUi::new(language);
         let position = crate::tr!("位置", "Position");
@@ -2177,7 +2177,7 @@ fn settings_search_follows_control_visibility_without_indexing_private_values() 
 #[test]
 fn settings_search_keeps_unique_canonical_rows_for_shared_controls() {
     use crate::locale::Language::{Chinese, English};
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     for language in [Chinese, English] {
         let mut ui = SettingsSearchUi::new(language);
         let query = crate::tr!("会议提前", "Alert Lead");
@@ -2198,7 +2198,7 @@ fn settings_search_keeps_unique_canonical_rows_for_shared_controls() {
 fn settings_search_matches_full_group_names_when_partly_hidden() {
     use crate::app::{FOCUS_PAGE, SHELF_PAGE, TODO_PAGE, WATER_PAGE};
     use crate::locale::Language::{Chinese, English};
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     for language in [Chinese, English] {
         let mut ui = SettingsSearchUi::new(language);
         let focus = crate::tr!("专注与健康", "Focus & Health");
@@ -2240,7 +2240,7 @@ fn settings_search_matches_full_group_names_when_partly_hidden() {
 #[test]
 fn settings_search_respects_hidden_builtin_subpages() {
     use crate::app::{MUSIC_PAGE, SHELF_PAGE, WATER_PAGE};
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut ui = SettingsSearchUi::new(crate::locale::Language::Chinese);
     ui.h.app.settings.visible_pages[MUSIC_PAGE] = false;
     ui.type_query("歌词");
@@ -2269,7 +2269,7 @@ fn settings_search_respects_hidden_builtin_subpages() {
 #[cfg(feature="sdk-js")]
 #[test]
 fn settings_search_only_shows_visible_standalone_plugin_names() {
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut ui = SettingsSearchUi::new(crate::locale::Language::Chinese);
     let world_clock = "example.world-clock";
     let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("spike/examples");
