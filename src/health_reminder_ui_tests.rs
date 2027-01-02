@@ -24,6 +24,24 @@ fn click_badge(h:&mut H,kind:&str) {
 }
 
 #[test]
+fn water_banner_follows_saved_duration_without_changing_stand_up_alerts() {
+    use crate::extras::HealthReminder;
+    let _guard=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();h.frame(vec![]);
+    let path=crate::model::config_dir().join("settings.txt");
+    for (value,seconds) in [("0",8.),("999",8.),("invalid",8.),("12",12.),("20",20.)] {
+        std::fs::write(&path, format!("water_banner_seconds={value}\n")).unwrap();
+        crate::model::Settings::load().save();
+        h.app.settings=crate::model::Settings::load();
+        h.app.alert(HealthReminder::Water.title(),"喝水",2,false);
+        assert_eq!(h.app.history.front().unwrap().duration,seconds);
+        h.app.confirm_health_reminder(HealthReminder::Water);
+    }
+    h.app.alert(HealthReminder::Sit.title(),"起身",2,false);
+    assert_eq!(h.app.history.front().unwrap().duration,8.);
+}
+
+#[test]
 fn health_reminders_wait_without_repeating_or_advancing_timers(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=due();
     let (water_start,sit_due)=(h.app.last_reminder,h.app.sit_due());
@@ -142,6 +160,46 @@ fn health_badges_confirm_independently_and_do_not_record_water(){
     let alerts=h.app.history.len();
     h.cursor=None;h.t+=44.0*60.0;h.frame(vec![]);assert_eq!(h.app.history.len(),alerts);
     h.t+=61.0;h.frame(vec![]);assert!(h.app.history.len()>alerts,"确认后再完整计时到点提醒");
+}
+
+#[test]
+fn health_badge_logs_one_custom_serving_only_when_enabled(){
+    use crate::model::Dock;
+    let _guard=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    for (dock,open) in [(Dock::Top,false),(Dock::Top,true),(Dock::Left,true),(Dock::Right,true)] {
+        let mut h=due();
+        assert!(!h.app.settings.water_badge_records);
+        h.app.settings.water_badge_records=true;
+        h.app.settings.serving_ml=375;
+        h.app.settings.dock=dock;
+        h.app.settings.save();
+        assert!(crate::model::Settings::load().water_badge_records);
+        if open {
+            h.app.show_page(crate::app::WATER_PAGE);
+            h.hover(H::local(280.0,80.0),1.0);
+        }
+        click_badge(&mut h,"water");
+        h.app.acknowledge_health_badge(crate::extras::HealthReminder::Water);
+        assert_eq!(h.app.water.drunk_ml,375,"重复的确认事件不能再记一杯");
+        assert_eq!(h.app.last_drink.map(|(amount,_)|amount),Some(375));
+        assert!((h.app.last_reminder-h.t).abs()<0.1);
+        assert!(h.app.health_pending[1]);
+        click_badge(&mut h,"sit");
+        assert_eq!(h.app.water.drunk_ml,375);
+        assert_eq!(h.app.health_pending,[false,false]);
+    }
+}
+
+#[test]
+fn health_badge_setting_preserves_banner_dismissal(){
+    let _guard=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();h.frame(vec![]);
+    h.app.settings.water_badge_records=true;
+    h.app.alert("喝水时间到了","喝点水吧",2,false);
+    for _ in 0..60{h.frame(vec![]);}
+    h.click_text("知道了");
+    assert!(!h.app.health_pending[0]);
+    assert_eq!(h.app.water.drunk_ml,0);
 }
 
 #[test]

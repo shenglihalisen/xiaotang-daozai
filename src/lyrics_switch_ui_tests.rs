@@ -79,6 +79,28 @@ fn music_page_applies_only_the_selected_lyrics_palette() {
 }
 
 #[test]
+fn spotify_store_lyrics_follow_progress_and_clear_on_track_change(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();lyrics_on(&mut h);
+    let (release,_)=busy(&mut h);
+    let source="SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify";
+    h.media=song(source,"测试曲","",120.0);h.frame(vec![]);
+    assert_eq!(h.app.media.source,source);
+    h.media.artist="测试歌手".into();h.frame(vec![]);
+    assert!(h.app.ly.pending.is_some() && h.app.ly.key=="测试曲|测试歌手|120");
+    let (tx,rx)=std::sync::mpsc::channel();
+    h.app.ly.pending=None;h.app.ly.rx=Some(rx);
+    tx.send(Ok((crate::lyrics::parse_lrc("[00:05]第一行\n[00:10]第二行"),false))).unwrap();
+    h.frame(vec![]);
+    assert_eq!(h.app.island_lyric().map(|(_,line)|line),Some("第一行"));
+    h.media.position=12.0;h.frame(vec![]);
+    assert_eq!(h.app.island_lyric().map(|(_,line)|line),Some("第二行"));
+    h.media=song(source,"新歌","测试歌手",120.0);h.frame(vec![]);
+    assert!(h.app.island_lyric().is_none());
+    finish(&mut h,release);
+}
+
+#[test]
 fn switching_songs_clears_old_lyrics_immediately_even_while_a_request_is_running(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();lyrics_on(&mut h);
     let (release,id)=busy(&mut h);
@@ -389,6 +411,12 @@ fn composable_lyrics_style_draws_timed_segments_and_independent_static_surface()
     h.frame(vec![]);
     assert!(colors(&h).iter().any(|c|c.b()>0xE0 && c.r()<0x80),"completed measured segment");
     assert!(colors(&h).contains(&Color32::from_rgb(0xD1,0xD5,0xDB)),"unstarted measured segment");
+    h.app.ly.lyrics.as_mut().unwrap().lines[0].spans.clear();
+    h.frame(vec![]);
+    let line_colors=colors(&h);
+    assert!(line_colors.iter().any(|c|c.b()>0xE0 && c.r()<0x80),"普通逐行歌词应显示当前句的渐变色");
+    assert!(!line_colors.contains(&Color32::from_rgb(0xD1,0xD5,0xDB)));
+    assert!(h.app.ly.lyrics.as_ref().unwrap().lines[0].spans.is_empty());
     h.app.settings.island_lyric_style=false;
     h.frame(vec![]);
     assert!(!colors(&h).iter().any(|c|c.b()>0xE0 && c.r()<0x80));

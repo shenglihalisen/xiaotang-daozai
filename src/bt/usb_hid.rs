@@ -100,24 +100,53 @@ fn unambiguous_kind(usages: impl IntoIterator<Item = (u16, u16)>) -> Option<Devi
     found
 }
 
-fn visit_hid_nodes(instance: &str, mut visit: impl FnMut(u32, PCWSTR, Option<u8>)) {
+/// FA70 会同时枚举键盘、鼠标和厂商接口。只读当前接收器和键盘节点的系统属性。
+pub(super) fn fa70_keyboard_level(instance: &str) -> Option<u8> {
+    let instance = instance.strip_prefix("usb:")?;
+    let suffix = instance.strip_prefix(r"USB\VID_25A7&PID_FA70\")?;
+    if suffix.is_empty() || suffix.contains(['\\', '\0']) { return None; }
+    let root = super::receivers::locate_usb_node(instance)?;
+    let mut keyboards = Vec::new();
+    visit_hid_children(root, |node, _, interface| {
+        if matches!(interface, Some(0 | 1)) && hardware_usages(node).contains(&(1, 6)) {
+            keyboards.push(windows_battery_life(node));
+        }
+    });
+    fa70_level(windows_battery_life(root), &keyboards)
+}
+
+fn windows_battery_life(node: u32) -> Option<u8> {
+    // System.Devices.BatteryLife，单位为百分比。
+    const KEY: DEVPROPKEY = DEVPROPKEY {
+        fmtid: windows::core::GUID::from_u128(0x49cd1f76_5626_4b17_a4e8_18b4aa1a2213),
+        pid: 10,
+    };
+    let mut kind = DEVPROPTYPE::default();
+    let mut value = 0u8;
+    let mut size = 1;
+    let result = unsafe { CM_Get_DevNode_PropertyW(node, &KEY, &mut kind, Some(&mut value), &mut size, 0) };
+    (result == CR_SUCCESS && kind == DEVPROP_TYPE_BYTE && size == 1).then_some(value)
+}
+
+fn fa70_level(receiver: Option<u8>, keyboards: &[Option<u8>]) -> Option<u8> {
+    if keyboards.is_empty() { return None; }
+    let mut levels = receiver.into_iter().chain(keyboards.iter().flatten().copied()).filter(|v| *v <= 100);
+    let first = levels.next()?;
+    levels.all(|v| v == first).then_some(first)
+}
+
+fn visit_hid_nodes(instance: &str, visit: impl FnMut(u32, PCWSTR, Option<u8>)) {
     let instance = instance.strip_prefix("usb:").unwrap_or(instance);
     let instance = instance.to_ascii_uppercase();
     if !instance.starts_with("USB\\VID_") {
         return;
     }
-    let instance: Vec<_> = instance.encode_utf16().chain([0]).collect();
-    let mut root = 0;
-    if unsafe {
-        CM_Locate_DevNodeW(
-            &mut root,
-            PCWSTR(instance.as_ptr()),
-            CM_LOCATE_DEVNODE_NORMAL,
-        )
-    } != CR_SUCCESS
-    {
-        return;
+    if let Some(root) = super::receivers::locate_usb_node(&instance) {
+        visit_hid_children(root, visit);
     }
+}
+
+fn visit_hid_children(root: u32, mut visit: impl FnMut(u32, PCWSTR, Option<u8>)) {
     let mut pending = vec![(root, None)];
     while let Some((node, parent_interface)) = pending.pop() {
         let mut id = [0u16; MAX_DEVICE_ID_LEN as usize];
@@ -227,7 +256,7 @@ fn collection_for(path: &[u16], interface: Option<u8>) -> Option<Collection> {
 }
 
 fn supported_usage(page: u16, usage: u16, interface: Option<u8>) -> bool {
-    // Cloud III S 的实测输入报告位于接口 3 的这一个集合；英菲克 IN10 的电量广播位于接口 2。两者均只允许读取。
+    // 两个非厂商集合默认只读。Cloud III S 06BE 的电量查询单独校验设备和报告。
     page >= 0xff00
         || (page, usage, interface) == (0x01c0, 0x0001, Some(3))
         || (page, usage, interface) == (0x000a, 0x0000, Some(2))
@@ -293,7 +322,30 @@ pub(super) struct Handle {
     feature_len: usize,
 }
 
+fn cloud_iii_s_06be_control(instance: &str, interface: Option<u8>, caps: &HIDP_CAPS) -> bool {
+    instance.starts_with(r"usb:USB\VID_03F0&PID_06BE\")
+        && interface == Some(3)
+        && (caps.UsagePage, caps.Usage) == (0x01c0, 1)
+        && caps.InputReportByteLength == 64
+        && caps.OutputReportByteLength == 64
+}
+
 impl Collection {
+    // 06BE 的 0x0C 查询与回复均在 01C0:0001，普通 open() 对此集合仍只读。
+    pub(super) fn open_cloud_iii_s_06be(&self, instance: &str) -> Option<Handle> {
+        let mut caps = HIDP_CAPS::default();
+        if unsafe { HidP_GetCaps(self.preparsed.0, &mut caps) } != HIDP_STATUS_SUCCESS
+            || !cloud_iii_s_06be_control(instance, self.interface, &caps)
+            || !self.has_report(HidP_Input, 0x0c, 64)
+            || !self.has_report(HidP_Output, 0x0c, 64)
+        {
+            return None;
+        }
+        let mut handle = self.open_with_access((GENERIC_READ | GENERIC_WRITE).0)?;
+        handle.output_len = usize::from(caps.OutputReportByteLength);
+        Some(handle)
+    }
+
     pub(super) fn supports_report(&self, id: u8, output: bool) -> bool {
         if output {
             self.has_report(HidP_Output, id, self.output_len)
@@ -457,6 +509,54 @@ impl Handle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fa70_requires_a_keyboard_and_consistent_windows_percentages() {
+        assert_eq!(fa70_level(Some(64), &[]), None);
+        assert_eq!(fa70_level(None, &[None, None]), None);
+        assert_eq!(fa70_level(Some(255), &[Some(101)]), None);
+        assert_eq!(fa70_level(Some(64), &[Some(63)]), None);
+        assert_eq!(fa70_level(None, &[Some(10), Some(70)]), None);
+        assert_eq!(fa70_level(Some(0), &[None]), Some(0));
+        assert_eq!(fa70_level(None, &[None, Some(100)]), Some(100));
+        assert_eq!(fa70_level(Some(64), &[Some(64), Some(64)]), Some(64));
+        for id in [r"usb:USB\VID_25A7&PID_FA70\", r"usb:USB\VID_25A7&PID_FA70&MI_00\A",
+            r"usb:USB\VID_25A7&PID_FA93\A", r"usb:USB\VID_25A7&PID_FA70\A\B"] {
+            assert_eq!(fa70_keyboard_level(id), None);
+        }
+    }
+
+    #[test]
+    fn cloud_iii_s_output_is_limited_to_the_observed_06be_collection() {
+        let id = r"usb:USB\VID_03F0&PID_06BE\TEST";
+        let caps = HIDP_CAPS {
+            UsagePage: 0x01c0,
+            Usage: 1,
+            InputReportByteLength: 64,
+            OutputReportByteLength: 64,
+            ..Default::default()
+        };
+        assert!(cloud_iii_s_06be_control(id, Some(3), &caps));
+        for other in [
+            r"usb:USB\VID_03F0&PID_02CC\TEST",
+            r"usb:USB\VID_03F0&PID_06BE0\TEST",
+            r"usb:USB\VID_1234&PID_06BE\TEST",
+        ] {
+            assert!(!cloud_iii_s_06be_control(other, Some(3), &caps));
+        }
+        for interface in [None, Some(2)] {
+            assert!(!cloud_iii_s_06be_control(id, interface, &caps));
+        }
+        for other in [
+            HIDP_CAPS { UsagePage: 0xff13, ..caps },
+            HIDP_CAPS { Usage: 2, ..caps },
+            HIDP_CAPS { InputReportByteLength: 63, ..caps },
+            HIDP_CAPS { OutputReportByteLength: 0, ..caps },
+            HIDP_CAPS { OutputReportByteLength: 65, ..caps },
+        ] {
+            assert!(!cloud_iii_s_06be_control(id, Some(3), &other));
+        }
+    }
 
     #[test]
     fn hid_classification_requires_one_device_type() {

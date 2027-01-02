@@ -2,20 +2,20 @@ use eframe::egui::{self, Rect};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Target {
-    Language, OpenIsland, ClickThroughKey, Theme, Autostart, Fullscreen, FullscreenGame,
-    ExpandSpeed, HoverSwitchPages, AutoAvoid, IslandLyrics, ExpandedLyrics, LyricsOffset, BrowserAudio,
+    ResidentOnly, Language, OpenIsland, ClickThroughKey, Theme, Autostart, Fullscreen, FullscreenStrip, FullscreenGame,
+    ExpandSpeed, HoverSwitchPages, AutoAvoid, IslandLyrics, ExpandedLyrics, LyricsTranslation, LyricsOffset, BrowserAudio,
     #[cfg(feature="sdk-js")] LyricsPicker,
     #[cfg(feature="sdk-js")] IslandLyricStyle,
     #[cfg(feature="sdk-js")] ExpandedLyricStyle,
-    FocusTime, BreakTime, Hydration, WaterInterval, ServingSize, WaterGoal, StandUp,
+    FocusTime, BreakTime, Hydration, WaterInterval, WaterBanner, ServingSize, WaterBadge, WaterGoal, StandUp,
     SittingLimit, AlertHours, PauseAtLunch, LunchTime, SyncTasks, AutoSyncTasks,
-    ClipboardHistory, OpenClipboard, TimeIsleShortcut,
+    ClipboardHistory, ClipboardTip, OpenClipboard, TimeIsleShortcut,
     #[cfg(windows)] ShelfApiUrl,
     #[cfg(windows)] ShelfApiModel,
     #[cfg(windows)] ShelfApiKey,
     EnableAlerts, Delivery, VerificationOnly, VerificationHighlight,
     HiddenCodes, HideCodes, CalendarSync, MeetingLead, WeatherSource, WeatherLocation,
-    Skin, Blur, IslandShape, IslandSize, Minimal, Mascot, Display, Dock, VerticalPosition,
+    Skin, Blur, IslandShape, IslandSize, Minimal, BrightStrip, Mascot, Display, Dock, VerticalPosition,
     HorizontalPosition, TopBar, TopBarPlacement, Temperature, PerformanceResident, PerformanceView,
     WirelessBattery, IslandAlerts,
     #[cfg(windows)] TrayButton,
@@ -23,7 +23,7 @@ pub(crate) enum Target {
     OfficeMode,
     ClockTimeZone, TimeFormat, TimeOfDay, ClockSeconds, ResidentDate, CaptureExclusion,
     SystemStatus, InputLanguage, BluetoothConnections, WeChat, WeCom, Feishu, DingTalk,
-    QqApps, NotificationText, SyncMailChanges, MailCheckInterval, AutomaticUpdates, CheckUpdates,
+    QqApps, NotificationText, SyncMailChanges, MailCheckInterval, AutomaticUpdates, CheckUpdates, ProjectLinks,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

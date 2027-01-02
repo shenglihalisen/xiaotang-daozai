@@ -40,7 +40,10 @@ impl Binding {
                         )
                         .is_finite()
             }
-            Self::Countdown { countdown } => timestamp(countdown.target_at),
+            Self::Countdown { countdown } => {
+                timestamp(countdown.target_at)
+                    && countdown.done_label.as_deref().is_none_or(|label| crate::plugin_status::valid_text(label, 28))
+            }
             Self::Progress {
                 progress: [start, end],
             } => timestamp(*start) && timestamp(*end) && start < end,
@@ -76,6 +79,7 @@ impl Counter {
 pub(crate) struct Countdown {
     pub target_at: i64,
     pub format: CountdownFormat,
+    pub done_label: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -151,6 +155,7 @@ pub(crate) enum Hit {
     Action(String),
     Open(String),
     Copy(String),
+    Lyrics(serde_json::Value),
     Reorder { click: Option<String> },
 }
 
@@ -160,6 +165,10 @@ impl Hit {
             Self::Action(id) => crate::plugin_status::valid_control_id(id),
             Self::Reorder { click } => click.as_deref().is_none_or(crate::plugin_status::valid_control_id),
             Self::Open(link) => !link.is_empty() && link.len() <= 2048,
+            Self::Lyrics(value) => {
+                let raw = value.to_string();
+                raw.len() <= 8192 && crate::lyrics_style::StylePack::decode(&raw).is_ok()
+            }
             Self::Copy(text) => {
                 text.chars().count() <= 2000
                     && text

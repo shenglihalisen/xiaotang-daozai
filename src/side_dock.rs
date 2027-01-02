@@ -51,7 +51,7 @@ impl App {
         if self.settings.show_clock {items.push(SideItem::Clock);}
         match self.settings.resident_date {
             ResidentDate::Off=>{},
-            ResidentDate::Gregorian=>items.push(SideItem::Date(20.0)),
+            ResidentDate::Weekday | ResidentDate::Gregorian=>items.push(SideItem::Date(20.0)),
             ResidentDate::LunarOnly | ResidentDate::Lunar=>items.push(SideItem::Date(44.0)),
         }
         if self.weather_pill().is_some() {items.push(SideItem::Weather);}
@@ -59,7 +59,7 @@ impl App {
         if self.settings.show_battery && self.resident_power.0.is_some() { items.push(SideItem::Battery); }
         // 手表电量：只有手表上报过且没超过 10 分钟才显示，免得留着个过期的数。
         if self.settings.watch_battery && crate::watch::watch_battery().is_some() { items.push(SideItem::WatchBattery); }
-        if self.performance_on_bar() {items.push(SideItem::Performance(self.settings.performance_bar.side_height(self.live_performance_metrics(),&self.settings.performance_metric_order)));}
+        if self.performance_on_bar() {items.push(SideItem::Performance(self.settings.performance_bar.side_height(self.settings.performance_visible_metrics(),&self.settings.performance_metric_order)));}
         if self.media.is_music() { items.push(SideItem::Music); }
         if self.pomo.running { items.push(SideItem::Focus); }
         items.extend(self.quota_side_items().into_iter().map(|(index, h)| SideItem::Quota(index, h)));

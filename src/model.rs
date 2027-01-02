@@ -112,11 +112,27 @@ fn env_dir(key: &str) -> PathBuf {
     PathBuf::from(std::env::var(key).unwrap_or_else(|_| ".".into()))
 }
 
+#[cfg(all(windows, feature="sdk-js"))]
+pub fn plugin_trial_digest() -> Option<&'static str> {
+    if option_env!("DAOZAI_TEST_BUILD") != Some("1") { return None; }
+    let digest = option_env!("DAOZAI_TEST_MARKET_SHA256")
+        .unwrap_or(include_str!("../spike/trial_catalog.sha256")).trim();
+    (digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit())).then_some(digest)
+}
+
+#[cfg(all(windows, feature="sdk-js"))]
+pub fn plugin_trial() -> bool {
+    static ACTIVE:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
+    *ACTIVE.get_or_init(|| plugin_trial_digest().is_some()
+        && std::env::args_os().any(|arg| arg=="--plugin-trial"))
+}
+
 pub fn config_dir() -> PathBuf {
-    if let Ok(root) = std::env::var("DAOZAI_DATA_DIR") {
-        return PathBuf::from(root);
-    }
-    env_dir("APPDATA").join("Daozai")
+    let root=std::env::var_os("DAOZAI_DATA_DIR").map(PathBuf::from)
+        .unwrap_or_else(||env_dir("APPDATA").join("Daozai"));
+    #[cfg(all(windows, feature="sdk-js"))]
+    if plugin_trial(){return root.join("plugin-trial");}
+    root
 }
 
 fn read_kv(path: &Path) -> Vec<(String, String)> {
@@ -334,6 +350,7 @@ pub enum ResidentDate {
     Gregorian,
     LunarOnly,
     Lunar,
+    Weekday,
 }
 
 impl ResidentDate {
@@ -343,6 +360,7 @@ impl ResidentDate {
             Self::Gregorian => "gregorian",
             Self::LunarOnly => "lunar-only",
             Self::Lunar => "lunar",
+            Self::Weekday => "weekday",
         }
     }
 
@@ -351,6 +369,7 @@ impl ResidentDate {
             "gregorian" => Self::Gregorian,
             "lunar-only" => Self::LunarOnly,
             "lunar" => Self::Lunar,
+            "weekday" => Self::Weekday,
             _ => Self::Off,
         }
     }
@@ -423,6 +442,7 @@ pub struct Settings {
     pub expand_on_click: bool,
     pub hover_switch_pages: bool,
     pub wide_minimal_hover: bool,
+    pub bright_strip: bool,
     pub browser_minimal: bool,
     pub expand_speed: ExpandSpeed,
     #[cfg(windows)]
@@ -431,6 +451,7 @@ pub struct Settings {
     pub avoid_apps: Vec<(String,String)>,
     pub music_apps: Vec<(String,String)>,
     pub visible_pages: [bool; 14],
+    pub resident_only: [bool; 2],
     pub hidden_settings_pages: [bool; 14],
     pub page_order: [usize; 14],
     // 以插件 ID 保存位置。数字表示该插件前面的内置页面数量。
@@ -438,6 +459,7 @@ pub struct Settings {
     pub show_page_shortcuts: bool,
     pub time_island_shortcut: Option<usize>,
     pub hide_page_arrows: bool,
+    pub hide_page_dots: bool,
     pub show_clock: bool,
     pub resident_date: ResidentDate,
     pub show_battery: bool,
@@ -465,6 +487,9 @@ pub struct Settings {
     pub bluetooth_resident_style: u8,
     /// false 自动挑电量最低的设备常驻；true 只在 bluetooth_pinned 里挑。
     pub bluetooth_resident_custom: bool,
+    /// 自动选择时只在电量不高于设定值时常驻，不影响电量提醒和手动固定。
+    pub bluetooth_resident_low_only: bool,
+    pub bluetooth_resident_limit: u8,
     /// 接上电源、充满、电量偏低时在岛上提示。
     pub bluetooth_battery_notifications: bool,
     pub read_notifications:bool,
@@ -502,8 +527,11 @@ pub struct Settings {
     pub island_lyrics:bool,
     pub island_lyric_style:bool,
     pub expanded_lyric_style:bool,
+    /// 歌词来源带译文时，在原文下面多显示一行译文。
+    pub lyrics_translation:bool,
     pub lyric_delay_ms:i32,
     pub hide_fullscreen: bool,
+    pub fullscreen_strip: bool,
     pub fullscreen_game_guard: bool,
     pub show_tray_shortcut: bool,
     pub exclude_from_capture: bool,
@@ -511,6 +539,7 @@ pub struct Settings {
     pub office_merged: [bool; 3],
     pub office_size: crate::office::Size,
     pub office_auto_protect: bool,
+    pub office_event_progress: bool,
     pub office_wrap: bool,
     /// 下班时间，一天中的分钟数。
     pub office_off_work: u32,
@@ -523,7 +552,9 @@ pub struct Settings {
     pub focus_minutes: u32,
     pub rest_minutes: u32,
     pub water_minutes: u32,
+    pub water_banner_seconds: u8,
     pub serving_ml: u32,
+    pub water_badge_records: bool,
     pub water_start: u32,
     pub water_end: u32,
     /// 久坐提醒：连续使用电脑达到 sit_minutes 分钟后提醒起身；与喝水共用提醒时段。
@@ -552,6 +583,7 @@ pub struct Settings {
     pub calendar_tasks_auto_sync: bool,
     /// 记录最近复制的文字（最近记录与固定条目均在本机保存）。
     pub clipboard_history: bool,
+    pub clipboard_copy_tip: bool,
     /// 天气页要看的城市；留空表示按网络出口自动定位。
     pub weather_city: String,
     /// 用户确认的具体地点；刷新时直接使用坐标，避免同名城市重新匹配。
@@ -579,15 +611,11 @@ pub struct Settings {
     pub unified_volume: bool,
     /// GitHub 用户名（贡献绿格页）。令牌不在这里，在凭据管理器。
     pub github_login: String,
-    /// Outlook 应用（客户端）ID，OAuth 登录用。不是密钥，可以明文存。
-    pub outlook_client_id: String,
-    /// 用 OAuth 登录的邮箱名单（目前只有 Microsoft）。令牌在凭据管理器。
-    pub outlook_oauth_accounts: Vec<String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { display_id: String::new(), language: Language::default(), auto_update: false, skin: Skin::Classic, island_shape: IslandShape::Notch, glass_blur: true, island_size: 100, island_offset: 0, oled_shift: false, dock: Dock::Top, taskbar_spot: TaskbarSpot::default(), taskbar: false, taskbar_pill: false, settings_theme: Default::default(), pet: true, minimal: false, mouse_passthrough_enabled: false, mouse_passthrough_key: Default::default(), island_hotkey_enabled: false, island_hotkey_minimal: false, expand_on_click: false, hover_switch_pages: false, wide_minimal_hover: false, island_hotkey: DEFAULT_ISLAND_HOTKEY.into(), browser_minimal: false, expand_speed: ExpandSpeed::Gentle, #[cfg(windows)] mcp: Default::default(), avoid_browsers: true, avoid_apps: Vec::new(), music_apps: Vec::new(), visible_pages: [true,true,true,true,true,true,true,true,true,false,true,true,false,true], hidden_settings_pages: [false; 14], page_order: [12,0,1,2,3,4,5,6,7,8,11,9,10,13], plugin_page_order: Vec::new(), show_page_shortcuts: true, time_island_shortcut: Some(crate::app::FOCUS_PAGE), hide_page_arrows: false, show_clock: true, resident_date: ResidentDate::Off, show_battery: true, show_weather: true, show_performance: true, performance_bar: Default::default(), performance_metrics: 7, performance_rings: 0, performance_temperature: false, performance_metric_order: Vec::new(), performance_view: Default::default(), clock_12h: false, clock_period: 0, clock_seconds: false, clock_timezone: String::new(), resident_order: Vec::new(), system_hud: true, input_language_hud: true, bluetooth_notifications: true, show_bluetooth:true, bluetooth_pinned:Vec::new(), bluetooth_resident_style:0, bluetooth_resident_custom:false, bluetooth_battery_notifications:true, read_notifications:false, wechat_notifications:false, wecom_notifications:false, feishu_notifications:false, dingtalk_notifications:false, wechat_tray_open:false, wechat_wake_method:Default::default(), wechat_wake_shortcut:String::new(), qq_only:false, notification_preview:false, notification_duration_ds:45, message_light:true, notifications: true, notification_dnd: true, notification_dnd_count: 6, notification_dnd_minutes: 2, quiet_hours: false, quiet_start: 23, quiet_end: 8, system_notify: true, sound: false, lyrics_enabled:true, browser_audio:false, island_lyrics:false, island_lyric_style:true, expanded_lyric_style:true, lyric_delay_ms:-350, hide_fullscreen: true, fullscreen_game_guard: true, show_tray_shortcut: false, exclude_from_capture: false, office_merged: [false; 3], office_size: Default::default(), office_auto_protect: true, office_wrap: true, office_off_work: 1080, office_wrap_day: String::new(), office_hotkey: crate::office::DEFAULT_HOTKEY.into(), avoid_top_bar: true, top_bar_on_top: false, focus_minutes: 25, rest_minutes: 5, water_minutes: 45, serving_ml: 250, water_start: 9, water_end: 22, sit_remind: true, sit_minutes: 60, lunch_rest: true, lunch_start: 720, lunch_end: 810, mail_enabled: true, mail_sync_operations:false, mail_code_only_notifications: false, mail_code: true, mail_code_popup: false, mail_code_hide_seconds:60, mail_interval: 120, mail_ics: 15, ignored_mail_events: Vec::new(), calendar_prompt: true, calendar_auto_sync: true, calendar_read_tasks: false, todo_sort_by_due: false, calendar_tasks_auto_sync: true, clipboard_history: true, weather_city: String::new(), weather_position: None, weather_saved: Vec::new(), render_compat: false, render_compat_reason: String::new(), agent_approval: false, translation: true, watch_bridge: false, watch_battery: true, mail_compose: true, mail_compose_hotkey: 0, unified_volume: true, github_login: String::new(), outlook_client_id: String::new(), outlook_oauth_accounts: Vec::new() }
+        Self { display_id: String::new(), language: Language::default(), auto_update: false, skin: Skin::Classic, island_shape: IslandShape::Notch, glass_blur: true, island_size: 100, island_offset: 0, oled_shift: false, dock: Dock::Top, taskbar_spot: TaskbarSpot::default(), taskbar: false, taskbar_pill: false, settings_theme: Default::default(), pet: true, minimal: false, mouse_passthrough_enabled: false, mouse_passthrough_key: Default::default(), island_hotkey_enabled: false, island_hotkey_minimal: false, expand_on_click: false, hover_switch_pages: false, wide_minimal_hover: false, bright_strip: false, island_hotkey: DEFAULT_ISLAND_HOTKEY.into(), browser_minimal: false, expand_speed: ExpandSpeed::Gentle, #[cfg(windows)] mcp: Default::default(), avoid_browsers: true, avoid_apps: Vec::new(), music_apps: Vec::new(), visible_pages: [true,true,true,true,true,true,true,true,true,false,true,true,false,true], resident_only: [false; 2], hidden_settings_pages: [false; 14], page_order: [12,0,1,2,3,4,5,6,7,8,11,9,10,13], plugin_page_order: Vec::new(), show_page_shortcuts: true, time_island_shortcut: Some(crate::app::FOCUS_PAGE), hide_page_arrows: false, hide_page_dots: false, show_clock: true, resident_date: ResidentDate::Off, show_battery: true, show_weather: true, show_performance: true, performance_bar: Default::default(), performance_metrics: 7, performance_rings: 0, performance_temperature: false, performance_metric_order: Vec::new(), performance_view: Default::default(), clock_12h: false, clock_period: 0, clock_seconds: false, clock_timezone: String::new(), resident_order: Vec::new(), system_hud: true, input_language_hud: true, bluetooth_notifications: true, show_bluetooth:true, bluetooth_pinned:Vec::new(), bluetooth_resident_style:0, bluetooth_resident_custom:false, bluetooth_resident_low_only:false, bluetooth_resident_limit:20, bluetooth_battery_notifications:true, read_notifications:false, wechat_notifications:false, wecom_notifications:false, feishu_notifications:false, dingtalk_notifications:false, wechat_tray_open:false, wechat_wake_method:Default::default(), wechat_wake_shortcut:String::new(), qq_only:false, notification_preview:false, notification_duration_ds:45, message_light:true, notifications: true, notification_dnd: true, notification_dnd_count: 6, notification_dnd_minutes: 2, quiet_hours: false, quiet_start: 23, quiet_end: 8, system_notify: true, sound: false, lyrics_enabled:true, browser_audio:false, island_lyrics:false, island_lyric_style:true, expanded_lyric_style:true, lyrics_translation:false, lyric_delay_ms:-350, hide_fullscreen: true, fullscreen_strip: false, fullscreen_game_guard: true, show_tray_shortcut: false, exclude_from_capture: false, office_merged: [false; 3], office_size: Default::default(), office_auto_protect: true, office_event_progress: false, office_wrap: true, office_off_work: 1080, office_wrap_day: String::new(), office_hotkey: crate::office::DEFAULT_HOTKEY.into(), avoid_top_bar: true, top_bar_on_top: false, focus_minutes: 25, rest_minutes: 5, water_minutes: 45, water_banner_seconds: 8, serving_ml: 250, water_badge_records: false, water_start: 9, water_end: 22, sit_remind: true, sit_minutes: 60, lunch_rest: true, lunch_start: 720, lunch_end: 810, mail_enabled: true, mail_sync_operations:false, mail_code_only_notifications: false, mail_code: true, mail_code_popup: false, mail_code_hide_seconds:60, mail_interval: 120, mail_ics: 15, ignored_mail_events: Vec::new(), calendar_prompt: true, calendar_auto_sync: true, calendar_read_tasks: false, todo_sort_by_due: false, calendar_tasks_auto_sync: true, clipboard_history: true, clipboard_copy_tip: false, weather_city: String::new(), weather_position: None, weather_saved: Vec::new(), render_compat: false, render_compat_reason: String::new(), agent_approval: false, translation: true, watch_bridge: false, watch_battery: true, mail_compose: true, mail_compose_hotkey: 0, unified_volume: true, github_login: String::new() }
     }
 }
 
@@ -639,6 +667,16 @@ impl Settings {
         format!("{period} {digits}")
     }
 
+    pub(crate) const RESIDENT_ONLY_PAGES: [usize; 2] = [crate::app::WATER_PAGE, crate::app::BLUETOOTH_PAGE];
+
+    pub(crate) fn is_resident_only(&self, page: usize) -> bool {
+        Self::RESIDENT_ONLY_PAGES.iter().position(|&p| p == page).is_some_and(|i| self.resident_only[i])
+    }
+
+    pub(crate) fn can_hide_page(&self, page: usize) -> bool {
+        self.visible_pages.iter().enumerate().any(|(i, &enabled)| i != page && enabled && !self.is_resident_only(i))
+    }
+
     /// 这一页已并入工作台，不再单独占一个页码。
     pub fn merged_into_office(&self, page: usize) -> bool {
         use crate::app::{CALENDAR_PAGE, OFFICE_PAGE, SHELF_PAGE, TODO_PAGE};
@@ -684,6 +722,7 @@ impl Settings {
                 "expand_on_click" => s.expand_on_click = v == "1",
                 "hover_switch_pages" => s.hover_switch_pages = v == "1",
                 "wide_minimal_hover" => s.wide_minimal_hover = v == "1",
+                "bright_strip" => s.bright_strip = v == "1",
                 "browser_minimal" => s.browser_minimal = v == "1",
                 "expand_speed" => s.expand_speed = ExpandSpeed::from_key(&v),
                 #[cfg(windows)]
@@ -706,6 +745,7 @@ impl Settings {
                     }
                 }
                 "hide_page_arrows" => s.hide_page_arrows = v == "1",
+                "hide_page_dots" => s.hide_page_dots = v == "1",
                 "page_order" => {
                     if let Ok(order)=v.split(',').map(str::parse::<usize>).collect::<Result<Vec<_>,_>>() {
                         if (8..=s.page_order.len()).contains(&order.len()) && (0..order.len()).all(|page|order.contains(&page)) {
@@ -776,6 +816,9 @@ impl Settings {
                         s.visible_pages[TIME_ISLAND_PAGE] = s.visible_pages[..TIME_ISLAND_PAGE].iter().filter(|&&on|on).count() > 1;
                     }
                 }
+                "resident_only" if v.len()==2 && v.bytes().all(|b| b==b'0' || b==b'1') => {
+                    for (flag,value) in s.resident_only.iter_mut().zip(v.bytes()) { *flag=value==b'1'; }
+                }
                 "hidden_settings_pages" if v.len()<=s.hidden_settings_pages.len() && v.bytes().all(|b| b==b'0' || b==b'1') => {
                     for (hidden,value) in s.hidden_settings_pages.iter_mut().zip(v.bytes()) { *hidden=value==b'1'; }
                 }
@@ -808,6 +851,8 @@ impl Settings {
                 }
                 "bluetooth_resident_style" => s.bluetooth_resident_style=v.parse::<u8>().unwrap_or(0).min(1),
                 "bluetooth_resident_custom" => {resident_custom_seen=true;s.bluetooth_resident_custom=v=="1";}
+                "bluetooth_resident_low_only" => s.bluetooth_resident_low_only=v=="1",
+                "bluetooth_resident_limit" => s.bluetooth_resident_limit=v.parse::<u8>().unwrap_or(20).clamp(1,99),
                 "bluetooth_battery_notifications" => s.bluetooth_battery_notifications=v!="0",
                 "notifications" => s.notifications = v != "0",
                 "system_notify" => s.system_notify = v != "0",
@@ -817,8 +862,10 @@ impl Settings {
                 "island_lyrics" => s.island_lyrics=v=="1",
                 "island_lyric_style" => s.island_lyric_style=v=="1",
                 "expanded_lyric_style" => s.expanded_lyric_style=v=="1",
+                "lyrics_translation" => s.lyrics_translation=v=="1",
                 "lyric_delay_ms" => s.lyric_delay_ms=v.parse::<i32>().unwrap_or(-350).clamp(-5000,5000),
                 "hide_fullscreen" => s.hide_fullscreen = v != "0",
+                "fullscreen_strip" => s.fullscreen_strip = v == "1",
                 "fullscreen_game_guard" => s.fullscreen_game_guard = v != "0",
                 "show_tray_shortcut" => s.show_tray_shortcut = v == "1",
                 "exclude_from_capture" => s.exclude_from_capture = v == "1",
@@ -827,6 +874,7 @@ impl Settings {
                 "office_merged" if v.len()==3 => for (on,value) in s.office_merged.iter_mut().zip(v.bytes()) { *on = value==b'1'; },
                 "office_size" => s.office_size = crate::office::Size::parse(v.as_ref()),
                 "office_auto_protect" => s.office_auto_protect = v == "1",
+                "office_event_progress" => s.office_event_progress = v == "1",
                 "office_wrap" => s.office_wrap = v == "1",
                 "office_off_work" => s.office_off_work = v.parse().unwrap_or(1080).min(1439),
                 "office_wrap_day" => s.office_wrap_day = v,
@@ -836,6 +884,8 @@ impl Settings {
                 "focus_minutes" => s.focus_minutes = v.parse::<u32>().unwrap_or(25).clamp(1, 180),
                 "rest_minutes" | "short_minutes" => s.rest_minutes = v.parse::<u32>().unwrap_or(5).clamp(1, 60),
                 "water_minutes" => s.water_minutes = v.parse::<u32>().unwrap_or(45).clamp(5, 180),
+                "water_badge_records" => s.water_badge_records=v=="1",
+                "water_banner_seconds" => s.water_banner_seconds=match v.as_str() { "12"=>12,"20"=>20,_=>8 },
                 "serving_ml" => s.serving_ml = v.parse::<u32>().unwrap_or(250).clamp(50, 1000),
                 "water_start" => s.water_start = v.parse::<u32>().unwrap_or(9).min(23),
                 "water_end" => s.water_end = v.parse::<u32>().unwrap_or(22).min(24),
@@ -859,6 +909,7 @@ impl Settings {
                 "todo_sort_by_due" => s.todo_sort_by_due = v == "1",
                 "calendar_tasks_auto_sync" => tasks_auto_sync = Some(v != "0"),
                 "clipboard_history" => s.clipboard_history = v != "0",
+                "clipboard_copy_tip" => s.clipboard_copy_tip = v == "1",
                 "weather_city" => s.weather_city = v.trim().to_string(),
                 "weather_position" => s.weather_position=serde_json::from_str::<Option<crate::weather::Position>>(&v).ok().flatten().filter(|p|p.valid()),
                 "weather_saved" => s.weather_saved=serde_json::from_str::<Vec<crate::weather::Position>>(&v).unwrap_or_default().into_iter().filter(|p|p.valid()).collect(),
@@ -872,8 +923,6 @@ impl Settings {
                 "mail_compose_hotkey" => s.mail_compose_hotkey = v.parse::<u8>().unwrap_or(0).min(2),
                 "unified_volume" => s.unified_volume = v != "0",
                 "github_login" => s.github_login = v.to_string(),
-                "outlook_client_id" => s.outlook_client_id = v.to_string(),
-                "outlook_oauth_accounts" => s.outlook_oauth_accounts = serde_json::from_str(&v).unwrap_or_default(),
                 _ => {}
             }
         }
@@ -895,6 +944,9 @@ impl Settings {
         s.performance_temperature = performance_temperature
             .unwrap_or(s.performance_metrics & crate::performance::Metric::TEMPERATURE_MASK != 0);
         if !s.visible_pages.contains(&true) { s.visible_pages[0]=true; }
+        if !s.visible_pages.iter().enumerate().any(|(i,&on)| on && !s.is_resident_only(i)) {
+            s.resident_only=[false;2];
+        }
         for (hidden,enabled) in s.hidden_settings_pages.iter_mut().zip(s.visible_pages) {
             *hidden &= !enabled;
         }
@@ -942,6 +994,7 @@ impl Settings {
                 ("music_apps".into(), serde_json::to_string(&self.music_apps).unwrap_or_default()),
                 ("avoid_apps".into(), serde_json::to_string(&self.avoid_apps).unwrap_or_default()),
                 ("visible_pages".into(), self.visible_pages.iter().map(|enabled|if *enabled {'1'}else{'0'}).collect()),
+                ("resident_only".into(), self.resident_only.iter().map(|on|if *on {'1'}else{'0'}).collect()),
                 ("hidden_settings_pages".into(), self.hidden_settings_pages.iter().map(|hidden|if *hidden {'1'}else{'0'}).collect()),
                 ("page_order".into(),self.page_order.iter().map(usize::to_string).collect::<Vec<_>>().join(",")),
                 ("plugin_page_order".into(),serde_json::to_string(&self.plugin_page_order).unwrap_or_default()),
@@ -950,6 +1003,7 @@ impl Settings {
                 ("expand_on_click".into(), u8::from(self.expand_on_click).to_string()),
                 ("hover_switch_pages".into(), u8::from(self.hover_switch_pages).to_string()),
                 ("wide_minimal_hover".into(), u8::from(self.wide_minimal_hover).to_string()),
+                ("bright_strip".into(), u8::from(self.bright_strip).to_string()),
                 ("island_hotkey".into(), self.island_hotkey.chars().filter(|c| !c.is_control()).collect()),
                 ("show_page_shortcuts".into(), (self.show_page_shortcuts as u8).to_string()),
                 ("time_island_shortcut".into(), self.time_island_shortcut
@@ -957,6 +1011,7 @@ impl Settings {
                     .and_then(|page| crate::app::PAGE_SHORTCUT_KEYS.get(page).copied())
                     .unwrap_or("none").into()),
                 ("hide_page_arrows".into(), (self.hide_page_arrows as u8).to_string()),
+                ("hide_page_dots".into(), (self.hide_page_dots as u8).to_string()),
                 ("show_performance".into(),u8::from(self.show_performance).to_string()),
                 ("performance_bar".into(),self.performance_bar.key().into()),
                 ("performance_metrics".into(),self.performance_metrics.to_string()),
@@ -998,6 +1053,8 @@ impl Settings {
                 ("bluetooth_resident_custom".into(),(self.bluetooth_resident_custom as u8).to_string()),
                 ("bluetooth_pinned".into(),serde_json::to_string(&self.bluetooth_pinned).unwrap_or_default()),
                 ("bluetooth_resident_style".into(),self.bluetooth_resident_style.to_string()),
+                ("bluetooth_resident_low_only".into(),(self.bluetooth_resident_low_only as u8).to_string()),
+                ("bluetooth_resident_limit".into(),self.bluetooth_resident_limit.to_string()),
                 ("bluetooth_battery_notifications".into(),(self.bluetooth_battery_notifications as u8).to_string()),
                 ("notifications".into(), (self.notifications as u8).to_string()),
                 ("system_notify".into(), (self.system_notify as u8).to_string()),
@@ -1007,14 +1064,17 @@ impl Settings {
                 ("island_lyrics".into(),(self.island_lyrics as u8).to_string()),
                 ("island_lyric_style".into(),(self.island_lyric_style as u8).to_string()),
                 ("expanded_lyric_style".into(),(self.expanded_lyric_style as u8).to_string()),
+                ("lyrics_translation".into(),(self.lyrics_translation as u8).to_string()),
                 ("lyric_delay_ms".into(),self.lyric_delay_ms.to_string()),
                 ("hide_fullscreen".into(), (self.hide_fullscreen as u8).to_string()),
+                ("fullscreen_strip".into(), (self.fullscreen_strip as u8).to_string()),
                 ("fullscreen_game_guard".into(), (self.fullscreen_game_guard as u8).to_string()),
                 ("show_tray_shortcut".into(), (self.show_tray_shortcut as u8).to_string()),
                 ("exclude_from_capture".into(), (self.exclude_from_capture as u8).to_string()),
                 ("office_merged".into(), self.office_merged.iter().map(|on| if *on {'1'} else {'0'}).collect()),
                 ("office_size".into(), self.office_size.key().into()),
                 ("office_auto_protect".into(), (self.office_auto_protect as u8).to_string()),
+                ("office_event_progress".into(), (self.office_event_progress as u8).to_string()),
                 ("office_wrap".into(), (self.office_wrap as u8).to_string()),
                 ("office_off_work".into(), self.office_off_work.to_string()),
                 ("office_wrap_day".into(), self.office_wrap_day.clone()),
@@ -1024,6 +1084,8 @@ impl Settings {
                 ("focus_minutes".into(), self.focus_minutes.to_string()),
                 ("rest_minutes".into(), self.rest_minutes.to_string()),
                 ("water_minutes".into(), self.water_minutes.to_string()),
+                ("water_badge_records".into(), (self.water_badge_records as u8).to_string()),
+                ("water_banner_seconds".into(), self.water_banner_seconds.to_string()),
                 ("serving_ml".into(), self.serving_ml.to_string()),
                 ("water_start".into(), self.water_start.to_string()),
                 ("water_end".into(), self.water_end.to_string()),
@@ -1047,6 +1109,7 @@ impl Settings {
                 ("todo_sort_by_due".into(), (self.todo_sort_by_due as u8).to_string()),
                 ("calendar_tasks_auto_sync".into(), (self.calendar_tasks_auto_sync as u8).to_string()),
                 ("clipboard_history".into(), (self.clipboard_history as u8).to_string()),
+                ("clipboard_copy_tip".into(), (self.clipboard_copy_tip as u8).to_string()),
                 ("weather_city".into(), self.weather_city.clone()),
                 ("weather_position".into(), serde_json::to_string(&self.weather_position).unwrap()),
                 ("weather_saved".into(), serde_json::to_string(&self.weather_saved).unwrap()),
@@ -1060,8 +1123,6 @@ impl Settings {
                 ("mail_compose_hotkey".into(), self.mail_compose_hotkey.to_string()),
                 ("unified_volume".into(), if self.unified_volume {"1"}else{"0"}.to_string()),
                 ("github_login".into(), self.github_login.clone()),
-                ("outlook_client_id".into(), self.outlook_client_id.clone()),
-                ("outlook_oauth_accounts".into(), serde_json::to_string(&self.outlook_oauth_accounts).unwrap_or_else(|_| "[]".into())),
             ],
         );
     }

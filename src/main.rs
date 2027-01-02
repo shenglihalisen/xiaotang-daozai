@@ -38,7 +38,7 @@ struct Shell {
     seek_rx: Option<(&'static str,std::sync::mpsc::Receiver<bool>)>,
     media_control:Option<smtc::ControlWorker>,
     music_volume_rx:Option<(String,std::sync::mpsc::Receiver<bool>)>,
-    _resource_monitor:Option<daozai::resources::Monitor>,
+    resource_monitor:Option<daozai::resources::Monitor>,
     resource_at:PollClock,
     guard_notified:bool,
     /// 兼容渲染（DX12）的显卡与内存检查：岛换到别的显卡驱动的屏幕、或内存失控时重启岛仔。
@@ -239,10 +239,22 @@ impl Shell {
         let spec = self.app.material_spec();
         let id = spec.as_ref().map(|spec| spec.id);
         let changed = id != self.material_requested_id.as_deref();
-        if changed {
+        let spec = if changed {
             self.material_requested_id = id.map(str::to_owned);
             self.material_failed = false;
-        }
+            self.app.material_recovery.reset();
+            self.app.material_spec()
+        } else {
+            let now = Instant::now();
+            if self.app.material_recovery.paused(now) {
+                // 立即重绘会覆盖先前的定时请求，空闲帧也须保留下一次重试。
+                if let Some(at) = self.app.material_recovery.retry_at() {
+                    schedule_repaint(ctx, at.saturating_duration_since(now));
+                }
+                return;
+            }
+            spec
+        };
         // 通用设置的兼容渲染开关在重启时切换后端，期间沿用当前已加载的材质。
         let Some(spec) = spec.filter(|spec| spec.id == daozai::material::GLASS_LENS_ID
             || self.app.settings.render_compat || self.app.material_active_id.as_deref() == Some(spec.id)) else {
@@ -265,7 +277,7 @@ impl Shell {
             }
         }
         let Some((_, state)) = self.native.as_ref().filter(|w| w.material_window().is_some()).zip(state) else {
-            if changed {
+            if changed && !self.app.material_preview_active() {
                 request_material_restart(&mut self.app, ctx, false);
             }
             return;
@@ -294,6 +306,10 @@ impl Shell {
     /// 先拉起新进程（它会等本进程退出），再像托盘「退出」一样摘图标后结束。拉起失败时返回 false。
     fn restart_app(&mut self)->bool {
         let args:&[&str]=if profiling_island(){&["--sdk-profile-island"]}else{&[]};
+        self.restart_with_args(args)
+    }
+
+    fn restart_with_args(&mut self,args:&[&str])->bool {
         if !diagnostics::spawn_replacement_with_args(args){return false;}
         self.app.save_window_before_exit();
         #[cfg(windows)] if let Some(tray)=&self.tray {tray.exit_process();}
@@ -306,6 +322,8 @@ impl Shell {
         daozai::renderer::set_compat_dx12(cc.wgpu_render_state.as_ref().is_some_and(|state|state.adapter.get_info().backend==eframe::wgpu::Backend::Dx12));
         diagnostics::startup("加载本地配置");
         let mut app = App::new(&cc.egui_ctx, Options::default());
+        #[cfg(all(windows,feature="sdk-js"))]
+        if daozai::model::plugin_trial() {app.open_plugin_trial();}
         #[cfg(all(windows, feature = "sdk-material"))]
         let material_debug = daozai::material::debug_requested();
         app.render_compat_running=running_compat;
@@ -452,7 +470,7 @@ impl Shell {
             seek_rx: None,
             media_control:None,
             music_volume_rx:None,
-            _resource_monitor:daozai::resources::Monitor::start(daozai::model::config_dir().join("diagnostics")),
+            resource_monitor:daozai::resources::Monitor::start(daozai::model::config_dir().join("diagnostics")),
             resource_at:PollClock::default(),
             guard_notified:false,
             media_enabled,
@@ -695,6 +713,11 @@ impl Shell {
 }
 
 impl eframe::App for Shell {
+    #[cfg(windows)]
+    fn before_root_gl_swap(&mut self, gl:&eframe::glow::Context, size:[u32;2]) {
+        if let Some(native)=&mut self.native {native.capture_crop_frame(gl,size);}
+    }
+
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         [0.0; 4]
     }
@@ -731,6 +754,11 @@ impl eframe::App for Shell {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let update_start=Instant::now();
+        #[cfg(all(windows,feature="sdk-js"))]
+        if self.app.take_plugin_trial_switch(){
+            let arg=if daozai::model::plugin_trial(){"--leave-plugin-trial"}else{"--plugin-trial"};
+            if !self.restart_with_args(&[arg]){self.app.say(daozai::tr!("无法重启，请重试","Cannot restart, try again"));}
+        }
         #[cfg(all(windows, feature = "sdk-js"))]
         {
             let (enabled, options, actions) = self.app.christmas_frame_request();
@@ -984,6 +1012,7 @@ impl eframe::App for Shell {
             if let Some(rx)=&self.incoming {
                 rx.taskbar_settings(&self.app.settings);
                 while let Ok(event)=rx.try_recv(){match event {
+                    daozai::system::Incoming::Listening=>{},
                     daozai::system::Incoming::Revoked=>{self.app.settings.read_notifications=false;self.app.settings.save();},
                     daozai::system::Incoming::Status(s)=>self.app.listener_status=s,
                     daozai::system::Incoming::Removed(unread)=>self.app.discard_unread(unread),
@@ -1167,6 +1196,10 @@ impl eframe::App for Shell {
         self.receivers=env.receivers;
         let Some(out) = out else { return };
         #[cfg(windows)]
+        if out.expanded || out.geometry_transitioning || out.editing || self.app.settings_open {
+            if let Some(monitor)=&self.resource_monitor{monitor.mark_busy();}
+        }
+        #[cfg(windows)]
         self.mcp.poll(&mut self.app, ctx, env.screen_locked);
         #[cfg(windows)]
         if !self.app.settings.dock.is_side() && self.next_horizontal_width(ctx.pixels_per_point()) != self.horizontal_width {
@@ -1247,13 +1280,16 @@ impl eframe::App for Shell {
                     result
                 });
                 let retry_full = shot.is_some() && result.is_none();
+                let layered_surface = native.layered_readback_surface().filter(|_| !retry_full && self.app.render_compat_running);
+                _frame.root_layered_only = layered_surface.is_some();
                 let startup_capture=(!hidden_now && native.waiting_for_first_layered_frame())
                     .then(||self.frame_at+self.interaction_interval);
                 // 若首张截图没产生回调，也继续尝试，直到正常交接或走轮廓回退。
                 if let Some(deadline)=startup_capture {schedule_repaint(ctx,deadline.saturating_duration_since(Instant::now()));}
                 // 动画刚停稳时也交付最后一帧，避免最终位置延迟到下一次闲置刷新。
                 let capture_transition=interactive_transition || (last_transition_frame && !hidden_now);
-                if !capture_transition {
+                // 细雨等动效在收起后仍逐帧更新。外框停稳就丢弃展开时的范围。
+                if !capture_transition || !out.geometry_transitioning {
                     self.layered_capture_bounds = egui::Rect::NOTHING;
                 }
                 let interactive=other_input || capture_transition || startup_capture.is_some() || out.plugin_action_changed;
@@ -1267,19 +1303,22 @@ impl eframe::App for Shell {
                     } else {daozai::layered::readback_delay(self.readback_at,now,interactive,out.repaint_after)};
                     match wait {
                         None=>{
-                            self.readback_at=Some(now);
+                            // 常驻动画沿用原采样时基，避免每一帧都加上唤醒和布局的耗时。
+                            let interval=daozai::layered::AMBIENT_READBACK.max(out.repaint_after);
+                            self.readback_at=Some(self.readback_at.filter(|_|layered_surface.is_some() && !interactive)
+                                .map_or(now,|last|paced_frame_start(last+interval,now,interval,false)));
                             let data=if let Some(deadline)=startup_capture {
                                 egui::UserData::new(eframe::InteractiveCapture { deadline, region: None })
-                            } else if capture_transition && self.app.render_compat_running {
-                                let region = native.layered_readback_surface().filter(|_| !retry_full).and_then(|surface| {
+                            } else if capture_transition && self.app.render_compat_running || layered_surface.is_some() {
+                                // 动画沿用过渡期并集；收起后每帧只取当前可见内容，旧裁区由分层窗口整体替换。
+                                let region = layered_surface.and_then(|surface| {
                                     self.layered_capture_bounds = self.layered_capture_bounds.union(ctx.paint_bounds()).union(out.region);
                                     daozai::layered::readback_region(surface, self.layered_capture_bounds, ctx.pixels_per_point())
                                 });
-                                egui::UserData::new(eframe::InteractiveCapture {
-                                    // 已取的帧在下个刷新周期交付，低频内容的取帧间隔单独控制。
-                                    deadline: self.frame_at + self.interaction_interval,
-                                    region,
-                                })
+                                let deadline = self.frame_at + self.interaction_interval;
+                                // 包括动画停稳的最后一帧。读回完成时机和低频内容的取帧间隔分开。
+                                schedule_repaint(ctx, deadline.saturating_duration_since(Instant::now()));
+                                egui::UserData::new(eframe::InteractiveCapture {deadline,region})
                             } else {Default::default()};
                             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(data));
                         }
@@ -1354,9 +1393,13 @@ impl eframe::App for Shell {
             match material.finish(ctx, window, &mut out, env.t, env.desktop_cursor, env.interaction_interval) {
                 Ok(delay) => {
                     self.app.material_capture_forced |= material.capture_ready();
+                    #[cfg(feature = "sdk-js")]
+                    if material.budget_recovered() { self.app.material_recovery.reset(); }
                     if let Some(delay) = delay { schedule_repaint(ctx, delay); }
                 }
                 Err(error) => {
+                    #[cfg(feature = "sdk-js")]
+                    let over_budget = material.over_budget();
                     self.material = None;
                     let active = self.app.material_active_id.take();
                     #[cfg(feature = "sdk-js")]
@@ -1364,12 +1407,24 @@ impl eframe::App for Shell {
                     #[cfg(not(feature = "sdk-js"))]
                     let installed = active.is_some();
                     #[cfg(feature = "sdk-js")]
+                    let pause = installed && over_budget && !self.app.material_preview_active();
+                    #[cfg(not(feature = "sdk-js"))]
+                    let pause = false;
+                    #[cfg(feature = "sdk-js")]
                     if active.is_some() {
                         self.material_source = None;
-                        self.material_failed = true;
+                        self.material_failed = !pause;
                     }
                     Self::restore_capture_preference(&mut self.app, self.native.as_mut());
-                    disable_material(&mut self.app, ctx, error, installed);
+                    if pause {
+                        #[cfg(feature = "sdk-js")]
+                        {
+                            ctx.request_repaint();
+                            self.app.pause_material(Instant::now(), &error);
+                        }
+                    } else {
+                        disable_material(&mut self.app, ctx, error, installed);
+                    }
                 }
             }
         }

@@ -1,5 +1,8 @@
 # 岛仔邮件 OAuth（Outlook）+ 快捷写信 方案
 
+> ⚠️ **已废弃（2027-01-02）：合并上游 v0.6.83 后，微软邮箱改用上游浏览器授权 + Microsoft Graph 收信（`src/mail_microsoft.rs` / `src/mail_graph.rs`），fork 的 `mail_oauth` 入口与设置项已移除。本文仅作历史方案记录。**
+
+
 > **实现状态（2026-12-29 更新）：A 路线已落地并已在本机完成授权。** 内置公共客户端 `mail_oauth::DEFAULT_CLIENT_ID` 已启用（不必去 Azure 注册应用），`mail-accounts.json` 中 Outlook 账号已启用，Windows 凭据管理器存有 `Daozai.Outlook` 令牌；`1bd70a5` 补齐了微软邮箱入口与续期不丢 refresh_token。下方「缺 client_id」等 2026-12-06 的待办描述为历史记录，仅作方案背景。
 >
 > | 部分 | 状态 |

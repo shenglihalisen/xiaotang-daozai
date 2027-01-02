@@ -98,6 +98,7 @@ impl Day {
     pub fn display_label(&self) -> &str {
         match self.label.as_str() {
             "今天" => crate::tr!("今天", "Today"),
+            "明天" => crate::tr!("明天", "Tomorrow"),
             "周一" => crate::tr!("周一", "Mon"),
             "周二" => crate::tr!("周二", "Tue"),
             "周三" => crate::tr!("周三", "Wed"),
@@ -161,6 +162,9 @@ pub struct Snapshot {
     /// 来自自动定位；多城市缓存据此区分「自动定位」与同名的指定城市。
     #[serde(default)]
     pub auto: bool,
+    /// 自动定位的地名语言，旧缓存中没有可靠的语言记录。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_english: Option<bool>,
     pub temp: f32,
     pub feels: Option<f32>,
     pub humidity: Option<u32>,
@@ -286,9 +290,17 @@ fn proxy_agent(proxy: Option<&str>) -> Option<ureq::Agent> {
     Some(http_agent_for(Some(ureq::Proxy::new(proxy?).ok()?)))
 }
 
-/// 按网络出口定位；国内常见出口能拿到中文城市名。
+/// 按网络出口定位；优先按界面语言返回地名。
 pub fn locate(agent: &ureq::Agent) -> Result<Position, String> {
-    locate_with_sources(agent,&[("https://ipwho.is/?lang=zh-CN",false),("https://free.freeipapi.com/api/v1/json",true)],network_proxy().as_deref())
+    locate_in_language(agent, crate::locale::is_english())
+}
+
+fn location_url(english: bool) -> &'static str {
+    if english { "https://ipwho.is/?lang=en" } else { "https://ipwho.is/?lang=zh-CN" }
+}
+
+fn locate_in_language(agent: &ureq::Agent, english: bool) -> Result<Position, String> {
+    locate_with_sources(agent,&[(location_url(english),false),("https://free.freeipapi.com/api/v1/json",true)],network_proxy().as_deref())
 }
 
 fn locate_with_sources(agent: &ureq::Agent, sources: &[(&str,bool)], proxy: Option<&str>) -> Result<Position,String> {
@@ -318,6 +330,23 @@ fn locate_with_sources(agent: &ureq::Agent, sources: &[(&str,bool)], proxy: Opti
     Err(last_error)
 }
 
+// 地名服务的中文结果可能混用简繁。只转换新请求返回的地名，保留用户已保存的城市。
+pub(crate) fn place_name(value: &str) -> String {
+    #[cfg(windows)]
+    if !crate::locale::is_english() && !value.is_ascii() {
+        use windows_sys::Win32::Globalization::{LCMapStringEx, LCMAP_SIMPLIFIED_CHINESE};
+        let input: Vec<_> = value.encode_utf16().collect();
+        let mut output = vec![0; input.len()];
+        let n = unsafe {
+            LCMapStringEx(windows_sys::core::w!("zh-CN"), LCMAP_SIMPLIFIED_CHINESE,
+                input.as_ptr(), input.len() as i32, output.as_mut_ptr(), output.len() as i32,
+                std::ptr::null(), std::ptr::null(), 0)
+        };
+        if n > 0 { return String::from_utf16_lossy(&output[..n as usize]); }
+    }
+    value.to_string()
+}
+
 fn parse_location(value: &Value, backup: bool) -> Result<Position,String> {
     if !backup && !value["success"].as_bool().unwrap_or(false) { return Err("自动定位失败，请在设置里填写城市".into()); }
     let lat = value["latitude"].as_f64().ok_or("定位结果缺少坐标")?;
@@ -326,8 +355,8 @@ fn parse_location(value: &Value, backup: bool) -> Result<Position,String> {
     let name=|key:&str|value[key].as_str().map(str::trim).filter(|s|!s.is_empty() && *s!="-");
     let label = fields.iter().find_map(|key|name(key));
     if backup && label.is_none() {return Err("定位结果缺少地区".into());}
-    let label=label.unwrap_or("当地").to_string();
-    let region=name(fields[1]).unwrap_or_default().to_string();
+    let label=place_name(label.unwrap_or(crate::tr!("当地","Local area")));
+    let region=place_name(name(fields[1]).unwrap_or_default());
     let position=Position { lat, lon, label, region };
     if !position.valid() {return Err("定位结果坐标无效".into());}
     Ok(position)
@@ -390,10 +419,10 @@ fn skip_feature(code: &str) -> bool {
 fn city_candidates(value: &Value) -> Vec<(Position, u64)> {
     value["results"].as_array().into_iter().flatten().filter_map(|item|{
         if skip_feature(item["feature_code"].as_str().unwrap_or_default()) {return None;}
-        let label=item["name"].as_str()?.trim().to_string();
+        let label=place_name(item["name"].as_str()?.trim());
         let mut areas=Vec::new();
         for key in ["admin2","admin1","country"] {
-            if let Some(area)=item[key].as_str().filter(|s|!s.is_empty() && *s!=label) {
+            if let Some(area)=item[key].as_str().map(place_name).filter(|s|!s.is_empty() && *s!=label) {
                 if !areas.contains(&area) {areas.push(area);}
             }
         }
@@ -418,12 +447,21 @@ fn rank_cities(name: &str, mut found: Vec<(Position, u64)>) -> Vec<Position> {
 
 /// 搜索多个同名地点，保留行政区供用户确认。
 pub fn search_cities(agent: &ureq::Agent, name: &str) -> Result<Vec<Position>, String> {
+    search_cities_in_language(agent, name, crate::locale::is_english())
+}
+
+fn geocoding_url(query: &str, english: bool) -> Result<url::Url, String> {
+    let mut url=url::Url::parse("https://geocoding-api.open-meteo.com/v1/search").map_err(|_|"定位服务地址无效")?;
+    url.query_pairs_mut().append_pair("name",query).append_pair("count","10").append_pair("language",if english {"en"} else {"zh"}).append_pair("format","json");
+    Ok(url)
+}
+
+fn search_cities_in_language(agent: &ureq::Agent, name: &str, english: bool) -> Result<Vec<Position>, String> {
     let name=name.trim();
     let mut found=Vec::new();
     let mut error=None;
     for query in city_queries(name) {
-        let mut url=url::Url::parse("https://geocoding-api.open-meteo.com/v1/search").map_err(|_|"定位服务地址无效")?;
-        url.query_pairs_mut().append_pair("name",&query).append_pair("count","10").append_pair("language","zh").append_pair("format","json");
+        let url=geocoding_url(&query,english)?;
         match get(agent,&url,"城市搜索") {
             Ok(value)=>found.extend(city_candidates(&value)),
             Err(message)=>error=Some(message),
@@ -451,10 +489,14 @@ pub fn fetch(agent: &ureq::Agent, city: &str) -> Result<Snapshot, String> {
 }
 
 fn fetch_at(agent: &ureq::Agent, city: &str, selected: Option<&Position>) -> Result<Snapshot, String> {
+    fetch_at_in_language(agent, city, selected, crate::locale::is_english())
+}
+
+fn fetch_at_in_language(agent: &ureq::Agent, city: &str, selected: Option<&Position>, english: bool) -> Result<Snapshot, String> {
     let city = city.trim();
-    let position = if city.is_empty() { locate(agent)? }
+    let position = if city.is_empty() { locate_in_language(agent, english)? }
         else if let Some(position)=selected.filter(|p|p.valid() && p.label==city) {position.clone()}
-        else { geocode(agent, city)? };
+        else { unique_city(search_cities_in_language(agent, city, english)?,city)? };
     fetch_forecast(agent, position)
 }
 
@@ -541,6 +583,7 @@ pub fn parse(place: &str, value: &Value) -> Result<Snapshot, String> {
         place: place.to_string(),
         position: None,
         auto: false,
+        auto_english: None,
         temp,
         feels: current["apparent_temperature"].as_f64().map(|n| n as f32),
         humidity: current["relative_humidity_2m"].as_u64().map(|n| n as u32),
@@ -572,6 +615,7 @@ pub struct CitySearch {
     pub results: Vec<Position>,
     pub error: Option<String>,
     query: String,
+    english: bool,
     changed_at: f64,
     requested: Option<String>,
     rx: Option<Receiver<(String,Result<Vec<Position>,String>)>>,
@@ -581,12 +625,16 @@ impl CitySearch {
     pub fn pending(&self) -> bool {self.error.is_none() && (self.rx.is_some() || self.requested.as_deref()!=Some(self.query.as_str()))}
 
     #[cfg(test)]
-    pub(crate) fn seed(&mut self, query: &str, results: Vec<Position>) {self.query=query.into();self.requested=Some(query.into());self.results=results;}
+    pub(crate) fn seed(&mut self, query: &str, results: Vec<Position>) {self.query=query.into();self.english=crate::locale::is_english();self.requested=Some(query.into());self.results=results;}
 
     pub fn retry(&mut self) {self.requested=None;self.error=None;}
 
     pub fn update(&mut self, query: &str, t: f64) {
         let query=query.trim();
+        let english=crate::locale::is_english();
+        if self.english!=english {
+            self.english=english;self.rx=None;self.requested=None;self.results.clear();self.error=None;self.changed_at=t;
+        }
         if query!=self.query {
             self.query=query.to_string();self.changed_at=t;self.requested=None;self.results.clear();self.error=None;
         }
@@ -603,7 +651,7 @@ impl CitySearch {
         if !cfg!(test) && self.rx.is_none() && self.requested.as_deref()!=Some(query) && query.chars().count()>=2 && t-self.changed_at>=0.45 {
             let query=query.to_string();self.requested=Some(query.clone());
             let (tx,rx)=mpsc::channel();self.rx=Some(rx);
-            std::thread::spawn(move||{let result=search_cities(&http_agent(),&query);let _=tx.send((query,result));});
+            std::thread::spawn(move||{let result=search_cities_in_language(&http_agent(),&query,english);let _=tx.send((query,result));});
         }
     }
 }
@@ -633,6 +681,8 @@ pub struct State {
     located: Option<(Position, i64)>,
     /// 定位时使用的代理；下次请求发现代理变化就重新定位，不增加常驻网络监听。
     location_proxy: Option<String>,
+    /// 自动定位缓存和上次请求使用的界面语言。
+    location_english: bool,
     /// 上一次请求使用的城市。
     last_city: Option<String>,
     last_position: Option<Position>,
@@ -713,6 +763,7 @@ impl State {
     /// 设置里的城市是否和上次请求不一致（首次启动也算）。
     pub fn city_changed(&self, city: &str) -> bool {
         self.last_city.as_deref()!=Some(city.trim()) || self.last_position.as_ref()!=self.position_for(city)
+            || (city.trim().is_empty() && self.location_english!=crate::locale::is_english())
     }
 
     fn position_for(&self, city: &str) -> Option<&Position> {self.active_position.as_ref().filter(|p|!city.trim().is_empty() && p.label==city.trim())}
@@ -737,8 +788,10 @@ impl State {
     }
 
     fn cached_location(&mut self, city: &str, now: i64, proxy: Option<&str>, manual: bool) -> Option<Position> {
-        if self.location_proxy.as_deref()!=proxy || manual && city.is_empty() {self.forget_location();}
+        let english=crate::locale::is_english();
+        if self.location_proxy.as_deref()!=proxy || self.location_english!=english || manual && city.is_empty() {self.forget_location();}
         self.location_proxy=proxy.map(str::to_owned);
+        self.location_english=english;
         self.located.as_ref().filter(|(p,at)|city.is_empty() && p.valid() && (0..LOCATE_TTL).contains(&now.saturating_sub(*at))).map(|(p,_)|p.clone())
     }
 
@@ -763,6 +816,7 @@ impl State {
         let now=chrono::Utc::now().timestamp();
         let proxy=network_proxy();
         let located=self.cached_location(&city,now,proxy.as_deref(),manual);
+        let english=self.location_english;
         let (tx, rx) = mpsc::channel();
         let fresh_location=city.is_empty() && located.is_none();
         self.rx = Some((rx,fresh_location));
@@ -772,7 +826,7 @@ impl State {
             let agent = http_agent();
             let _ = tx.send(match located {
                 Some(located) => fetch_forecast(&agent, located),
-                None => fetch_at(&agent, &city, position.as_ref()),
+                None => fetch_at_in_language(&agent, &city, position.as_ref(), english),
             });
         });
         true
@@ -791,6 +845,7 @@ impl State {
                 match result {
                     Ok(mut snapshot) => {
                         snapshot.auto=city.trim().is_empty();
+                        snapshot.auto_english=snapshot.auto.then_some(self.location_english);
                         // 同一城市只留最新一份，新数据放最前；超出上限时丢掉最旧的。
                         let key=snapshot.clone();
                         self.cached.retain(|s|!(s.auto==key.auto && (key.auto || s.position==key.position)));
@@ -824,7 +879,9 @@ impl State {
 }
 
 fn cache_matches(snapshot: &Snapshot, city: &str, position: Option<&Position>) -> bool {
-    if city.trim().is_empty() {return snapshot.auto;}
+    if city.trim().is_empty() {
+        return snapshot.auto && snapshot.auto_english == Some(crate::locale::is_english());
+    }
     !snapshot.auto && position.is_some_and(|p|p.valid() && p.label==city.trim() && snapshot.position.as_ref()==Some(p))
 }
 
@@ -832,6 +889,86 @@ fn cache_matches(snapshot: &Snapshot, city: &str, position: Option<&Position>) -
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn weather_day_labels_follow_ui_language() {
+        let day=Day{label:day_label(1,"2026-12-31"),..Default::default()};
+        crate::locale::set(crate::locale::Language::English);
+        assert_eq!(day.display_label(),"Tomorrow");
+        crate::locale::set(crate::locale::Language::Chinese);
+        assert_eq!(day.display_label(),"明天");
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn weather_new_locations_use_simplified_names_only_in_chinese() {
+        let data=serde_json::json!({"results":[{"name":"倫敦","admin1":"英格蘭","latitude":51.51,"longitude":-0.13}]});
+        crate::locale::set(crate::locale::Language::Chinese);
+        let p=city_candidates(&data).remove(0).0;
+        assert_eq!((&*p.label,&*p.region),("伦敦","英格兰"));
+        let auto=parse_location(&serde_json::json!({"city":"重慶","latitude":29.5,"longitude":106.5,"success":true}),false).unwrap();
+        assert_eq!(auto.label,"重庆");
+        crate::locale::set(crate::locale::Language::English);
+        assert_eq!(city_candidates(&data)[0].0.label,"倫敦");
+    }
+
+    #[test]
+    fn weather_location_requests_follow_ui_language() {
+        for (english,ip_lang,city_lang) in [(false,"zh-CN","zh"),(true,"en","en")] {
+            let ip=url::Url::parse(location_url(english)).unwrap();
+            assert!(ip.query_pairs().any(|(key,value)|key=="lang" && value==ip_lang));
+            let city=geocoding_url("London",english).unwrap();
+            assert!(city.query_pairs().any(|(key,value)|key=="language" && value==city_lang));
+            assert!(city.query_pairs().any(|(key,value)|key=="name" && value=="London"));
+        }
+    }
+
+    #[test]
+    fn weather_auto_snapshot_keeps_its_language_across_manual_refresh_and_restart() {
+        use crate::locale::{set, Language};
+        set(Language::Chinese);
+        let (tx, rx) = mpsc::channel();
+        let mut state = State { last_city: Some(String::new()), rx: Some((rx, true)), ..Default::default() };
+        tx.send(Ok(Snapshot { place: "伦敦".into(), at: 1000, ..Default::default() })).unwrap();
+        assert!(state.poll("", true));
+        let bytes = serde_json::to_vec(&state.cached).unwrap();
+        state.cached = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(state.cached_for("", None).unwrap().place, "伦敦");
+
+        set(Language::English);
+        let paris = Position { label: "Paris".into(), lat: 48.85, lon: 2.35, region: "France".into() };
+        state.cached.push(Snapshot { position: Some(paris.clone()), at: 1010, ..Default::default() });
+        state.switch("Paris", Some(paris.clone()), 1020);
+        state.cached_location("Paris", 1020, None, true);
+        assert_eq!(state.snapshot.as_ref().unwrap().position.as_ref(), Some(&paris));
+        state.switch("", None, 1040);
+        assert!(state.snapshot.is_none());
+        assert!(state.should_refresh("", 200.0, 1040, true));
+        assert!(!cache_matches(&Snapshot { auto: true, ..Default::default() }, "", None));
+        set(Language::Chinese);
+        assert!(state.cached_for("", None).is_some());
+    }
+
+    #[test]
+    fn weather_language_change_invalidates_location_and_search_cache() {
+        let position=Position{lat:51.5,lon:-0.12,label:"伦敦".into(),region:String::new()};
+        let mut state=State{last_city:Some(String::new()),located:Some((position.clone(),1000)),..Default::default()};
+        state.cities.seed("London",vec![position.clone()]);
+        assert_eq!(state.cached_location("",1100,None,false),Some(position));
+        assert!(!state.city_changed(""));
+        crate::locale::set(crate::locale::Language::English);
+        assert!(state.city_changed(""));
+        let (tx,rx)=mpsc::channel();
+        state.rx=Some((rx,true));state.loading=true;
+        tx.send(Ok(Snapshot{place:"伦敦".into(),at:1100,..Default::default()})).unwrap();
+        assert!(state.poll("",true));
+        assert!(state.snapshot.is_none());
+        assert!(state.cached_location("",1100,None,false).is_none());
+        state.cities.update("London",1.0);
+        assert!(state.cities.results.is_empty());
+        assert!(state.cities.pending());
+        crate::locale::set(crate::locale::Language::Chinese);
+    }
 
     fn local_weather_server(status: u16, body: &str) -> (url::Url,impl FnOnce()->bool) {
         use std::io::Write;

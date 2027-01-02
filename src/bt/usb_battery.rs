@@ -13,6 +13,8 @@ use std::{
 
 const MAX_READS: usize = 4;
 const POLL_INTERVAL: Duration = Duration::from_secs(60);
+// CompX 的 0x4A 会重置键盘的休眠计时。即使鼠标一直在动，也留足两分钟休眠的余量。
+const COMPX_KEYBOARD_INTERVAL: Duration = Duration::from_secs(150);
 const RETRY_INTERVAL: Duration = Duration::from_secs(20);
 
 type Read = fn(&str, BatteryProtocol, bool) -> usb_battery_protocols::NativeRead;
@@ -20,6 +22,7 @@ type Read = fn(&str, BatteryProtocol, bool) -> usb_battery_protocols::NativeRead
 #[derive(Default)]
 struct TargetUpdate {
     reading: Option<BatteryReading>,
+    paired_keyboard: Option<BatteryReading>,
     device_name: Option<&'static str>,
     ambiguous: bool,
 }
@@ -62,21 +65,38 @@ impl Drop for ReadSlot {
 fn native_icon_kind(protocol: BatteryProtocol, id: &str) -> Option<DeviceKind> {
     use BatteryProtocol::*;
     match protocol {
-        CompXKeyboard | VgnV98Pro => Some(DeviceKind::Keyboard),
-        Haute4ds => Some(DeviceKind::Gamepad),
+        CompXKeyboard | VgnV98Pro | Fa70Windows | MchoseK87V3 => Some(DeviceKind::Keyboard),
+        Haute4ds | BeitongKp40e => Some(DeviceKind::Gamepad),
         InphicIn10 | InphicOm6239 | EndgameXm2we | MouseFeature83 | Vaxee4k | MchoseM7Ultra | MchoseA5ProMax
-        | AlienwareAw610m => {
+        | AlienwareAw610m | RapooVt9MaxV2 | AulaSc580 | AulaL9 | MachenikeM721 | AresonFa7c => {
             Some(DeviceKind::Mouse)
         }
-        HyperXCloudIiCore | HyperXCloudIiiS | HyperXCloudAlpha2 | SteelSeriesNova7 | SteelSeriesNovaElite => {
+        HyperXCloudIiCore | HyperXCloudIiiS | HyperXCloudAlpha2 | SteelSeriesNova7 | SteelSeriesNovaElite | IkfV11 | ZhuAudioZg4 => {
             Some(DeviceKind::Headphones)
         }
         CompX => match id.strip_prefix("usb:USB\\")?.split_once('\\')?.0 {
-            "VID_373B&PID_11D9" | "VID_373B&PID_1278" => Some(DeviceKind::Mouse),
+            "VID_373B&PID_11D9" | "VID_373B&PID_1278" | "VID_373B&PID_1067" => Some(DeviceKind::Mouse),
             _ => None,
         },
-        LogitechHidpp20 => None,
+        LogitechHidpp20 | RogOmni => None,
     }
+}
+
+// C53F 也被航世键盘使用。罗技的完整厂商接口组合来自 #267 的 G304 反馈。
+fn lightspeed_c53f(name: &str, usages: &[(Option<u8>, u16, u16)]) -> bool {
+    !name.contains("HW098SC-2") && usages.contains(&(Some(1), 0xffbc, 0x88))
+        && [1, 2, 4].iter().all(|&u| usages.contains(&(Some(2), 0xff00, u)))
+}
+
+pub(super) fn fa7c_supported(product: &str, usages: &[(Option<u8>, u16, u16)], enhanced: bool) -> bool {
+    // FA7C 多型号共用。未标出型号的设备优先保留已启用的增强组件。
+    (super::receivers::aj199_product(product) || (!enhanced && product == "2.4g wireless receiver"))
+        && [(0xff01, 0), (0xff02, 2), (0xff03, 0), (0xff04, 2)].iter()
+            .all(|&(page, usage)| usages.contains(&(Some(1), page, usage)))
+}
+
+fn sc580_interface(usages: &[(Option<u8>, u16, u16)]) -> bool {
+    usages.contains(&(Some(2), 0xff02, 0)) && !usages.iter().any(|&(_, p, u)| (p, u) == (0xff01, 0x10))
 }
 
 struct Target {
@@ -85,6 +105,7 @@ struct Target {
     match_started: Option<Instant>,
     task: Option<Receiver<TargetUpdate>>,
     reading: Option<BatteryReading>,
+    paired_keyboard: Option<BatteryReading>,
     device_name: Option<&'static str>,
     receiver_label: Option<(String, Option<DeviceKind>)>,
 }
@@ -97,6 +118,7 @@ impl Target {
             match_started: None,
             task: None,
             reading: None,
+            paired_keyboard: None,
             device_name: None,
             receiver_label: None,
         }
@@ -110,6 +132,14 @@ impl Target {
             });
     }
 
+    fn defer_idle_keyboard(&mut self, now: Instant, idle_seconds: fn() -> f64) -> bool {
+        if !matches!(self.protocol, BatteryProtocol::CompXKeyboard | BatteryProtocol::MchoseK87V3) || self.match_started.is_some() || idle_seconds() < 30.0 {
+            return false;
+        }
+        self.next_read = now + RETRY_INTERVAL;
+        true
+    }
+
     fn collect(&mut self, now: Instant) {
         let Some(task) = &self.task else { return };
         let result = match task.try_recv() {
@@ -118,17 +148,28 @@ impl Target {
             Err(TryRecvError::Disconnected) => TargetUpdate::default(),
         };
         self.task = None;
-        let fresh = result.reading.as_ref().is_some_and(|r| {
+        let fresh = result.reading.iter().chain(&result.paired_keyboard).any(|r| {
             self.match_started.is_none_or(|start| r.observed >= start)
         });
-        if fresh {
+        if result.paired_keyboard.is_some() {
+            self.paired_keyboard = result.paired_keyboard;
+        }
+        // 系统属性可能一直不存在，仅在用户主动适配时短暂重试。
+        let windows_level = self.protocol == BatteryProtocol::Fa70Windows;
+        if fresh || windows_level && self.match_started.is_none() {
             self.match_started = None;
-            self.next_read = now + POLL_INTERVAL;
+            self.next_read = now + if matches!(self.protocol, BatteryProtocol::CompXKeyboard | BatteryProtocol::MchoseK87V3) {
+                COMPX_KEYBOARD_INTERVAL
+            } else {
+                POLL_INTERVAL
+            };
         } else {
             self.retry(now);
         }
-        // 单次漏读沿用原始时间，poll 仍按 FRESH_FOR 过期。换设备时不能沿用旧值。
-        if result.ambiguous || result.reading.is_some() || result.device_name.is_some() && result.device_name != self.device_name {
+        // 普通漏读按 FRESH_FOR 过期，系统属性消失、冲突或换设备时立即清除。
+        if windows_level || result.ambiguous || result.reading.is_some()
+            || result.device_name.is_some() && result.device_name != self.device_name
+        {
             self.reading = result.reading;
         }
         if result.ambiguous || result.device_name.is_some() {
@@ -167,11 +208,39 @@ impl Poller {
             else {
                 continue;
             };
-            let protocol = if hardware == "VID_054C&PID_0CE6" {
+            let protocol = if hardware == "VID_0B05&PID_1ACE" {
+                // 已启用的增强组件能识别配对型号，保留既有设备标识和常驻选择。
+                (!enhancement_available).then_some(BatteryProtocol::RogOmni)
+            } else if hardware == "VID_054C&PID_0CE6" {
                 // 枚举已校验过该物理实例是 Haute 4DS，原装有线手柄不会进入此处。
                 Some(BatteryProtocol::Haute4ds)
+            } else if hardware == "VID_20BC&PID_5195" {
+                Some(BatteryProtocol::BeitongKp40e)
+            } else if hardware == "VID_24AE&PID_1473" {
+                Some(BatteryProtocol::RapooVt9MaxV2)
+            } else if hardware == "VID_38A6&PID_28FD" {
+                Some(BatteryProtocol::AulaL9)
+            } else if hardware == "VID_25A7&PID_FA7C" {
+                let product = device.id.strip_prefix("usb:").and_then(super::receivers::usb_product_name);
+                product.filter(|p| fa7c_supported(&p.trim().to_ascii_lowercase(),
+                    &super::usb_hid::interface_usages(&device.id), enhancement_available))
+                    .map(|_| BatteryProtocol::AresonFa7c)
+            } else if hardware == "VID_1A2C&PID_8FFF" {
+                (device.name == super::receivers::M721_RECEIVER).then_some(BatteryProtocol::MachenikeM721)
+            } else if hardware == "VID_38B1&PID_3419" {
+                Some(BatteryProtocol::IkfV11)
+            } else if hardware == "VID_3654&PID_5055" {
+                (device.name == super::receivers::ZG4_RECEIVER).then_some(BatteryProtocol::ZhuAudioZg4)
+            } else if hardware == "VID_3837&PID_1015" {
+                (device.name == super::receivers::K87_RECEIVER).then_some(BatteryProtocol::MchoseK87V3)
+            } else if hardware == "VID_089D&PID_062F" {
+                sc580_interface(&super::usb_hid::interface_usages(&device.id)).then_some(BatteryProtocol::AulaSc580)
+            } else if hardware == "VID_046D&PID_C53F" {
+                lightspeed_c53f(&device.name, &super::usb_hid::interface_usages(&device.id)).then_some(BatteryProtocol::LogitechHidpp20)
             } else if hardware == "VID_320F&PID_5088" && device.name == super::receivers::V98_PRO_RECEIVER {
                 Some(BatteryProtocol::VgnV98Pro)
+            } else if hardware == "VID_25A7&PID_FA70" && device.receiver_icon_kind == Some(DeviceKind::Keyboard) {
+                Some(BatteryProtocol::Fa70Windows)
             } else {
                 builtin_receivers()
                     .battery_protocol(hardware)
@@ -215,6 +284,42 @@ impl Poller {
         }
     }
 
+    // 查询、重插检测和增强组件仍按物理设备协调，最后才拆成两个独立的显示身份。
+    pub(super) fn expand_pairs(&self, devices: &[Device], now: Instant) -> Option<Vec<Device>> {
+        if !self.targets.values().any(|t| t.protocol == BatteryProtocol::RogOmni) {
+            return None;
+        }
+        let mut rows = Vec::with_capacity(devices.len() + 1);
+        for device in devices {
+            let Some(target) = self.targets.get(&device.id).filter(|t| t.protocol == BatteryProtocol::RogOmni) else {
+                rows.push(device.clone());
+                continue;
+            };
+            let keyboard = target.paired_keyboard.as_ref()
+                .filter(|r| now.saturating_duration_since(r.observed) <= FRESH_FOR);
+            if device.reading.is_some() {
+                rows.push(Device {
+                    name: crate::tr!("ROG Omni 鼠标", "ROG Omni mouse").into(),
+                    receiver_icon_kind: Some(DeviceKind::Mouse),
+                    ..device.clone()
+                });
+            } else if keyboard.is_none() {
+                rows.push(device.clone());
+            }
+            if let Some(reading) = keyboard {
+                rows.push(Device {
+                    id: format!("{}#keyboard", device.id),
+                    name: crate::tr!("ROG Omni 键盘", "ROG Omni keyboard").into(),
+                    receiver_icon_kind: Some(DeviceKind::Keyboard),
+                    battery: Some(reading.percent),
+                    reading: Some(reading.clone()),
+                    ..device.clone()
+                });
+            }
+        }
+        Some(rows)
+    }
+
     pub(super) fn poll(
         &mut self,
         devices: &mut [Device],
@@ -244,29 +349,29 @@ impl Poller {
                     .receiver_icon_kind
                     .or_else(|| native_icon_kind(target.protocol, &device.id));
                 if target.task.is_none() && now >= target.next_read && !blocked(&device.id) {
+                    if target.defer_idle_keyboard(now, crate::system::idle_seconds) {
+                        continue;
+                    }
                     let Some(slot) = ReadSlot::acquire(&device.id) else {
                         continue;
                     };
                     let (tx, rx) = mpsc::channel();
                     let (protocol, read) = (target.protocol, self.read);
-                    let identify = device.reading.is_none() && device.id.starts_with(r"usb:USB\VID_046D&PID_C54D\");
+                    let identify = device.reading.is_none() && protocol == BatteryProtocol::LogitechHidpp20
+                        && matches!(device.id.split('\\').nth(1), Some("VID_046D&PID_C54D" | "VID_046D&PID_C539" | "VID_046D&PID_C53F"));
                     let worker = thread::Builder::new()
                         .name("daozai-usb-battery".into())
                         .spawn(move || {
                             let result = read(&slot.0, protocol, identify);
-                            let reading = result
-                                .battery
-                                .filter(|(percent, _)| *percent <= 100)
-                                .map(|(percent, charging)| {
-                                    BatteryReading::new(
-                                        percent,
-                                        BatterySource::UsbReceiver,
-                                        Instant::now(),
-                                        charging,
-                                    )
-                                });
+                            let observed = Instant::now();
+                            let reading = |(percent, charging)| (percent <= 100).then(|| {
+                                let mut sample = BatteryReading::new(percent, BatterySource::UsbReceiver, observed, charging);
+                                sample.approximate = result.approximate;
+                                sample
+                            });
                             let _ = tx.send(TargetUpdate {
-                                reading,
+                                reading: result.battery.and_then(reading),
+                                paired_keyboard: result.paired_keyboard.and_then(reading),
                                 device_name: result.device_name,
                                 ambiguous: result.ambiguous,
                             });
@@ -315,6 +420,65 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fa70_uses_only_its_own_windows_reading_and_clears_missing_levels() {
+        let now = Instant::now();
+        let mut devices = [("FA70", DeviceKind::Keyboard), ("FA70&MI_00", DeviceKind::Keyboard),
+            ("FA70", DeviceKind::Mouse), ("FA71", DeviceKind::Keyboard)]
+            .map(|(pid, kind)| Device {
+                id: format!(r"usb:USB\VID_25A7&PID_{pid}\{kind:?}"),
+                kind: DeviceKind::Receiver24G,
+                receiver_icon_kind: Some(kind),
+                ..Default::default()
+            });
+        let mut poller = Poller::new();
+        poller.sync(&devices, None, now, true);
+        assert_eq!(poller.target_ids().count(), 1);
+        assert_eq!(poller.protocol(&devices[0].id), Some(BatteryProtocol::Fa70Windows));
+        for level in [Some(0), Some(85), None] {
+            let (tx, rx) = mpsc::channel();
+            poller.targets.get_mut(&devices[0].id).unwrap().task = Some(rx);
+            let reading = level.map(|v| BatteryReading::new(v, BatterySource::UsbReceiver, now, None));
+            tx.send(TargetUpdate { reading, ..Default::default() }).unwrap();
+            poller.poll(&mut devices, now, |_| true);
+            assert_eq!(devices[0].battery, level);
+            assert_eq!(poller.targets[&devices[0].id].next_read, now + POLL_INTERVAL);
+            assert!(devices[1..].iter().all(|device| device.reading.is_none()));
+        }
+    }
+
+    #[test]
+    fn rog_omni_pair_expires_independently_and_is_cleared_on_replug() {
+        let id = r"usb:USB\VID_0B05&PID_1ACE\TEST";
+        let mut devices = vec![Device { id: id.into(), kind: DeviceKind::Receiver24G, ..Default::default() }];
+        let now = Instant::now();
+        let later = now + Duration::from_secs(1);
+        let mut poller = Poller::new();
+        poller.sync(&devices, None, now, true);
+        assert_eq!(poller.protocol(id), None);
+        poller.sync(&devices, None, now, false);
+        assert_eq!(poller.protocol(id), Some(BatteryProtocol::RogOmni));
+        let (tx, rx) = mpsc::channel();
+        poller.targets.get_mut(id).unwrap().task = Some(rx);
+        tx.send(TargetUpdate {
+            reading: Some(BatteryReading::new(77, BatterySource::UsbReceiver, now, Some(false))),
+            paired_keyboard: Some(BatteryReading::new(78, BatterySource::UsbReceiver, later, Some(true))),
+            ..Default::default()
+        }).unwrap();
+        poller.poll(&mut devices, later, |_| true);
+        let pair = poller.expand_pairs(&devices, later).unwrap();
+        assert_eq!(pair.len(), 2);
+        assert_eq!((pair[0].icon_kind(), pair[0].battery), (DeviceKind::Mouse, Some(77)));
+        assert_eq!((pair[1].icon_kind(), pair[1].battery), (DeviceKind::Keyboard, Some(78)));
+        assert_ne!(pair[0].id, pair[1].id);
+        poller.poll(&mut devices, later + FRESH_FOR, |_| true);
+        assert_eq!(poller.expand_pairs(&devices, later + FRESH_FOR).unwrap(), pair[1..]);
+        poller.invalidate(id);
+        poller.poll(&mut devices, later, |_| true);
+        assert_eq!(poller.expand_pairs(&devices, later).unwrap(), devices);
+        assert_eq!(devices[0].battery, None);
+    }
+
+    #[test]
     fn lightspeed_only_queries_listed_receivers_with_unambiguous_ids() {
         let mut poller = Poller::new();
         let devices: Vec<_> = ["C539", "C53D", "C541", "C545", "C547", "C54D", "C53F", "C543", "C548"]
@@ -330,6 +494,36 @@ mod tests {
         for device in &devices[6..] {
             assert_eq!(poller.protocol(&device.id), None, "{}", device.id);
         }
+    }
+
+    #[test]
+    fn fa7c_requires_a_known_product_and_all_four_vendor_collections() {
+        let signature = [(Some(1), 0xff01, 0), (Some(1), 0xff02, 2),
+                         (Some(1), 0xff03, 0), (Some(1), 0xff04, 2)];
+        assert!(fa7c_supported("ajazz aj199", &signature, true));
+        assert!(fa7c_supported("aj199", &signature, false));
+        assert!(fa7c_supported("2.4g wireless receiver", &signature, false));
+        assert!(!fa7c_supported("2.4g wireless receiver", &signature, true));
+        assert!(!fa7c_supported("vgn f1", &signature, false));
+        assert!(!fa7c_supported("aj199 pro", &signature, false));
+        assert!(!fa7c_supported("", &signature, false));
+        for i in 0..4 {
+            let mut wrong = signature;
+            wrong[i].0 = Some(0);
+            assert!(!fa7c_supported("aj199", &wrong, false));
+        }
+    }
+
+    #[test]
+    fn c53f_and_sc580_require_their_own_vendor_collections() {
+        let signature = [(Some(1), 0xffbc, 0x88), (Some(2), 0xff00, 1),
+            (Some(2), 0xff00, 2), (Some(2), 0xff00, 4)];
+        assert!(lightspeed_c53f("USB Receiver", &signature));
+        assert!(!lightspeed_c53f("航世 HW098SC-2 2.4G 接收器", &signature));
+        assert!(!lightspeed_c53f("USB Receiver", &signature[1..]));
+        assert!(!lightspeed_c53f("USB Receiver", &[(Some(0), 1, 6)]));
+        assert!(sc580_interface(&[(Some(2), 0xff02, 0)]));
+        assert!(!sc580_interface(&[(Some(1), 0xff01, 0x10)]));
     }
 
     #[test]
@@ -405,16 +599,53 @@ mod tests {
     }
 
     #[test]
+    fn compx_keyboard_poll_leaves_room_for_sleep_even_with_mouse_activity() {
+        let now = Instant::now();
+        let mut target = Target::new(BatteryProtocol::CompXKeyboard, now);
+        let (tx, rx) = mpsc::channel();
+        target.task = Some(rx);
+        tx.send(TargetUpdate {
+            reading: Some(BatteryReading::new(68, BatterySource::UsbReceiver, now, Some(false))),
+            ..Default::default()
+        }).unwrap();
+        target.collect(now);
+        assert!(target.next_read > now + Duration::from_secs(130));
+        assert!(target.next_read < now + FRESH_FOR);
+        let due = target.next_read;
+        assert!(target.defer_idle_keyboard(due, || 30.0));
+        assert_eq!(target.next_read, due + RETRY_INTERVAL);
+        assert!(!target.defer_idle_keyboard(target.next_read, || 0.5));
+        target.match_started = Some(due);
+        assert!(!target.defer_idle_keyboard(due, || 45.0));
+        assert!(!Target::new(BatteryProtocol::CompX, now).defer_idle_keyboard(due, || 60.0));
+        assert_eq!(target.reading.unwrap().observed, now);
+    }
+
+    #[test]
+    fn kp40e_only_routes_the_confirmed_receiver_to_native_battery() {
+        let devices = ["5195", "5194", "5195&MI_01"].map(|pid| Device {
+            id: format!(r"usb:USB\VID_20BC&PID_{pid}\TEST"), ..Default::default()
+        });
+        let mut poller = Poller::new();
+        poller.sync(&devices, None, Instant::now(), true);
+        assert_eq!(poller.target_ids().collect::<Vec<_>>(), [devices[0].id.as_str()]);
+        let protocol = poller.protocol(&devices[0].id).unwrap();
+        assert_eq!(native_icon_kind(protocol, &devices[0].id), Some(DeviceKind::Gamepad));
+        assert!(builtin_receivers().receiver_name("VID_20BC&PID_5195").is_some());
+    }
+
+    #[test]
     fn smart_match_retries_every_native_protocol_until_a_fresh_level() {
         use BatteryProtocol::*;
         let start = Instant::now();
         let retry = start + Duration::from_secs(3);
         let end = start + super::super::MATCH_WINDOW;
         let mut poller = Poller::new();
-        for protocol in [CompX, CompXKeyboard, VgnV98Pro, InphicIn10, InphicOm6239,
+        for protocol in [CompX, CompXKeyboard, VgnV98Pro, Fa70Windows, InphicIn10, InphicOm6239,
             LogitechHidpp20, EndgameXm2we, HyperXCloudIiCore, HyperXCloudIiiS,
             HyperXCloudAlpha2, SteelSeriesNova7, SteelSeriesNovaElite, MouseFeature83,
-            Vaxee4k, MchoseM7Ultra, MchoseA5ProMax, Haute4ds, AlienwareAw610m] {
+            Vaxee4k, MchoseM7Ultra, MchoseA5ProMax, Haute4ds, BeitongKp40e, AlienwareAw610m,
+            RapooVt9MaxV2, AulaSc580, AulaL9, MachenikeM721, IkfV11, ZhuAudioZg4, MchoseK87V3, RogOmni] {
             poller.targets.insert(format!("{protocol:?}"), Target::new(protocol, start));
         }
         let complete = |target: &mut Target, now, reading| {
@@ -432,7 +663,13 @@ mod tests {
             assert!(target.next_read < end);
             let fresh = BatteryReading::new(0, BatterySource::UsbReceiver, retry, None);
             complete(target, retry, Some(fresh));
-            assert_eq!(target.next_read, retry + POLL_INTERVAL);
+            let interval = if matches!(target.protocol, CompXKeyboard | MchoseK87V3) { COMPX_KEYBOARD_INTERVAL } else { POLL_INTERVAL };
+            assert_eq!(target.next_read, retry + interval);
+            if target.protocol == MchoseK87V3 {
+                assert!(target.defer_idle_keyboard(retry + interval, || 30.0));
+                target.match_started = Some(retry + interval);
+                assert!(!target.defer_idle_keyboard(retry + interval, || 30.0));
+            }
         }
         poller.refresh(retry);
         poller.invalidate("CompXKeyboard");

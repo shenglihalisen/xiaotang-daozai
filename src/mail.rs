@@ -18,8 +18,15 @@ pub(crate) mod mail_proxy;
 #[path="mail_proxy_routing_tests.rs"]
 mod proxy_routing_tests;
 
+#[cfg(windows)]
+#[path="mail_microsoft.rs"]
+pub(crate) mod microsoft;
+#[cfg(windows)]
+#[path="mail_graph.rs"]
+pub(crate) mod graph;
+
 pub const SERVICE: &str = "Daozai.Mail";
-pub const MICROSOFT_UNSUPPORTED: &str = "Outlook、Hotmail、Live 和 Microsoft 365 云邮箱需要 OAuth 授权。请在上方「Outlook / Microsoft」里填应用 ID，再用 Microsoft 账号登录；密码直连不可用。";
+pub const MICROSOFT_LOGIN_HINT: &str = "请在邮箱服务中选择 Outlook / Hotmail，使用 Microsoft 登录。支持个人账号和 Microsoft 365 云邮箱，无需填写邮箱密码。";
 
 // ---------------------------------------------------------------- 邮箱类型
 
@@ -106,9 +113,9 @@ impl Provider {
         match self {
             Provider::Microsoft => {
                 if crate::locale::is_english() {
-                    "Outlook, Hotmail, Live, and cloud Microsoft 365 accounts require OAuth. Fill in the application ID under Outlook / Microsoft above and sign in with your Microsoft account; password sign-in is not supported."
+                    "Choose Outlook / Hotmail and sign in with Microsoft for personal or Microsoft 365 cloud mailboxes."
                 } else {
-                    MICROSOFT_UNSUPPORTED
+                    MICROSOFT_LOGIN_HINT
                 }
             }
             Provider::Custom => crate::tr!("向学校或单位管理员确认 IMAP 主机、TLS 端口及用户名。仅支持连接即加密的 IMAP over TLS（通常 993）与 LOGIN/应用专用密码。严格校验证书；不支持明文、STARTTLS、OAuth2 或网页登录/SSO。修改服务器或用户名必须重新输入该目标的授权码。", "Ask your administrator for the IMAP host, TLS port, and username. Daozai requires IMAP over TLS from the start of the connection (usually on port 993) and uses LOGIN with an app password. Daozai validates server certificates. Plaintext, STARTTLS, OAuth2, web sign-in, and SSO are unsupported. Enter a new app password when you change the server or username."),
@@ -128,7 +135,7 @@ impl Provider {
             Provider::Exmail => (crate::tr!("打开腾讯企业邮网页版", "Open Tencent Exmail"), "https://exmail.qq.com/"),
             Provider::ICloud => (crate::tr!("打开 Apple 账户", "Open Apple Account"), "https://account.apple.com/"),
             Provider::Gmail => (crate::tr!("打开应用专用密码", "Open App Passwords"), "https://myaccount.google.com/apppasswords"),
-            Provider::Microsoft => (crate::tr!("打开 Outlook 网页版", "Open Outlook on the Web"), "https://outlook.live.com/mail/"),
+            Provider::Microsoft => (crate::tr!("打开微软应用注册", "Open Microsoft app registrations"), "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade"),
             Provider::Custom => ("", ""),
         }
     }
@@ -185,16 +192,6 @@ impl Account {
         }
     }
 
-    /// 这个账号是不是走 OAuth：Microsoft + 在设置里的 OAuth 名单里。
-    /// 放在 `Account` 上而不是 `net` 里，因为 `endpoint()` 也要用它判断。
-    pub fn oauth_account(&self) -> bool {
-        self.provider == Provider::Microsoft
-            && crate::model::Settings::load()
-                .outlook_oauth_accounts
-                .iter()
-                .any(|email| email.eq_ignore_ascii_case(&self.email))
-    }
-
     pub(crate) fn requires_microsoft_oauth(&self)->bool {
         self.provider==Provider::Microsoft
             || self.personal_microsoft_address()
@@ -205,13 +202,7 @@ impl Account {
     }
 
     pub fn endpoint(&self)->Result<(String,u16,String),String>{
-        // 微软账号只支持 OAuth：**已授权**的照常连 outlook.office365.com，
-        // 没授权的才报错提示去登录。这里以前一律报错，导致授权成功后
-        // 收信线程仍一启动就退出（worker 第一行就是 endpoint()）。
         if self.requires_microsoft_oauth(){
-            if self.oauth_account() {
-                return Ok((Provider::Microsoft.host().into(), Provider::Microsoft.port(), self.email.clone()));
-            }
             return Err(Provider::Microsoft.hint().into());
         }
         if self.provider!=Provider::Custom {return Ok((self.provider.host().into(),self.provider.port(),self.email.clone()));}
@@ -227,6 +218,7 @@ impl Account {
     }
     /// Custom secrets are bound to the TLS endpoint and exact login identity.
     pub fn credential_key(&self)->String{
+        if self.provider==Provider::Microsoft{return format!("graph-{}",key(self));}
         if self.provider!=Provider::Custom{return key(self);}
         let identity=match self.endpoint(){Ok((host,port,user))=>format!("{}\0{host}\0{port}\0{user}",key(self)),Err(_)=>"invalid-custom-endpoint".into()};
         let digest=ring::digest::digest(&ring::digest::SHA256,identity.as_bytes());
@@ -829,31 +821,17 @@ pub(crate) mod net {
         // 3) 把问候交回 imap，再正常登录
         let mut client = imap::Client::new(Prefixed::new(greeting, stream));
         client.read_greeting().map_err(|e| crate::tr!("服务器问候异常：{e}", "Unexpected greeting from the server: {e}";))?;
-        login_session(client, &username, password, account.oauth_account())
-    }
-
-    /// XOAUTH2 的 SASL 应答。imap crate 会把它 base64 后发给服务器。
-    struct XOAuth2 { user: String, token: String }
-    impl imap::Authenticator for XOAuth2 {
-        type Response = String;
-        fn process(&self, _data: &[u8]) -> Self::Response {
-            format!("user={}\x01auth=Bearer {}\x01\x01", self.user, self.token)
-        }
+        login_session(client, &username, password)
     }
 
     fn login_session<S: Read + Write>(
         client: imap::Client<S>,
         username: &str,
         password: &str,
-        oauth: bool,
     ) -> Result<imap::Session<S>, String> {
-        let mut session = if oauth {
-            client
-                .authenticate("XOAUTH2", &XOAuth2 { user: username.to_string(), token: password.to_string() })
-                .map_err(|(e, _)| login_error(e))?
-        } else {
-            client.login(username, password).map_err(|(e, _)| login_error(e))?
-        };
+        let mut session = client
+            .login(username, password)
+            .map_err(|(e, _)| login_error(e))?;
         // 收信以 UID 查询结果为准，IDLE 仅唤醒检查，无需保留命令附带的服务器通知。
         session.ignore_unsolicited_responses();
         Ok(session)
@@ -867,29 +845,9 @@ pub(crate) mod net {
         }
     }
 
-    /// 测试连接：连上、登录、选 INBOX，然后退出。
-    /// 取这个账号当前可用的凭据：普通账号是授权码，OAuth 账号是 access token
-    /// （快过期就先刷新，刷新失败让上层提示重新登录）。
+    /// 取这个账号当前可用的凭据（凭据管理器里按 credential_key 存）。
     pub fn credential(account: &Account) -> Result<String, String> {
-        if !account.oauth_account() {
-            return super::secrets::load(&account.credential_key());
-        }
-        let tokens = crate::mail_oauth::load_tokens(&account.email)
-            .ok_or_else(|| crate::tr!("没有保存的授权令牌，请重新登录 Outlook", "No saved Outlook token. Sign in again.").to_string())?;
-        if !tokens.needs_refresh() {
-            return Ok(tokens.access);
-        }
-        let configured = crate::model::Settings::load().outlook_client_id;
-        // 留空就用内置公共客户端（见 mail_oauth::DEFAULT_CLIENT_ID）。
-        let client_id = if configured.trim().is_empty() {
-            crate::mail_oauth::DEFAULT_CLIENT_ID.to_string()
-        } else {
-            configured
-        };
-        let proxy = crate::quota::system_proxy();
-        let refreshed = crate::mail_oauth::refresh(&client_id, &tokens.refresh, proxy.as_deref())?;
-        crate::mail_oauth::save_tokens(&account.email, &refreshed)?;
-        Ok(refreshed.access)
+        super::secrets::load(&account.credential_key())
     }
 
     pub fn probe(account: &Account, password: &str) -> Result<(), String> {
@@ -934,7 +892,7 @@ pub(crate) mod net {
             }
 
             let client = || imap::Client::new(Wire(Cursor::new(replies.clone())));
-            let mut mail = login_session(client(), "test", "test", false).unwrap();
+            let mut mail = login_session(client(), "test", "test").unwrap();
             let mut ordinary = client().login("test", "test").ok().unwrap();
             for session in [&mut mail, &mut ordinary] {
                 for _ in 0..rounds {
@@ -1040,7 +998,9 @@ mod service {
                     let _ = std::thread::Builder::new()
                         .name("daozai-mail-test".into())
                         .spawn(move || {
-                            let result = net::probe(&account, &password);
+                            let result = if account.provider==Provider::Microsoft{
+                                microsoft::request(&account,"GET",graph::PROBE,"").map(|_|())
+                            }else{net::probe(&account, &password)};
                             let _ = ev.send(Event::Test {
                                 account: account.email,
                                 ok: result.is_ok(),
@@ -1055,7 +1015,7 @@ mod service {
         }
     }
 
-    fn sleep_stop(stop: &AtomicBool, secs: u64) -> bool {
+    pub(super) fn sleep_stop(stop: &AtomicBool, secs: u64) -> bool {
         sleep_until_stop(stop,Instant::now()+Duration::from_secs(secs))
     }
 
@@ -1137,6 +1097,9 @@ mod service {
     }
 
     fn worker(account: Account, stop: Arc<AtomicBool>, interval: Arc<AtomicU64>, ev: Sender<Event>) {
+        if account.provider==Provider::Microsoft{
+            return graph::monitor(&account,&stop,&interval,&ev);
+        }
         if let Err(error)=account.endpoint(){
             let _=ev.send(Event::Status{account:account.email,status:Status::Failed(error)});return;
         }
@@ -1912,11 +1875,11 @@ END:VCALENDAR\r\n";
 
 #[cfg(test)]
 mod custom_endpoint_tests {
- #[test] fn microsoft_cloud_accounts_report_unsupported_before_connecting(){
+ #[test] fn microsoft_cloud_accounts_never_use_imap_passwords(){
   let a=Account{email:"test@hotmail.com".into(),provider:Provider::Microsoft,custom:None,enabled:true,use_windows_proxy:false};
-  let error=a.endpoint().expect_err("尚未支持的微软邮箱不能发起连接");
-  assert!(error.contains("OAuth")&&error.contains("登录"),"微软邮箱要引导去 OAuth 登录：{error}");
-  assert!(Provider::Microsoft.label().contains("Outlook"),"服务商名字里不该再写「暂不支持」");
+  let error=a.endpoint().expect_err("微软云邮箱不能发起密码连接");
+  assert!(error.contains("Microsoft 登录"));
+  assert_ne!(a.credential_key(),key(&a));
   for host in ["outlook.office365.com"," IMAP-MAIL.OUTLOOK.COM ","outlook.live.com","imap.outlook.com"]{
    let b=Account{email:"student@example.edu".into(),provider:Provider::Custom,custom:Some(CustomImap{host:host.into(),port:993,username:String::new()}),..a.clone()};
    assert_eq!(b.endpoint().unwrap_err(),error,"微软云主机应显示同一提示");

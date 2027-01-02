@@ -238,15 +238,15 @@ impl App {
         };
         let lyrics_button=song.then(||{
             let (response,card)=btn(74.0,26.0,"m-lyr",true,#[cfg(all(windows, feature = "sdk-material"))] ControlRole::Lyric);
-            card.text(74.0,y+5.0,crate::tr!("词", "Lyrics"),14.0,W::Semibold,if self.show_lyrics {theme::WHITE}else{theme::GRAY},H::Center);
+            card.centered_text(74.0,y,crate::tr!("词", "Lyrics"),if crate::locale::is_english(){9.0}else{11.5},W::Semibold,if self.show_lyrics {theme::WHITE}else{theme::GRAY},H::Center);
             response
         });
         let (previous,previous_card)=btn(162.0,30.0,"m-prev",true,#[cfg(all(windows, feature = "sdk-material"))] ControlRole::Prev);
-        paint::skip(&previous_card,162.0,y,-1.0,ic);
+        paint::skip(&previous_card.scaled(162.0,y,0.76),162.0,y,-1.0,ic);
         let (play,play_card)=btn(210.5,30.0,"m-play",true,#[cfg(all(windows, feature = "sdk-material"))] ControlRole::Play);
-        paint::play_pause(&play_card,211.0,y,if glassy {12.5}else{15.0},playing_t,ic);
+        paint::play_pause(&play_card,210.5,y,if glassy {10.8}else{12.2},playing_t,ic);
         let (next,next_card)=btn(258.0,30.0,"m-next",true,#[cfg(all(windows, feature = "sdk-material"))] ControlRole::Next);
-        paint::skip(&next_card,258.0,y,1.0,ic);
+        paint::skip(&next_card.scaled(258.0,y,0.76),258.0,y,1.0,ic);
         let (volume_button,volume_card)=btn(367.0,26.0,"m-volume",self.music_volume_ui.is_some(),#[cfg(all(windows, feature = "sdk-material"))] ControlRole::Volume);
         // 输出设备：放在传输按钮最左边（「词」的左边），点开是一个小面板。
         let (out_button,out_card)=btn(47.0,22.0,"m-out",true,#[cfg(all(windows, feature = "sdk-material"))] ControlRole::Volume);
@@ -257,7 +257,7 @@ impl App {
             c.ui.ctx().request_repaint();
         }
         let (volume,muted)=self.music_volume_ui.unwrap_or((0,false));
-        paint::speaker(&volume_card,367.0,y,muted,if self.music_volume_ui.is_some(){ic}else{theme::GRAY});
+        paint::speaker(&volume_card.scaled(367.0,y,0.76),367.0,y,muted,if self.music_volume_ui.is_some(){ic}else{theme::GRAY});
         let hint=if self.music_volume_ui.is_some(){crate::tr!("音乐应用音量 {volume}%{mute} · 点击展开 · 滚轮调节", "Music volume {volume}%{mute} · Click for controls · Scroll to adjust"; mute=if muted{crate::tr!("（已静音）", " (muted)")}else{""})}else{crate::tr!("暂无可调节的音乐音频会话", "No music session to adjust").into()};
         let volume_button=volume_button.on_hover_text(hint);
         if c.live && self.music_volume_ui.is_some() {
@@ -458,27 +458,42 @@ impl App {
                 let ink=if active {active_ink.unwrap_or(theme::WHITE)}else{inactive_ink.unwrap_or(theme::GRAY)};
                 let row=col.faded((1.0-distance.abs()*0.35).clamp(0.0,1.0));
                 let font=row.font(if active {12.0}else{10.0},if active {W::Semibold}else{W::Regular});
+                let width=132.0*c.s;
+                let draw_translation=|galley:&egui::Galley| {
+                    let mut y=64.0+distance*29.0-galley.size().y/(2.0*c.s);
+                    if active && self.settings.lyrics_translation && galley.rows.len()==1 {
+                        if let Some(text)=line.translation.as_deref().map(str::trim).filter(|s|!s.is_empty()) {
+                            let tr=crate::app::translation_galley(row.painter.ctx(),text,row.font(8.5,W::Regular),width,false);
+                            let height=(galley.size().y+tr.size().y)/c.s+1.0;
+                            // 上下句中心各距 29，双行居中后仍为相邻单行留出空间。
+                            if height<=36.0 {
+                                y=64.0+distance*29.0-height/2.0;
+                                row.painter.galley(row.pos(246.0,y+galley.size().y/c.s+1.0),tr,theme::GRAY);
+                            }
+                        }
+                    }
+                    y
+                };
                 #[cfg(feature="sdk-js")]
                 if let Some(surface)=self.plugins.lyrics_surface(false).filter(|_|active && self.settings.expanded_lyric_style && line.text.len()<=crate::lyrics_style::STYLED_TEXT_LIMIT) {
-                    let width=132.0*c.s;
                     let (mut job,map)=crate::lyrics_style::job(&line.text,font.clone(),ink,width,
                         |s|row.painter.layout_no_wrap(s.to_owned(),font.clone(),ink).size().x);
                     job.wrap.max_rows=3;
                     job.wrap.break_anywhere=true;
                     let galley=row.painter.layout_job(job);
-                    let y=64.0+distance*29.0-galley.size().y/(2.0*c.s);
+                    let y=draw_translation(&galley);
                     crate::lyrics_style::draw(&row,row.pos(246.0,y),galley,&map,line,
                         self.lyric_position(),lyrics.line_end(index,self.media.duration as f32),surface,ink,
                         self.media.playing,lyrics.synced);
                     continue;
                 }
                 // 维语等从右往左的歌词：先按阅读顺序分行再逐行转换（#200）。
-                let text=crate::rtl_text::display_wrapped(&line.text,132.0*c.s,|s|row.painter.layout_no_wrap(s.to_owned(),font.clone(),ink).size().x).into_owned();
-                let mut job=egui::text::LayoutJob::simple(text,font,ink,132.0*c.s);
+                let text=crate::rtl_text::display_wrapped(&line.text,width,|s|row.painter.layout_no_wrap(s.to_owned(),font.clone(),ink).size().x).into_owned();
+                let mut job=egui::text::LayoutJob::simple(text,font,ink,width);
                 job.wrap.max_rows=if active {3}else{1};
                 job.wrap.break_anywhere=true;
                 let galley=row.painter.layout_job(job);
-                let y=64.0+distance*29.0-galley.size().y/(2.0*c.s);
+                let y=draw_translation(&galley);
                 row.painter.galley(row.pos(246.0,y),galley,ink);
             }
             if !lyrics.synced {col.text(246.0,39.0,crate::tr!("文本歌词", "Unsynced lyrics"),8.0,W::Regular,theme::GRAY,H::Left);}

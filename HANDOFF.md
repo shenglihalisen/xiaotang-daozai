@@ -655,3 +655,37 @@ upstream 43 commits / 75 files（+3069 / −472）。冲突 4 文件 6 处，原
 - 测试坐标同步（`cy = bottom-88`、主按钮 `cy+64`）；`office_ui_tests::ai_tab` 6 passed；真渲染图重导。
 - 首轮全量有 1 处偶发失败：`performance_keeps_sampling_across_hidden_and_open_views` 在机器忙时 3.4s 内只采到 <3 个样本 → panic 毒掉 `ENV_LOCK` → 26 个 `settings_search_*` 连锁失败（单独复跑通过）。修复：该测试改为「每 200ms 出帧、等到 ≥3 个样本（上限 8s）」；`settings_redesign_ui_tests.rs` 28 处 `ENV_LOCK.lock().unwrap()` 改 `unwrap_or_else(|e| e.into_inner())` 防毒锁连锁。
 - 全量：**2235 passed / 0 failed / 161 ignored**（2750.55s）。
+
+---
+
+## 22. 2027-01-02 · 合并上游 v0.6.83 + 微软邮箱改走上游浏览器授权 / Graph（v0.6.83-yg.1）
+
+上游 63 提交（v0.6.82 + v0.6.83），191 文件 +33791 / -1210；`Cargo.toml` / `app.rc` 随上游 → `0.6.83`。冲突 6 文件 12 处，按小蛋糕选的 **B 方案**（微软邮箱改用上游浏览器授权 + Graph 收信，移除 fork 的 `mail_oauth` 入口与设置项）解决：
+
+**冲突解决**
+
+| 文件 | 处理 |
+|---|---|
+| `README.md` ×2 | 取上游（微软浏览器授权说明 + 表格「微软邮箱」行） |
+| `src/ui_tests.rs` ×2 | 取上游（`mail_microsoft_settings_offers_browser_login_without_password` 与「使用 Microsoft 登录 / 客户端 ID」断言） |
+| `CHANGELOG.md` | fork「未发布」段 + 上游 v0.6.83 / v0.6.82 段都留；fork 段剔掉 3 条 fork OAuth 条目并加一行「已改用上游浏览器授权 + Graph」说明 |
+| `src/mail.rs` ×4 | 常量取上游 `MICROSOFT_LOGIN_HINT`（删 `MICROSOFT_UNSUPPORTED`）；`Provider::Microsoft` label 保留 fork 的 `tr!`；英文 `hint()` 取上游（引导 Microsoft 登录）；测试断言取上游（`Microsoft 登录` + `credential_key != key`） |
+| `src/model.rs` ×2 | 保留 fork 14 页数组与 `expand_speed: Gentle`；补上游 `resident_only: [bool; 2]` 与 11 个新字段（`bright_strip`、`hide_page_dots`、`bluetooth_resident_low_only`、`bluetooth_resident_limit`、`lyrics_translation`、`fullscreen_strip`、`office_event_progress`、`water_banner_seconds`、`water_badge_records`、`clipboard_copy_tip`、`resident_only`） |
+| `src/side_dock.rs` | 保留 fork 手表电量行 + 用上游 `performance_visible_metrics()` |
+
+**移除 fork mail_oauth（B 方案）**
+
+- `Settings`：删 `outlook_client_id`、`outlook_oauth_accounts`（字段 / Default / settings.txt 读写）。
+- `src/extras.rs`：删设置页「Outlook / Microsoft」OAuth 区块（应用 ID + 登录按钮）；删添加邮箱表单里 microsoft 的 fork 登录按钮区（保留上游 `microsoft_mail_login`）；删账号列表测试的 `oauth_account()` 分支（两处）。
+- `src/app.rs`：删 `MailState.outlook_login` 字段与每帧收结果的回调块（原自动添加账号/写名单）。
+- `src/mail.rs`：删 `Account::oauth_account()`；`endpoint()` 改回上游（`requires_microsoft_oauth()` → 一律 `Err(hint)`）；`login_session` 4 参改回 3 参、删 `XOAuth2`；`connect` 调用同步；`net::credential` 改为 `secrets::load(&account.credential_key())`。
+- 删 `src/mail_oauth.rs`、`examples/outlook_login.rs`、`examples/outlook_diag.rs`；`lib.rs` 去掉 `pub mod mail_oauth;`；删 `module_mail_tests` 的 `oauth_account_does_not_demand_an_app_password`。
+- `docs/mail-oauth-plan.md` 顶部加「已废弃（2027-01-02）」说明。
+- 上游新增测试残留 13 页数组：`ui_tests.rs` `visible_pages=[false;13]` → `[false;14]`（fork 14 页）。
+
+**验证**：`cargo check --features record --lib` 0 error；定向 `mail` **164 passed / 0 failed / 9 ignored**（57.86s）。
+- 全量首跑 2322 passed / 2 failed / 163 ignored，两个失败均为上游新测试与 fork 定制的出入（非 B 方案破坏）：
+  - `fullscreen_strip_is_optional_and_yields_to_game_protection`：测试把 `Settings::load()` 默认值加载回来（fork 默认 `expand_speed=gentle`，H::new 原本设 standard 被覆盖）→ 0.7s 内没展开；修法：测试写入的 `settings.txt` 加一行 `expand_speed=standard`。
+  - `page_management_resident_switches_follow_their_modules`：关闭「时光岛」会收起其上方快捷入口设置区，页面管理列表整体上移 44px，第二次点击旧坐标落空；修法：关闭后重新取开关 rect 再点。
+  - 另：上游新测试残留 13 页数组 `ui_tests.rs:6157` `visible_pages=[false;13]` → `14`。
+- 复跑全量：**2324 passed / 0 failed / 163 ignored**（1163.15s）。

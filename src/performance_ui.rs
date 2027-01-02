@@ -241,12 +241,21 @@ fn metric_color(m: Metric) -> Color32 {
     }
 }
 
+fn paint_metric_pair(c: &Card, m: Metric, r: &Reading, left: f32, y: f32, width: f32, label: (f32, W), size: f32) {
+    let name = m.rate_label().unwrap_or_else(|| resident_metric_label(m, r));
+    let value = resident_value(m, r);
+    // 列宽保持固定，读数紧跟标签，数字变长时只缩小本列的读数。
+    let offset = c.text_w(name, label.0, label.1) + 3.;
+    let size = size * ((width - offset) / c.text_w(&value, size, W::Bold)).min(1.);
+    c.centered_text(left, y, name, label.0, label.1, metric_color(m), H::Left);
+    c.centered_text(left + offset, y, &value, size, W::Bold, INK, H::Left);
+}
+
 fn paint_rate_column(c: &Card, left: f32, rates: [Metric; 2], r: &Reading) {
     c.seg((left - 4., 8.), (left - 4., 22.), 1., GRID);
     for (i, m) in rates.into_iter().enumerate() {
         let y = 9.5 + i as f32 * 11.5;
-        c.centered_text(left, y, m.rate_label().unwrap(), 8.5, W::Bold, metric_color(m), H::Left);
-        c.centered_text(left + 60., y, &resident_value(m, r), 9.5, W::Bold, INK, H::Right);
+        paint_metric_pair(c, m, r, left, y, 60., (8.5, W::Bold), 9.5);
     }
 }
 
@@ -573,12 +582,9 @@ impl App {
     pub(crate) fn performance_bar_enabled(&self) -> bool {
         self.module_on(PERFORMANCE_PAGE) && self.settings.show_performance && !self.effective_minimal()
     }
-    pub(crate) fn live_performance_metrics(&self) -> u16 {
-        self.performance.latest.available_resident_metrics(self.settings.performance_visible_metrics())
-    }
     pub(crate) fn performance_on_bar(&self) -> bool {
         self.performance_bar_enabled()
-            && (self.settings.performance_bar != BarStyle::Custom || self.live_performance_metrics() != 0)
+            && (self.settings.performance_bar != BarStyle::Custom || self.settings.performance_visible_metrics() != 0)
     }
     /// 岛内当前显示的页面：先看岛内的临时选择，没有就用设置里的。
     fn performance_view(&self) -> View {
@@ -764,7 +770,8 @@ impl App {
         let r = &self.performance.latest;
         match style {
             BarStyle::Custom => {
-                let mask = if c.live { self.live_performance_metrics() } else { self.settings.performance_visible_metrics() };
+                // 常驻位置由用户选择决定，独显休眠时原位显示「—」。
+                let mask = self.settings.performance_visible_metrics();
                 let mut left = x - style.width(mask, order) / 2.;
                 for column in BarStyle::custom_columns(mask, order) {
                     let width = column.width();
@@ -778,12 +785,7 @@ impl App {
                                 c.centered_text(left + width - 4., y, &percent(value), 9., W::Bold, INK, H::Right);
                                 continue;
                             }
-                            let label = m.rate_label().unwrap_or_else(|| resident_metric_label(m, r));
-                            let value = resident_value(m, r);
-                            let value_width = width - 9. - c.text_w(label, 8., W::Semibold);
-                            let size = 9. * (value_width / c.text_w(&value, 9., W::Bold)).min(1.);
-                            c.centered_text(left + 2., y, label, 8., W::Semibold, metric_color(m), H::Left);
-                            c.centered_text(left + width - 4., y, &value, size, W::Bold, INK, H::Right);
+                            paint_metric_pair(c, m, r, left + 2., y, width - 6., (8., W::Semibold), 9.);
                         }
                     } else if let Some(i) = self.custom_ring(first) {
                         let value = metric(r, i);
@@ -835,15 +837,14 @@ impl App {
             BarStyle::Network => {
                 for (i, metric) in Metric::RATE_PAIRS[0].into_iter().enumerate() {
                     let cy = 9.5 + i as f32 * 11.5;
-                    c.centered_text(x - 40., cy, metric.rate_label().unwrap(), 11., W::Bold, metric_color(metric), H::Left);
-                    c.centered_text(x + 40., cy, &resident_value(metric, r), 10.5, W::Bold, INK, H::Right);
+                    paint_metric_pair(c, metric, r, x - 34., cy, 72., (11., W::Bold), 10.5);
                 }
             }
         }
     }
     pub(crate) fn performance_bar(&mut self, c: &Card, x: f32) {
         self.paint_performance_bar(c, x);
-        let width = self.settings.performance_bar.width(self.live_performance_metrics(), &self.settings.performance_metric_order);
+        let width = self.settings.performance_bar.width(self.settings.performance_visible_metrics(), &self.settings.performance_metric_order);
         let hit=c.hit(x-width/2.,0.,width,30.,"performance-open");
         self.register_resident_hover_page(c,hit.interact_rect,crate::hover_navigation::HoverTarget::Page(PERFORMANCE_PAGE));
         if crate::quota_ui::bar_tooltip(hit, crate::tr!("打开系统性能", "Open Performance").into())
@@ -884,7 +885,7 @@ impl App {
         };
         match self.settings.performance_bar {
             BarStyle::Custom => {
-                let mask = self.live_performance_metrics();
+                let mask = self.settings.performance_visible_metrics();
                 let mut top = top;
                 for CustomColumn(first, second) in BarStyle::custom_side_rows(mask, &self.settings.performance_metric_order) {
                     if let Some(second) = second {

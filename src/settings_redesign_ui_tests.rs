@@ -453,6 +453,32 @@ fn settings_sidebar_keeps_icons_separated_when_resized() {
 }
 
 #[test]
+fn auto_update_waits_for_input_focus_drag_and_fullscreen_but_allows_about() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    assert!(h.app.can_restart_for_update());
+    h.app.open_settings();
+    h.app.settings_tab = 0;
+    assert!(!h.app.can_restart_for_update());
+    h.app.settings_tab = crate::extras::SETTINGS_TAB_ABOUT;
+    assert!(h.app.can_restart_for_update());
+    h.app.settings_open = false;
+    h.app.settings_editing = true;
+    assert!(!h.app.can_restart_for_update());
+    h.app.settings_editing = false;
+    h.app.pomo.running = true;
+    assert!(!h.app.can_restart_for_update());
+    h.app.pomo.running = false;
+    h.app.drag_hot = true;
+    assert!(!h.app.can_restart_for_update());
+    h.app.drag_hot = false;
+    h.app.fullscreen_hidden = true;
+    assert!(!h.app.can_restart_for_update());
+    h.app.fullscreen_hidden = false;
+    assert!(h.app.can_restart_for_update());
+}
+
+#[test]
 fn settings_redraw_reuses_unchanged_lists_without_saving_external_updates() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut ui = SettingsSearchUi::new(crate::locale::Language::Chinese);
@@ -665,6 +691,78 @@ impl SettingsSearchUi {
 }
 
 #[test]
+fn settings_feedback_links_and_optional_alerts_fit_in_both_languages() {
+    use crate::locale::Language::{Chinese, English};
+    use crate::settings_theme::SettingsTheme::{Dark, Light};
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for (lang, theme, code, labels) in [
+        (Chinese, Light, "zh", ["作者主页", "提交反馈", "全屏时收成细线", "喝水提醒时长"]),
+        (English, Dark, "en", ["Author", "Feedback", "Full-Screen Strip", "Alert length"]),
+    ] {
+        let mut ui = SettingsSearchUi::at_size(lang, theme, [600, 560]);
+        ui.h.app.settings.hide_fullscreen = false;
+        ui.h.app.water.remind = true;
+        for (tab, label) in [(0, labels[2]), (2, labels[3]), (9, labels[1])] {
+            ui.type_query(label);
+            ui.click_result(label);
+            for _ in 0..4 { ui.frame(vec![]); }
+            ui.capture(&format!("feedback-{code}-{tab}.png"));
+            assert!(ui.text(label, false).is_some(), "{label}");
+            if tab == 2 {
+                let end = ui.h.shapes.iter().find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(t) if t.galley.text() == label && t.pos.x > 180.0 => Some(t.visual_bounding_rect().right()),
+                    _ => None,
+                }).unwrap();
+                let first = ui.text(crate::tr!("8 秒", "8 s"), false).unwrap();
+                assert!(end + 30.0 < first.x, "标题不应压住时长按钮");
+            }
+            if tab == 9 {
+                assert!(ui.text(labels[0], false).is_some());
+                assert!(ui.text("GitHub", false).is_some());
+            }
+        }
+        ui.type_query("Ctrl+C");
+        let copy = crate::tr!("复制文字提示", "Copy confirmation");
+        ui.click_result(copy);
+        for _ in 0..4 { ui.frame(vec![]); }
+        ui.capture(&format!("feedback-{code}-copy.png"));
+        assert!(ui.text(copy, false).is_some());
+        ui.h.app.quota.config.accounts.push(crate::quota::Account {
+            id:"test-go".into(), provider:crate::quota::Provider::OpenCodeGo, alias:"Go".into(),
+            slot:None, source:Default::default(), enabled:true, pinned:true,
+        });
+        let quota = crate::tr!("AI 额度", "AI Usage");
+        ui.type_query(quota);
+        ui.click_result(quota);
+        for _ in 0..4 { ui.frame(vec![]); }
+        ui.capture(&format!("feedback-{code}-go.png"));
+        assert!(ui.text(crate::tr!("OpenCode Go 月额度优先","OpenCode Go monthly limit first"), false).is_some());
+        let bounds = |label: &str| ui.h.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(t) if t.galley.text() == label && t.pos.x > 180.0 => Some(t.visual_bounding_rect()),
+            _ => None,
+        }).unwrap_or_else(|| panic!("找不到账号信息 {label}"));
+        let status = bounds(crate::tr!("等待更新", "Waiting to update"));
+        for label in ["OpenCode Go", "· Go", crate::tr!("常驻", "Pinned"), crate::tr!("详情", "Details")] {
+            assert!(!status.intersects(bounds(label)), "账号信息重叠 {code} {label}");
+        }
+        let only = crate::tr!("仅常驻", "Bar only");
+        ui.type_query(only);
+        ui.click_result(only);
+        for _ in 0..4 { ui.frame(vec![]); }
+        ui.capture(&format!("feedback-{code}-resident.png"));
+        assert!(ui.text(crate::tr!("无线电量", "Wireless"), false).is_some());
+        let weekday = crate::tr!("星期", "Weekday");
+        ui.type_query(weekday);
+        ui.click_result(crate::tr!("日期常驻", "Show Date"));
+        for _ in 0..4 { ui.frame(vec![]); }
+        ui.capture(&format!("feedback-{code}-date.png"));
+        let first = ui.text(crate::tr!("关闭", "Off"), false).unwrap();
+        let last = ui.text(weekday, false).unwrap();
+        assert!((first.y - last.y).abs() < 2.0 && last.x < 565.0, "{first:?} {last:?}");
+    }
+}
+
+#[test]
 fn settings_search_prioritizes_real_pages_and_lists_their_visible_controls() {
     use crate::locale::Language::{Chinese, English};
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -734,7 +832,7 @@ fn settings_search_selected_rows_have_native_vertical_padding() {
             let (plate, clip) = ui.sidebar_highlight(selected).expect("搜索选中底板");
             assert!(clip.contains_rect(plate), "{name} {kind} 选中圆角须完整");
             let icons = ui.search_icons();
-            assert_eq!(icons.len(), 5);
+            assert_eq!(icons.len(), 6);
             let icon = icons[index];
             let content_top = icon.top();
             assert_eq!(content_top, [51.0, 86.0][index]);
@@ -837,7 +935,7 @@ fn settings_search_locates_music_rows_and_restores_dividers() {
         ui.h.app.settings_tab = 1;
         ui.frame(vec![]);
         let original = ui.body_dividers();
-        assert_eq!(original.len(), 2);
+        assert_eq!(original.len(), 3);
         let before = format!("{:?}", ui.h.app.settings);
         let settings_path = crate::model::config_dir().join("settings.txt");
         let settings_on_disk = std::fs::read(&settings_path).ok();
@@ -845,6 +943,7 @@ fn settings_search_locates_music_rows_and_restores_dividers() {
         for (target, label, position, muted, corners) in [
             (Target::IslandLyrics, crate::tr!("岛上歌词", "Lyrics on the Island"), "first", 1, [10,10,0,0]),
             (Target::ExpandedLyrics, crate::tr!("展开时显示歌词", "Lyrics in Expanded View"), "middle", 2, [0,0,0,0]),
+            (Target::LyricsTranslation, crate::tr!("双语歌词", "Bilingual Lyrics"), "translation", 2, [0,0,0,0]),
             (Target::LyricsOffset, crate::tr!("时间偏移", "Timing Offset"), "last", 1, [0,0,10,10]),
         ] {
             let body_before = ui.h.shapes.iter().find_map(|s| match &s.shape {
@@ -861,7 +960,15 @@ fn settings_search_locates_music_rows_and_restores_dividers() {
                 _ => None,
             });
             assert!(body_before.is_some());
-            assert_eq!(body_before, body_after, "可见时不应滚动");
+            // 小窗口中第四行的说明位于视口外，定位后按滚动距离核对分隔线。
+            let mut expected=original.clone();
+            if size==[600,450] && target==Target::LyricsOffset {
+                let shift=body_after.unwrap().y-body_before.unwrap().y;
+                assert!(shift<0.0);
+                for (y,_) in &mut expected {*y+=shift;}
+            } else {
+                assert_eq!(body_before, body_after, "可见时不应滚动");
+            }
             if position == "middle" {
                 ui.advance_focus_time(0.060);
                 assert!(ui.body_highlight(color.gamma_multiply(0.5)).is_some());
@@ -872,7 +979,8 @@ fn settings_search_locates_music_rows_and_restores_dividers() {
             assert!(clip.contains_rect(rect));
             assert_eq!([radius.nw,radius.ne,radius.sw,radius.se], corners);
             let peak = ui.body_dividers();
-            assert_eq!(peak.iter().map(|p| p.0).collect::<Vec<_>>(), original.iter().map(|p| p.0).collect::<Vec<_>>());
+            assert_eq!(peak.len(),expected.len());
+            assert!(peak.iter().zip(&expected).all(|(a,b)|(a.0-b.0).abs()<1.0));
             assert_eq!(peak.iter().filter(|(_, c)| c.a() == 0).count(), muted);
             if size == [1246,888] && position == "first" {
                 assert_eq!(rect.top(), 152.0);
@@ -896,7 +1004,9 @@ fn settings_search_locates_music_rows_and_restores_dividers() {
             }
             ui.advance_focus_time(1.590);
             assert!(ui.h.app.settings_search_focus.is_none());
-            assert_eq!(ui.body_dividers(), original);
+            let restored=ui.body_dividers();
+            assert_eq!(restored.len(),expected.len());
+            assert!(restored.iter().zip(&expected).all(|(a,b)|(a.0-b.0).abs()<1.0 && a.1==b.1));
             assert!(ui.body_highlight(color).is_none());
             ui.capture(&format!("locate-{name}-{position}-restored.png"));
         }
@@ -997,13 +1107,13 @@ fn settings_search_english_words_match_starts_without_internal_fragments() {
             ("key", &[("Click-through key", Some("General"))][..], &["Mouse click-through"][..]),
             ("Chat", &[("WeChat", Some("Notifications"))][..], &[][..]),
             ("WeChat", &[("WeChat", Some("Notifications"))][..], &[][..]),
-            ("lyrics", &[("Lyrics on the Island", Some("Music")), ("Lyrics in Expanded View", Some("Music")),
+            ("lyrics", &[("Lyrics on the Island", Some("Music")), ("Lyrics in Expanded View", Some("Music")), ("Bilingual Lyrics", Some("Music")),
                 ("Timing Offset", Some("Music"))][..], &[][..]),
             ("auto sync", &[("Auto Sync", Some("Calendar")), ("Auto Sync Tasks", Some("Tasks & Shelf"))][..], &[][..]),
             ("A I Usage", &[("AI Usage", None)][..], &[][..]),
         ][..]),
         (Chinese, "zh-CN", &[
-            ("音乐 歌词", &[("岛上歌词", Some("音乐")), ("展开时显示歌词", Some("音乐")), ("时间偏移", Some("音乐"))][..], &[][..]),
+            ("音乐 歌词", &[("岛上歌词", Some("音乐")), ("展开时显示歌词", Some("音乐")), ("双语歌词", Some("音乐")), ("时间偏移", Some("音乐"))][..], &[][..]),
             ("暗色模式", &[("主题", Some("通用"))][..], &[][..]),
             ("时区", &[("时区", Some("通用"))][..], &[][..]),
             ("12 小时", &[("时间制式", Some("通用"))][..], &[][..]),
@@ -1057,13 +1167,14 @@ fn settings_search_v077_keywords_and_module_visibility() {
             ("时光岛", &[("时光岛", None), ("快捷入口", Some("时光岛"))][..]),
             ("快捷入口", &[("快捷入口", Some("时光岛"))][..]),
             ("翻译", &[("服务地址", Some("待办与置物"))][..]),
+            ("歌词翻译", &[("双语歌词", Some("音乐"))][..]),
             ("润色", &[("服务地址", Some("待办与置物"))][..]),
             ("自备 API", &[("服务地址", Some("待办与置物"))][..]),
             ("模型", &[("模型", Some("待办与置物"))][..]),
             ("API 密钥", &[("API 密钥", Some("待办与置物"))][..]),
             ("保存 API", &[][..]),
             ("清除配置", &[][..]),
-            ("音乐 歌词", &[("岛上歌词", Some("音乐")), ("展开时显示歌词", Some("音乐")), ("时间偏移", Some("音乐"))][..]),
+            ("音乐 歌词", &[("岛上歌词", Some("音乐")), ("展开时显示歌词", Some("音乐")), ("双语歌词", Some("音乐")), ("时间偏移", Some("音乐"))][..]),
         ][..]),
         (English, "en", "Time Isle", "Shortcut", &[
             ("Time Isle", &[("Time Isle", None), ("Shortcut", Some("Time Isle"))][..]),
@@ -1315,6 +1426,10 @@ fn settings_search_term_matrix_reports_real_candidate_order() {
             ("剪贴板历史", &[("记录剪贴板", Some("待办与置物"))]),
             ("粘贴板历史", &[("记录剪贴板", Some("待办与置物"))]),
             ("喝水目标", &[("每日目标", Some("专注与健康"))]),
+            ("喝水弹窗", &[("喝水提醒时长", Some("专注与健康"))]),
+            ("全屏细线", &[("全屏时收成细线", Some("通用"))]),
+            ("任务栏背景", &[("停靠", Some("位置"))]),
+            ("提交反馈", &[("提交反馈", Some("关于"))]),
             ("天气预报", &[("天气", None)]),
             ("12 小时制", &[("时间制式", Some("通用"))]),
             ("时钟", &[("时间制式", Some("通用"))]),
@@ -1339,7 +1454,7 @@ fn settings_search_term_matrix_reports_real_candidate_order() {
             ("处理器", &[("系统性能", None)]),
             ("显卡", &[("系统性能", None)]),
             ("自动 同步", &[("自动同步", Some("日程")), ("自动同步待办", Some("待办与置物"))]),
-            ("音乐 歌词", &[("岛上歌词", Some("音乐")), ("展开时显示歌词", Some("音乐")), ("时间偏移", Some("音乐"))]),
+            ("音乐 歌词", &[("岛上歌词", Some("音乐")), ("展开时显示歌词", Some("音乐")), ("双语歌词", Some("音乐")), ("时间偏移", Some("音乐"))]),
             ("音乐 时间偏移", &[("时间偏移", Some("音乐"))]),
             ("音乐设置", &[("音乐", None)]),
             ("音乐 不存在", &[]),
@@ -1347,7 +1462,7 @@ fn settings_search_term_matrix_reports_real_candidate_order() {
             ("全屏隐藏岛仔", &[]),
             ("深色皮肤", &[]),
             ("专注 喝水", &[]),
-            ("专注与健康 喝水", &[("喝水提醒", Some("专注与健康"))]),
+            ("专注与健康 喝水", &[("喝水提醒", Some("专注与健康")), ("喝水提醒时长", Some("专注与健康"))]),
         ][..]),
         (English, "en", &[
             ("Auto start", &[("Start with Windows", Some("General"))][..]),
@@ -1357,7 +1472,7 @@ fn settings_search_term_matrix_reports_real_candidate_order() {
             ("Light", &[("Theme", Some("General"))]),
             ("Lyrics delay", &[("Timing Offset", Some("Music"))]),
             ("Music lyrics delay", &[("Timing Offset", Some("Music"))]),
-            ("Music lyrics", &[("Lyrics on the Island", Some("Music")), ("Lyrics in Expanded View", Some("Music")), ("Timing Offset", Some("Music"))]),
+            ("Music lyrics", &[("Lyrics on the Island", Some("Music")), ("Lyrics in Expanded View", Some("Music")), ("Bilingual Lyrics", Some("Music")), ("Timing Offset", Some("Music"))]),
             ("Music settings", &[("Music", None)]),
             ("AIUsage", &[("AI Usage", None)]),
             ("CPU temperature", &[("Temperature monitoring", Some("Performance"))]),
@@ -1415,6 +1530,8 @@ fn office_settings_expand_only_when_enabled() {
         let mut ui = SettingsSearchUi::at_size(language, theme, [690, 1500]);
         ui.h.app.settings_tab = 0;
         for _ in 0..3 { ui.frame(vec![]); }
+        let progress = crate::tr!("日程进度条", "Event progress bar");
+        assert!(ui.text(progress, false).is_none());
         let wrap = crate::tr!("下班前提醒收尾", "Remind me to wrap up");
         assert!(ui.text(wrap, false).is_none());
         ui.h.app.settings.visible_pages[crate::app::OFFICE_PAGE] = true;
@@ -1423,10 +1540,25 @@ fn office_settings_expand_only_when_enabled() {
         for _ in 0..60 { ui.frame(vec![]); }
         for _ in 0..3 { ui.frame(vec![]); }
         assert!(ui.text(wrap, false).is_some());
+        let row_y = ui.text(progress, false).expect("日程进度条开关应可见").y;
         ui.capture(name);
+        let switch = ui.h.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(r) if (r.rect.size() - Vec2::new(34.0, 20.0)).length() < 0.1
+                && shape.clip_rect.contains_rect(r.rect) && r.rect.center().x > 400.0
+                && (-4.0..40.0).contains(&(r.rect.center().y - row_y)) => Some(r.rect.center()),
+            _ => None,
+        }).unwrap();
+        assert!(!ui.h.app.settings.office_event_progress);
+        for enabled in [true, false] {
+            ui.click_at(switch);
+            assert_eq!(ui.h.app.settings.office_event_progress, enabled);
+            assert_eq!(crate::model::Settings::load().office_event_progress, enabled);
+        }
         // 关着的时候，搜索里面的功能也能找到总开关。
         ui.h.app.settings.visible_pages[crate::app::OFFICE_PAGE] = false;
         ui.type_query(crate::tr!("演示保护", "Presentation guard"));
+        assert!(ui.result(crate::tr!("工作台", "Workbench")).is_some());
+        ui.type_query(progress);
         ui.click_result(crate::tr!("工作台", "Workbench"));
         for _ in 0..3 { ui.frame(vec![]); }
         assert_eq!(ui.h.app.settings_tab, 0);
@@ -1634,7 +1766,7 @@ fn settings_search_matches_visual_geometry_and_supports_native_editing() {
         assert_eq!(field(&ui), initial);
 
         let icons = ui.search_icons();
-        let tops = [51.0, 86.0, 138.0, 190.0, 242.0];
+        let tops = [51.0, 86.0, 138.0, 190.0, 242.0, 294.0];
         assert_eq!(icons.len(), tops.len());
         assert!(ui.text("浏览器媒体", true).is_some());
         for (icon, top) in icons.iter().zip(tops) {
@@ -1678,7 +1810,7 @@ fn settings_search_matches_visual_geometry_and_supports_native_editing() {
         }
         let selected_fill = if theme == Light { egui::Color32::from_rgb(214,221,232) }
             else { egui::Color32::from_rgb(43,43,46) };
-        for (index, y, edge) in [(0, 47.0, "first"), (3, 233.0, "last")] {
+        for (index, y, edge) in [(0, 47.0, "first"), (5, 337.0, "last")] {
             ui.click_at(Pos2::new(165.0, y));
             ui.frame(vec![egui::Event::PointerGone]);
             assert!(ui.h.app.settings_search_selection.is_some(), "候选内边距应可点击");

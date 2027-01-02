@@ -83,7 +83,7 @@ impl NowPlaying {
             return MediaKind::Video;
         }
         let source=self.source.to_lowercase();
-        if (matches!(source.as_str(),"kugou"|"kugou.exe"|"cloudmusic.exe"|"汽水音乐"|"sodamusic.exe"|"spotify"|"spotify.exe"|"kwmusic.exe"|"bodian_pc.exe"|"billypro.exe"|"billypro") || is_qqmusic(&source) || apple_music::is_source(&source)) && self.playback_type==MediaKind::Music{return MediaKind::Music;}
+        if (matches!(source.as_str(),"kugou"|"kugou.exe"|"cloudmusic.exe"|"汽水音乐"|"sodamusic.exe"|"kwmusic.exe"|"bodian_pc.exe"|"billypro.exe"|"billypro") || is_spotify(&source) || is_qqmusic(&source) || apple_music::is_source(&source)) && self.playback_type==MediaKind::Music{return MediaKind::Music;}
         // WebView2 桌面播放器可能只提供歌名和歌手，保留 Edge 网页原有的专辑检查。
         let webview_music=matches!(source.as_str(),"msedgewebview2.exe"|"msedgewebview2")
             && self.playback_type==MediaKind::Music && self.album.trim().is_empty();
@@ -397,6 +397,21 @@ pub(crate) fn is_qqmusic(source:&str)->bool {
     matches!(source.to_ascii_lowercase().as_str(),"qqmusic"|"qqmusic.exe"|"tencent.qqmusic")
 }
 
+pub(crate) fn is_spotify(source:&str)->bool {
+    ["Spotify","Spotify.exe","SpotifyMusic","SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"]
+        .iter().any(|id|source.eq_ignore_ascii_case(id))
+}
+
+fn spotify_artist(artist:String,album_artist:impl FnOnce()->Option<String>)->String {
+    if !artist.trim().is_empty(){return artist;}
+    let fallback=album_artist().unwrap_or_default();
+    let name=fallback.trim();
+    if name.is_empty() || name.eq_ignore_ascii_case("Various Artists") || matches!(name,"群星"|"众艺人") {
+        return artist;
+    }
+    name.to_owned()
+}
+
 pub type Shared = Arc<Mutex<NowPlaying>>;
 
 pub fn shared() -> Shared {
@@ -637,6 +652,35 @@ fn kugou_track_change_rejects_the_previous_timeline_and_accepts_a_new_position()
     assert!(clock.begin("第二首","歌手",Some(20),Some(1.0),220.0,now));
 }
 
+#[cfg(any(windows,test))]
+pub(crate) fn timeline_duration(source:&str,ticks:i64,raw:Option<f64>)->f64 {
+    const SECOND:i64=10_000_000;
+    const WRAP:i64=1<<32;
+    let reported=ticks as f64/SECOND as f64;
+    if !is_qqmusic(source) {return reported;}
+    // #662：QQ 音乐把整秒曲长转成 100ns 后只保留了低 32 位。
+    // 仅在补回一次回绕恰好得到整秒时还原，普通毫秒时长保持原值。
+    let duration=if (1..WRAP).contains(&ticks) && (ticks+WRAP)%SECOND==0 {
+        ((ticks+WRAP)/SECOND) as f64
+    }else{reported};
+    // 只相信播放器原始位置，事件时间外推和曲尾舍入不应导致重新取词。
+    if raw.is_some_and(|p|p>duration+1.0) {0.0}else{duration}
+}
+
+#[test]
+fn qq_wrapped_end_time_recovers_long_track_without_changing_other_sessions(){
+    let end=1_835_032_704;
+    for source in ["QQMusic.exe","Tencent.QQMusic"] {
+        assert_eq!(timeline_duration(source,end,Some(1.0)),613.0);
+        assert_eq!(timeline_duration(source,end,Some(227.0)),613.0);
+        assert_eq!(timeline_duration(source,1_835_000_000,Some(183.8)),183.5);
+        assert_eq!(timeline_duration(source,1_835_000_000,Some(227.0)),0.0);
+        assert_eq!(timeline_duration(source,6_130_000_000,Some(227.0)),613.0);
+        assert_eq!(timeline_duration(source,0,Some(0.0)),0.0);
+    }
+    assert_eq!(timeline_duration("Other.exe",end,Some(227.0)),183.5032704);
+}
+
 #[cfg(windows)]
 fn read_session(session:&windows::Media::Control::GlobalSystemMediaTransportControlsSession,artwork:&mut ArtworkCache)->Option<SystemSample>{
     let source=media_text(session.SourceAppUserModelId())?;
@@ -680,7 +724,7 @@ fn read_session(session:&windows::Media::Control::GlobalSystemMediaTransportCont
             }
         }
         if let Ok(e) = tl.EndTime() {
-            duration = e.Duration as f64 / 10_000_000.0;
+            duration = timeline_duration(&source,e.Duration,raw_position);
         }
     }
     let mut has_position=position>0.0 || duration>0.0 || event_time_ms.is_some();
@@ -718,6 +762,9 @@ fn read_session(session:&windows::Media::Control::GlobalSystemMediaTransportCont
     let mut album=media_text(props.AlbumTitle())?;
     if apple_music::is_source(&source){
         (artist,album)=apple_music::metadata(artist,album);
+    }
+    if is_spotify(&source) {
+        artist=spotify_artist(artist,||media_text(props.AlbumArtist()));
     }
     if !has_position{sampled_at=None;}
     let playback_type=match playback_type.map(|kind|kind.0){Some(1)=>MediaKind::Music,Some(2)=>MediaKind::Video,_=>MediaKind::Unknown};
@@ -839,7 +886,8 @@ pub fn seek(seconds:f64,source:&str)->bool {
     let native=is_qqmusic(source);
     let timeline=||->Option<(f64,f64)>{
         let tl=session.as_ref()?.GetTimelineProperties().ok()?;
-        Some((tl.Position().ok()?.Duration as f64/10_000_000.0,tl.EndTime().ok()?.Duration as f64/10_000_000.0))
+        let pos=tl.Position().ok()?.Duration as f64/10_000_000.0;
+        Some((pos,timeline_duration(source,tl.EndTime().ok()?.Duration,Some(pos))))
     };
     let duration=timeline().map(|(_,duration)|duration).unwrap_or(0.0);
     let target=if duration>0.0{seconds.min(duration)}else{seconds};
@@ -1026,20 +1074,73 @@ fn init_winrt() {}
 struct PlaybackClock { previous: Option<NowPlaying> }
 impl PlaybackClock {
     fn update(&mut self, media: &mut NowPlaying) {
-        if !media.is_music() || media.sampled_at.is_none() {
+        if !media.is_music() {
             self.previous=None;
             return;
         }
         if let Some(previous)=&self.previous {
-            if media.playing && previous.playing && media.source==previous.source
+            let same=media.source==previous.source
                 && media.title==previous.title && media.artist==previous.artist && media.album==previous.album
-                && media.song_id==previous.song_id
-                && media.position==previous.position && previous.sampled_at.is_some() {
+                && media.song_id==previous.song_id;
+            // Spotify 暂时不提供时间轴时，只从同一首歌最后的有效位置续算，暂停期间不计时。
+            if same && media.sampled_at.is_none() && is_spotify(&media.source) {
+                let now=std::time::Instant::now();
+                media.position=previous.position;
+                if let Some(at)=previous.sampled_at.filter(|_|previous.playing) {
+                    media.position+=now.saturating_duration_since(at).as_secs_f64();
+                }
+                if media.duration>0.0 {media.position=media.position.min(media.duration);}
+                media.sampled_at=Some(now);
+            } else if same && media.playing && previous.playing && media.position==previous.position && media.sampled_at.is_some() {
                 media.sampled_at=previous.sampled_at;
             }
         }
-        self.previous=Some(media.clone());
+        self.previous=media.sampled_at.map(|_|media.clone());
     }
+}
+
+#[test]
+fn spotify_music_session_survives_missing_artist_without_accepting_video() {
+    assert_eq!(spotify_artist("原歌手".into(),||panic!("已有歌手时不读专辑署名")),"原歌手");
+    assert_eq!(spotify_artist(String::new(),||Some(" 专辑歌手 ".into())),"专辑歌手");
+    for name in ["","Various Artists","群星","众艺人"] {
+        assert!(spotify_artist(String::new(),||Some(name.into())).is_empty());
+    }
+    for source in ["Spotify.exe","Spotify","SpotifyMusic","SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"] {
+        let mut m=NowPlaying{source:source.into(),title:"测试曲".into(),playback_type:MediaKind::Music,..Default::default()};
+        assert!(m.is_music(),"{source}");
+        m.playback_type=MediaKind::Video;
+        assert!(!m.is_music());
+        #[cfg(windows)]
+        assert_eq!(music_log::player_exe(source),Some("Spotify.exe"));
+    }
+    for source in ["SpotifyHelper.exe","SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Other","msedge.exe"] {
+        assert!(!NowPlaying{source:source.into(),title:"测试曲".into(),playback_type:MediaKind::Music,..Default::default()}.is_music());
+    }
+}
+
+#[test]
+fn spotify_keeps_lyrics_moving_when_the_timeline_drops_out() {
+    let mut clock=PlaybackClock::default();
+    let mut m=NowPlaying{source:"Spotify.exe".into(),title:"测试曲".into(),artist:"测试歌手".into(),
+        playing:true,position:12.0,sampled_at:Some(std::time::Instant::now()-Duration::from_secs(3)),..Default::default()};
+    clock.update(&mut m);
+    m.sampled_at=None;m.position=0.0;
+    clock.update(&mut m);
+    assert!(m.position+m.sampled_at.unwrap().elapsed().as_secs_f64()>=15.0);
+    m.playing=false;m.sampled_at=None;m.position=0.0;
+    clock.update(&mut m);
+    assert!(m.position>=15.0);
+    let paused=m.position;
+    m.playing=true;m.sampled_at=None;m.position=0.0;
+    clock.update(&mut m);
+    assert_eq!(m.position,paused);
+    m.position=5.0;m.sampled_at=Some(std::time::Instant::now());
+    clock.update(&mut m);
+    assert_eq!(m.position,5.0);
+    m.title="另一首".into();m.sampled_at=None;m.position=0.0;
+    clock.update(&mut m);
+    assert_eq!(m.position,0.0);
 }
 
 #[test]
